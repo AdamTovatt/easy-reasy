@@ -365,6 +365,22 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
+        public async Task Begin_OnAFlowAProviderPackageBuildsWithARedirectUriWithoutTheProviderKey_Begins()
+        {
+            // A provider package's providers may share one redirect URI by design, so its flow keeps its own rule.
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            const string sharedRedirectUri = "https://app.example/callback";
+            harness.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey] = OpenIdConnectAuthHarness.CopyProvider(
+                harness.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey], redirectUris: [sharedRedirectUri]);
+            FakeBrowser browser = harness.CreateBrowser();
+
+            OpenIdConnectAuthBeginResult? result = await harness.CreateFlow().BeginAsync(
+                OpenIdConnectAuthHarness.CreateRequest(redirectUri: sharedRedirectUri), harness.Resolver, harness.CreateContext(browser));
+
+            Assert.IsNotNull(result);
+        }
+
+        [TestMethod]
         public async Task Begin_RedirectUriDifferingOnlyInCase_Throws()
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
@@ -482,14 +498,27 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
-        public async Task Begin_DiscoveryDocumentOverTheSizeLimit_ThrowsInvalidOperationAndSetsNoCookie()
+        public async Task Begin_DiscoveryDocumentAtTheSizeLimit_Begins()
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
-            harness.Primary.MetadataPaddingLength = OpenIdConnectResponseBody.MaxLength;
+            harness.Primary.MetadataLength = OpenIdConnectResponseBody.MaxLength;
+
+            OpenIdConnectAuthBeginResult result = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), harness.CreateBrowser());
+
+            StringAssert.StartsWith(result.AuthorizationUrl, harness.Primary.AuthorizationEndpoint);
+        }
+
+        [TestMethod]
+        public async Task Begin_DiscoveryDocumentAByteOverTheSizeLimit_ThrowsInvalidOperationForItsLengthAndSetsNoCookie()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            harness.Primary.MetadataLength = OpenIdConnectResponseBody.MaxLength + 1;
             FakeBrowser browser = harness.CreateBrowser();
 
-            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), browser));
+            InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), browser));
 
+            // Every discovery failure is an InvalidOperationException, so the length is told by the cause it carries.
+            StringAssert.Contains(Causes(exception), $"longer than {OpenIdConnectResponseBody.MaxLength} bytes");
             Assert.AreEqual(0, browser.Cookies.Count);
         }
 
@@ -505,9 +534,9 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
-        public async Task Begin_DiscoveryDocumentAnsweringWithARedirect_ThrowsInvalidOperationAndSetsNoCookie()
+        public async Task Begin_DiscoveryDocumentAnswering3xx_ThrowsInvalidOperationAndSetsNoCookie()
         {
-            // Not followed: the document comes from the address the provider's issuer names, or not at all.
+            // A 3xx is refused as an unsuccessful status. That the client follows none is the registration tests' to show.
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
             harness.Primary.MetadataStatusOverride = HttpStatusCode.Found;
             FakeBrowser browser = harness.CreateBrowser();
@@ -518,7 +547,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
-        public async Task Begin_KeySetAnsweringWithARedirect_ThrowsInvalidOperationAndSetsNoCookie()
+        public async Task Begin_KeySetAnswering3xx_ThrowsInvalidOperationAndSetsNoCookie()
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
             harness.Primary.KeysStatusOverride = HttpStatusCode.Found;
@@ -579,6 +608,20 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             }
 
             return pending;
+        }
+
+        /// <summary>
+        /// The messages of an exception and every exception under it.
+        /// </summary>
+        private static string Causes(Exception exception)
+        {
+            List<string> messages = new List<string>();
+            for (Exception? cause = exception; cause != null; cause = cause.InnerException)
+            {
+                messages.Add(cause.Message);
+            }
+
+            return string.Join("\n", messages);
         }
     }
 }

@@ -28,9 +28,7 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <inheritdoc />
         public Task<OpenIdConnectAuthBeginResult?> BeginAsync(OpenIdConnectAuthBeginRequest request, HttpContext httpContext, CancellationToken cancellationToken = default)
         {
-            // The application's providers may come from its own data, one per customer, so each is held to a redirect URI
-            // with its own key; a provider package that builds on the flow with providers of its own keeps its own rule.
-            return _flow.BeginAsync(request, _resolver, requireProviderKeySegment: true, httpContext, cancellationToken);
+            return _flow.BeginAsync(request, _resolver, httpContext, cancellationToken);
         }
 
         /// <inheritdoc />

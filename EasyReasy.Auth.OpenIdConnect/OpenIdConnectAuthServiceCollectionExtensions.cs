@@ -54,11 +54,14 @@ namespace EasyReasy.Auth.OpenIdConnect
 
             services.TryAddSingleton(TimeProvider.System);
             services.AddOpenIdConnectProviderHttpClient();
-            // Keyed, so it is the application's flow alone: a provider package builds its own under its own state key.
+            // Keyed, so it is the application's flow alone: a provider package builds its own under its own state key. The
+            // application's providers may come from its own data, one per customer, so each is held to a redirect URI with
+            // its own key.
             services.AddKeyedSingleton(ApplicationFlowKey, (serviceProvider, _) => new OpenIdConnectCodeFlow(
                 copy,
                 serviceProvider.GetRequiredService<IHttpClientFactory>(),
-                serviceProvider.GetRequiredService<TimeProvider>()));
+                serviceProvider.GetRequiredService<TimeProvider>(),
+                requiresProviderKeySegment: true));
             services.AddScoped<IOpenIdConnectAuthService>(serviceProvider => new OpenIdConnectAuthService(
                 serviceProvider.GetRequiredKeyedService<OpenIdConnectCodeFlow>(ApplicationFlowKey),
                 serviceProvider.GetService<IOpenIdConnectProviderResolver>() ?? throw new InvalidOperationException(ResolverNotRegisteredMessage)));

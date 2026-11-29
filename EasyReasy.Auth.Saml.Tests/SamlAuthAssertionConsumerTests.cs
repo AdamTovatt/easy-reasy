@@ -514,7 +514,7 @@ namespace EasyReasy.Auth.Saml.Tests
             SamlAuthCompletionResult result = await host.ServiceCompleteAsync(browser, code, request.CallerBinding);
 
             Assert.IsTrue(result.Success, result.ToString());
-            // The sealed begin time, for an auditor to repeat the check from the record.
+            // The sealed begin time, which the record keeps to show what the check compared.
             Assert.AreEqual(beganAt, result.BeganAt);
         }
 

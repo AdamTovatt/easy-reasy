@@ -42,10 +42,10 @@ namespace EasyReasy.Auth.OpenIdConnect
 
             HttpClient client = _httpClientFactory.CreateClient(OpenIdConnectCodeFlow.HttpClientName);
             using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, uri);
-            BoundedHttpResponse response = await OpenIdConnectResponseBody.SendAsync(client, request, cancel);
+            BoundedHttpResponse response = await BoundedHttpExchange.SendAsync(client, request, OpenIdConnectResponseBody.MaxLength, cancel);
             // A redirect is not followed (the client is registered so), so it fails here as an unsuccessful status.
-            OpenIdConnectResponseBody.EnsureSuccess(response, uri);
-            return OpenIdConnectResponseBody.ReadText(response, uri);
+            response.EnsureSuccessStatusCode();
+            return response.ReadBodyAsText();
         }
     }
 }

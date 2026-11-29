@@ -56,6 +56,11 @@ namespace EasyReasy.Auth
         /// <param name="authenticatedAt">The authentication time, or null when the provider stated none.</param>
         /// <param name="clock">The clock completion runs on.</param>
         /// <returns>Null when the time meets the rule, otherwise why it does not.</returns>
+        /// <remarks>
+        /// Two checks rather than one result, as they run at different points: a time ahead of the clock is a malformed
+        /// token or assertion, refused before the flow's other rules with no account, while freshness is reported after
+        /// them. One result holding both would have each package split it apart again.
+        /// </remarks>
         /// <exception cref="ArgumentException"><paramref name="authenticatedAt"/> is ahead of the clock, as
         /// <see cref="IsAheadOfClock"/> reports.</exception>
         public ExternalSignInFreshnessFailure? Check(DateTimeOffset? authenticatedAt, TimeProvider clock)

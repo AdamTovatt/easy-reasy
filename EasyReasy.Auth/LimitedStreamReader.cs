@@ -17,7 +17,8 @@ namespace EasyReasy.Auth
         {
             // Grown as the body arrives, so a large limit costs only what a body uses.
             using MemoryStream copy = new MemoryStream();
-            byte[] buffer = new byte[Math.Min(maxBytes + 1, 16 * 1024)];
+            // In long, so a limit of int.MaxValue cannot wrap.
+            byte[] buffer = new byte[(int)Math.Min(maxBytes + 1L, 16 * 1024)];
             int read;
             while ((read = await body.ReadAsync(buffer, cancellationToken)) > 0)
             {

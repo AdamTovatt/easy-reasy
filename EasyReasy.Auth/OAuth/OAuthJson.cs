@@ -34,7 +34,16 @@ namespace EasyReasy.Auth
         /// <returns>The parsed document, or null when the body is empty, too large or not JSON.</returns>
         public static async Task<JsonDocument?> TryReadAsync(Stream body, int maxBytes, CancellationToken cancellationToken)
         {
-            ReadOnlyMemory<byte>? bytes = await LimitedStreamReader.ReadToEndAsync(body, maxBytes, cancellationToken);
+            return TryParseLimited(await LimitedStreamReader.ReadToEndAsync(body, maxBytes, cancellationToken));
+        }
+
+        /// <summary>
+        /// Parses a body read up to a byte limit as JSON.
+        /// </summary>
+        /// <param name="bytes">The body, or null when it was longer than the limit.</param>
+        /// <returns>The parsed document, or null when the body is empty, too large or not JSON.</returns>
+        public static JsonDocument? TryParseLimited(ReadOnlyMemory<byte>? bytes)
+        {
             return bytes == null || bytes.Value.Length == 0 ? null : TryParse(bytes.Value);
         }
 

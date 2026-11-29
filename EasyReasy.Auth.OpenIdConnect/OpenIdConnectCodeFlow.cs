@@ -60,6 +60,7 @@ namespace EasyReasy.Auth.OpenIdConnect
         private readonly OpenIdConnectTokenEndpointClient _tokenEndpointClient;
         private readonly OpenIdConnectIdTokenValidator _idTokenValidator;
         private readonly TimeProvider _timeProvider;
+        private readonly bool _requiresProviderKeySegment;
 
         /// <summary>
         /// Builds a flow. The state key is copied now.
@@ -72,6 +73,22 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <exception cref="ArgumentException">The options are invalid (<see cref="OpenIdConnectAuthOptions.FindProblems"/>),
         /// every problem reported at once.</exception>
         public OpenIdConnectCodeFlow(OpenIdConnectAuthOptions options, IHttpClientFactory httpClientFactory, TimeProvider timeProvider)
+            : this(options, httpClientFactory, timeProvider, requiresProviderKeySegment: false)
+        {
+        }
+
+        /// <summary>
+        /// Builds a flow as the public constructor does, with or without the provider key rule.
+        /// </summary>
+        /// <param name="options">The state key and lifetime.</param>
+        /// <param name="httpClientFactory">Creates the <see cref="HttpClientName"/> client.</param>
+        /// <param name="timeProvider">The clock the flow's times are checked against.</param>
+        /// <param name="requiresProviderKeySegment">Whether every begin's redirect URI must have the provider key as a
+        /// whole path segment: set for the application's flow, whose providers may come from its own data, one per
+        /// customer, so each must answer at a redirect URI of its own, and completion's redirect URI check is then what
+        /// tells one provider's response from another's (the mix-up defence). A provider package whose providers share
+        /// one redirect URI by design (Microsoft's tenants of one app registration) builds its flow without it.</param>
+        internal OpenIdConnectCodeFlow(OpenIdConnectAuthOptions options, IHttpClientFactory httpClientFactory, TimeProvider timeProvider, bool requiresProviderKeySegment)
         {
             ArgumentNullException.ThrowIfNull(options);
             ArgumentNullException.ThrowIfNull(httpClientFactory);
@@ -86,6 +103,7 @@ namespace EasyReasy.Auth.OpenIdConnect
             _tokenEndpointClient = new OpenIdConnectTokenEndpointClient(httpClientFactory);
             _idTokenValidator = new OpenIdConnectIdTokenValidator(_discovery, timeProvider);
             _timeProvider = timeProvider;
+            _requiresProviderKeySegment = requiresProviderKeySegment;
         }
 
         /// <summary>
@@ -104,35 +122,11 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// cookie is set.</exception>
         /// <exception cref="InvalidOperationException">The provider's discovery document could not be retrieved or is not
         /// one it may use.</exception>
-        public Task<OpenIdConnectAuthBeginResult?> BeginAsync(
+        public async Task<OpenIdConnectAuthBeginResult?> BeginAsync(
             OpenIdConnectAuthBeginRequest request,
             IOpenIdConnectProviderResolver resolver,
             HttpContext httpContext,
             CancellationToken cancellationToken = default)
-        {
-            return BeginAsync(request, resolver, requireProviderKeySegment: false, httpContext, cancellationToken);
-        }
-
-        /// <summary>
-        /// Begins a flow as <see cref="BeginAsync(OpenIdConnectAuthBeginRequest, IOpenIdConnectProviderResolver, HttpContext, CancellationToken)"/>
-        /// does, with the provider key rule <see cref="OpenIdConnectAuthService"/> holds an application's providers to.
-        /// </summary>
-        /// <param name="request">What the flow asks of the provider and what its completion will check.</param>
-        /// <param name="resolver">Resolves <see cref="OpenIdConnectAuthBeginRequest.ProviderKey"/>.</param>
-        /// <param name="requireProviderKeySegment">Whether the redirect URI must have the provider key as a whole path
-        /// segment. The application's providers may come from its own data, one per customer, so each must answer at a
-        /// redirect URI of its own, and completion's redirect URI check is then what tells one provider's response from
-        /// another's (the mix-up defence). Off for a provider package whose providers share one redirect URI by design
-        /// (Microsoft's tenants of one app registration).</param>
-        /// <param name="httpContext">The request from the browser that will complete the flow.</param>
-        /// <param name="cancellationToken">Cancels resolving the provider and fetching its discovery document.</param>
-        /// <returns>The authorize URL and the <c>state</c>, or null as the public overload returns it.</returns>
-        internal async Task<OpenIdConnectAuthBeginResult?> BeginAsync(
-            OpenIdConnectAuthBeginRequest request,
-            IOpenIdConnectProviderResolver resolver,
-            bool requireProviderKeySegment,
-            HttpContext httpContext,
-            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(request);
             ArgumentNullException.ThrowIfNull(resolver);
@@ -149,7 +143,7 @@ namespace EasyReasy.Auth.OpenIdConnect
                 return null;
             }
 
-            ValidateBegin(provider, request, requireProviderKeySegment);
+            ValidateBegin(provider, request, _requiresProviderKeySegment);
 
             OpenIdConnectConfiguration configuration = await _discovery.GetAsync(provider, cancellationToken);
 
@@ -351,8 +345,7 @@ namespace EasyReasy.Auth.OpenIdConnect
                 return OpenIdConnectCodeFlowResult.Failed(OpenIdConnectAuthFailureReason.IssuerParameterMismatch);
             }
 
-            // Freshness last, so a token that is both stale and of the wrong kind is reported for its kind, as Microsoft's
-            // authentication context always was.
+            // Freshness last, so a token that is both stale and of the wrong kind is reported for its kind.
             OpenIdConnectAuthFailureReason? refusal = CheckFlowRules(validation.UserInfo, flow)
                 ?? ToRefusal(ReadFreshness(flow).Check(validation.UserInfo.AuthenticationTime, _timeProvider));
             if (refusal is OpenIdConnectAuthFailureReason refusalReason)

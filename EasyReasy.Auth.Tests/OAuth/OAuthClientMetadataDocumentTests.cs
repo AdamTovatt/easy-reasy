@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EasyReasy.Auth.Tests
 {
@@ -144,6 +145,35 @@ namespace EasyReasy.Auth.Tests
             Assert.AreEqual(HttpStatusCode.BadRequest, refused.StatusCode);
             Assert.AreEqual("invalid_client", refused.Error);
             StringAssert.Contains(refused.ErrorDescription, "at most " + OAuthClientMetadataDocumentFetcher.MaxDocumentBytes + " bytes");
+        }
+
+        [TestMethod]
+        [Timeout(10000)]
+        public async Task Authorize_DocumentBodyThatNeverArrives_Is400WithinTheClientsTimeout()
+        {
+            // The headers arrive at once: the client's timeout alone would no longer apply to the body.
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(setup: new HostedOAuthServerSetup { MetadataDocumentTimeout = TimeSpan.FromMilliseconds(300) });
+            server.MetadataDocuments.ServeStalling(ClientId);
+
+            OAuthTestFlowException refused = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(() => server.OAuth.AuthorizeAsync(Client()));
+
+            Assert.AreEqual(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.AreEqual("invalid_client", refused.Error);
+            StringAssert.Contains(refused.ErrorDescription, "could not be fetched");
+        }
+
+        [TestMethod]
+        [DataRow(false, DisplayName = "a SocketsHttpHandler")]
+        [DataRow(true, DisplayName = "an HttpClientHandler")]
+        public void AddEasyReasyOAuthServer_AppReplacesTheMetadataDocumentHandler_StillFollowsNoRedirects(bool httpClientHandler)
+        {
+            ServiceCollection services = new ServiceCollection();
+            services.AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(HostedOAuthServer.DefaultOptions());
+            services.AddHttpClient(OAuthServerServiceCollectionExtensions.MetadataDocumentHttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => httpClientHandler ? new HttpClientHandler() : new SocketsHttpHandler());
+            using ServiceProvider provider = services.BuildServiceProvider();
+
+            Assert.IsFalse(PrimaryHttpHandler.AllowsAutoRedirect(provider, OAuthServerServiceCollectionExtensions.MetadataDocumentHttpClientName));
         }
 
         [TestMethod]

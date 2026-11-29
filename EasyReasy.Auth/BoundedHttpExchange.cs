@@ -21,7 +21,8 @@ namespace EasyReasy.Auth
         /// <param name="maxBodyBytes">The most bytes of body kept.</param>
         /// <param name="cancellationToken">Cancels the exchange.</param>
         /// <returns>The status, and the body unless it was longer than the limit.</returns>
-        /// <exception cref="HttpRequestException">The server could not be reached.</exception>
+        /// <exception cref="HttpRequestException">The server could not be reached, or the connection dropped while its
+        /// body was read.</exception>
         /// <exception cref="TaskCanceledException">The exchange took longer than the client's timeout (its inner exception
         /// a <see cref="TimeoutException"/>, as <see cref="HttpClient"/>'s own is), or
         /// <paramref name="cancellationToken"/> was cancelled.</exception>
@@ -38,18 +39,24 @@ namespace EasyReasy.Auth
                 using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
                 if (response.Content.Headers.ContentLength > maxBodyBytes)
                 {
-                    return new BoundedHttpResponse(response.StatusCode, null);
+                    return new BoundedHttpResponse(request.RequestUri, maxBodyBytes, response.StatusCode, null);
                 }
 
                 await using Stream body = await response.Content.ReadAsStreamAsync(deadline.Token);
                 ReadOnlyMemory<byte>? bytes = await LimitedStreamReader.ReadToEndAsync(body, maxBodyBytes, deadline.Token);
-                return new BoundedHttpResponse(response.StatusCode, bytes);
+                return new BoundedHttpResponse(request.RequestUri, maxBodyBytes, response.StatusCode, bytes);
             }
             catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
             {
                 throw new TaskCanceledException(
                     $"The exchange with '{request.RequestUri}' did not finish within the client's timeout of {client.Timeout}.",
                     new TimeoutException(exception.Message, exception));
+            }
+            catch (IOException exception)
+            {
+                // A connection dropped while the body streamed in (HttpIOException), which a buffered read reports as
+                // an HttpRequestException: the server could not be read, as when it could not be reached.
+                throw new HttpRequestException($"The response from '{request.RequestUri}' could not be read: {exception.Message}", exception);
             }
         }
     }

@@ -80,7 +80,8 @@ namespace EasyReasy.Auth.Microsoft
         /// <summary>
         /// When the flow's Begin ran, as this server sealed it in the <c>state</c>. Only populated when
         /// <see cref="Success"/> is true. See <see cref="OpenIdConnectAuthCompletionResult.BeganAt"/>: seal it with
-        /// <see cref="IdToken"/> and the record, so a forced authentication's check can be repeated later.
+        /// <see cref="IdToken"/> and the record to show what a forced authentication's check compared. It is this server's
+        /// word, not Microsoft's: Microsoft signs the <c>auth_time</c>, never this time.
         /// </summary>
         public DateTimeOffset? BeganAt { get; }
 

@@ -584,9 +584,10 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         [DataRow(HttpStatusCode.Found)]
         [DataRow(HttpStatusCode.TemporaryRedirect)]
         [DataRow(HttpStatusCode.PermanentRedirect)]
-        public async Task Complete_TokenEndpointAnsweringWithARedirect_ThrowsHttpRequestException(HttpStatusCode status)
+        public async Task Complete_TokenEndpointAnswering3xx_ThrowsHttpRequestException(HttpStatusCode status)
         {
-            // Not followed: the code and the client secret go to the token endpoint the discovery document named, or nowhere.
+            // A 3xx is refused as an unsuccessful status. That the client follows none, so the code and secret never go
+            // elsewhere, is the registration tests' to show.
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
             harness.Primary.TokenEndpointStatusOverride = status;
 
@@ -1012,7 +1013,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             OpenIdConnectAuthCompletionResult result = await harness.CompleteAsync(OpenIdConnectAuthHarness.CreateResponse(code, begun.State, SigningRedirectUri), browser);
 
             Assert.IsTrue(result.Success, result.FailureReason?.ToString());
-            // The sealed begin time, for an auditor to repeat the check from the record.
+            // The sealed begin time, which the record keeps to show what the check compared.
             Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(beganAt), result.BeganAt);
         }
 

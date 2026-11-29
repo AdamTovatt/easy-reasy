@@ -118,9 +118,9 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         public HttpStatusCode? KeysStatusOverride { get; set; }
 
         /// <summary>
-        /// When set, the discovery document carries a member of this many characters besides its own, to make it long.
+        /// When set, the discovery document is padded with a member of its own to exactly this many bytes.
         /// </summary>
-        public int? MetadataPaddingLength { get; set; }
+        public int? MetadataLength { get; set; }
 
         /// <summary>
         /// Whether the discovery document's bytes begin with a UTF-8 byte-order mark, as some servers send.
@@ -229,8 +229,10 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
                     document["authorization_response_iss_parameter_supported"] = true;
                 }
 
-                if (MetadataPaddingLength is int paddingLength)
+                if (MetadataLength is int length)
                 {
+                    // ,"padding":"" adds 13 bytes besides the padding itself.
+                    int paddingLength = length - Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(document)) - 13;
                     document["padding"] = new string('x', paddingLength);
                 }
 
