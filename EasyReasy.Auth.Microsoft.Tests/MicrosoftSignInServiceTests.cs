@@ -14,6 +14,7 @@ namespace EasyReasy.Auth.Microsoft.Tests
                 MicrosoftAuthFailureReason.MissingAuthenticationContext,
                 MicrosoftAuthFailureReason.MissingAuthTime,
                 MicrosoftAuthFailureReason.StaleAuthTime,
+                MicrosoftAuthFailureReason.AuthTimeBeforeForcedLogin,
             ];
 
             foreach (MicrosoftAuthFailureReason reason in Enum.GetValues<MicrosoftAuthFailureReason>())

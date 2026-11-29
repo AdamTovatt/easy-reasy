@@ -117,7 +117,46 @@ namespace EasyReasy.Auth.Microsoft.Tests
             MicrosoftAuthBeginResult result = harness.Begin(
                 MicrosoftAuthHarness.CreateRequest(requiredAuthenticationContextId: "c7"), harness.CreateBrowser());
 
-            Assert.AreEqual("{\"id_token\":{\"acrs\":{\"essential\":true,\"value\":\"c7\"}}}", ParseQuery(result)["claims"].ToString());
+            JsonAssert.AreEqual("{\"id_token\":{\"acrs\":{\"essential\":true,\"value\":\"c7\"}}}", ParseQuery(result)["claims"].ToString());
+        }
+
+        [TestMethod]
+        public void Begin_WithPromptLogin_SendsEssentialAuthTimeClaimsRequest()
+        {
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+
+            MicrosoftAuthBeginResult result = harness.Begin(
+                MicrosoftAuthHarness.CreateRequest(prompt: MicrosoftAuthPrompt.Login), harness.CreateBrowser());
+
+            JsonAssert.AreEqual("{\"id_token\":{\"auth_time\":{\"essential\":true}}}", ParseQuery(result)["claims"].ToString());
+        }
+
+        [TestMethod]
+        public void Begin_WithPromptLoginAndRequiredAuthenticationContext_SendsOneClaimsRequestWithBoth()
+        {
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+
+            MicrosoftAuthBeginResult result = harness.Begin(
+                MicrosoftAuthHarness.CreateRequest(prompt: MicrosoftAuthPrompt.Login, requiredAuthenticationContextId: "c7"), harness.CreateBrowser());
+
+            Dictionary<string, StringValues> query = ParseQuery(result);
+            Assert.AreEqual(1, query["claims"].Count);
+            JsonAssert.AreEqual(
+                "{\"id_token\":{\"acrs\":{\"essential\":true,\"value\":\"c7\"},\"auth_time\":{\"essential\":true}}}",
+                query["claims"].ToString());
+        }
+
+        [TestMethod]
+        [DataRow(MicrosoftAuthPrompt.None)]
+        [DataRow(MicrosoftAuthPrompt.Consent)]
+        [DataRow(MicrosoftAuthPrompt.SelectAccount)]
+        public void Begin_WithPromptOtherThanLogin_SendsNoClaimsRequest(MicrosoftAuthPrompt prompt)
+        {
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+
+            MicrosoftAuthBeginResult result = harness.Begin(MicrosoftAuthHarness.CreateRequest(prompt: prompt), harness.CreateBrowser());
+
+            Assert.IsFalse(ParseQuery(result).ContainsKey("claims"));
         }
 
         [TestMethod]

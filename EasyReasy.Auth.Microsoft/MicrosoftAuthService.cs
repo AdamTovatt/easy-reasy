@@ -15,6 +15,17 @@ namespace EasyReasy.Auth.Microsoft
         private const int CodeVerifierSize = 32;
         private const int GeneratedNonceSize = 32;
 
+        /// <summary>
+        /// How far Microsoft's clock may run behind the server's when a forced login's <c>auth_time</c> is compared
+        /// with the time its flow began. The same as 2.0's, so an app moving to 2.0 keeps the rule.
+        /// </summary>
+        /// <remarks>
+        /// Internal, with its value repeated in prose in the <see cref="MicrosoftAuthPrompt.Login"/> and
+        /// <see cref="MicrosoftAuthFailureReason.AuthTimeBeforeForcedLogin"/> docs, the README and the release notes:
+        /// a 1.x patch adds no public API beyond the new failure reason.
+        /// </remarks>
+        internal static readonly TimeSpan ForcedLoginClockSkew = TimeSpan.FromMinutes(2);
+
         private readonly MicrosoftAuthOptions _options;
         private readonly MicrosoftAuthority _authority;
         private readonly MicrosoftAuthStateProtector _stateProtector;
@@ -57,6 +68,8 @@ namespace EasyReasy.Auth.Microsoft
             long? maxAgeSeconds = request.MaxAuthenticationAge is TimeSpan maxAge ? (long)maxAge.TotalSeconds : null;
 
             string bindingCookieHash = MicrosoftBindingCookie.Issue(httpContext, flowId, _options.StateLifetime);
+            DateTimeOffset now = _timeProvider.GetUtcNow();
+            bool forcesLogin = request.Prompt == MicrosoftAuthPrompt.Login;
 
             MicrosoftAuthState state = new MicrosoftAuthState
             {
@@ -67,9 +80,10 @@ namespace EasyReasy.Auth.Microsoft
                 RequiredTenantId = request.TenantId,
                 RequiredAuthenticationContextId = request.RequiredAuthenticationContextId,
                 MaxAuthenticationAgeSeconds = maxAgeSeconds,
+                ForcedLoginBeganAtUnixSeconds = forcesLogin ? now.ToUnixTimeSeconds() : null,
                 RedirectUri = request.RedirectUri,
                 CallerBinding = request.CallerBinding,
-                ExpiresAtUnixSeconds = (_timeProvider.GetUtcNow() + _options.StateLifetime).ToUnixTimeSeconds(),
+                ExpiresAtUnixSeconds = (now + _options.StateLifetime).ToUnixTimeSeconds(),
             };
             string protectedState = _stateProtector.Protect(state);
 
@@ -102,9 +116,10 @@ namespace EasyReasy.Auth.Microsoft
                 parameters["max_age"] = seconds.ToString(CultureInfo.InvariantCulture);
             }
 
-            if (request.RequiredAuthenticationContextId != null)
+            string? claimsRequest = CreateClaimsRequest(request.RequiredAuthenticationContextId, requestAuthTime: forcesLogin);
+            if (claimsRequest != null)
             {
-                parameters["claims"] = CreateAuthenticationContextClaimsRequest(request.RequiredAuthenticationContextId);
+                parameters["claims"] = claimsRequest;
             }
 
             string authorizationUrl = QueryHelpers.AddQueryString(_authority.GetAuthorizeEndpoint(state.RequiredTenantId), parameters);
@@ -166,7 +181,7 @@ namespace EasyReasy.Auth.Microsoft
 
         /// <summary>
         /// The rules a genuine token must also meet: no personal account, the flow's tenant, the allowed tenants,
-        /// the flow's authentication context and its max authentication age.
+        /// the flow's authentication context, its max authentication age and its forced login.
         /// </summary>
         private MicrosoftAuthFailureReason? CheckFlowRules(MicrosoftUserInfo userInfo, MicrosoftAuthState flow)
         {
@@ -193,16 +208,23 @@ namespace EasyReasy.Auth.Microsoft
                 return MicrosoftAuthFailureReason.MissingAuthenticationContext;
             }
 
-            if (flow.MaxAuthenticationAgeSeconds is long maxAgeSeconds)
+            if (flow.MaxAuthenticationAgeSeconds != null || flow.ForcedLoginBeganAtUnixSeconds != null)
             {
                 if (userInfo.AuthenticationTime is not DateTimeOffset authenticationTime)
                 {
                     return MicrosoftAuthFailureReason.MissingAuthTime;
                 }
 
-                if (_timeProvider.GetUtcNow() - authenticationTime > TimeSpan.FromSeconds(maxAgeSeconds))
+                if (flow.MaxAuthenticationAgeSeconds is long maxAgeSeconds
+                    && _timeProvider.GetUtcNow() - authenticationTime > TimeSpan.FromSeconds(maxAgeSeconds))
                 {
                     return MicrosoftAuthFailureReason.StaleAuthTime;
+                }
+
+                if (flow.ForcedLoginBeganAtUnixSeconds is long beganAtUnixSeconds
+                    && authenticationTime < DateTimeOffset.FromUnixTimeSeconds(beganAtUnixSeconds) - ForcedLoginClockSkew)
+                {
+                    return MicrosoftAuthFailureReason.AuthTimeBeforeForcedLogin;
                 }
             }
 
@@ -255,20 +277,39 @@ namespace EasyReasy.Auth.Microsoft
         }
 
         /// <summary>
-        /// The OIDC <c>claims</c> request for an authentication context, as Conditional Access expects it.
+        /// The OIDC <c>claims</c> request for the ID token, or null when the flow asks for no claim: <c>acrs</c> for an
+        /// authentication context, as Conditional Access expects it, and <c>auth_time</c> for a forced login, whose
+        /// Complete refuses a token without it.
         /// </summary>
-        private static string CreateAuthenticationContextClaimsRequest(string authenticationContextId)
+        private static string? CreateClaimsRequest(string? authenticationContextId, bool requestAuthTime)
         {
+            JsonObject idTokenClaims = new JsonObject();
+
+            if (requestAuthTime)
+            {
+                idTokenClaims["auth_time"] = new JsonObject
+                {
+                    ["essential"] = true,
+                };
+            }
+
+            if (authenticationContextId != null)
+            {
+                idTokenClaims["acrs"] = new JsonObject
+                {
+                    ["essential"] = true,
+                    ["value"] = authenticationContextId,
+                };
+            }
+
+            if (idTokenClaims.Count == 0)
+            {
+                return null;
+            }
+
             JsonObject claims = new JsonObject
             {
-                ["id_token"] = new JsonObject
-                {
-                    ["acrs"] = new JsonObject
-                    {
-                        ["essential"] = true,
-                        ["value"] = authenticationContextId,
-                    },
-                },
+                ["id_token"] = idTokenClaims,
             };
 
             return claims.ToJsonString();
