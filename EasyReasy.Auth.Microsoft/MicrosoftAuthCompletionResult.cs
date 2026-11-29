@@ -77,7 +77,7 @@ namespace EasyReasy.Auth.Microsoft
 
         /// <summary>
         /// Why the shared flow refused the sign-in: its state, binding cookie, response, code or token, or its max age
-        /// rule. A token whose <c>tid</c> or <c>oid</c> this package cannot read is reported here too, as
+        /// or forced login rule. A token whose <c>tid</c> or <c>oid</c> this package cannot read is reported here too, as
         /// <see cref="OpenIdConnectAuthFailureReason.InvalidToken"/>, the name its audit records have always carried.
         /// Null on success and when <see cref="MicrosoftFailureReason"/> is set.
         /// </summary>

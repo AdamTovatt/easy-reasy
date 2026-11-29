@@ -120,6 +120,19 @@ namespace EasyReasy.Auth.Microsoft.Tests
         }
 
         [TestMethod]
+        public async Task Begin_WithPromptLoginAndARequiredAuthenticationContextButNoMaxAge_AsksForAuthTimeAndAcrsInOneClaimsRequest()
+        {
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+
+            OpenIdConnectAuthBeginResult result = await harness.BeginAsync(
+                MicrosoftAuthHarness.CreateRequest(prompt: OpenIdConnectPrompt.Login, requiredAuthenticationContextId: "c7"), harness.CreateBrowser());
+            Dictionary<string, StringValues> query = ParseQuery(result);
+
+            Assert.IsFalse(query.ContainsKey("max_age"));
+            Assert.AreEqual("{\"id_token\":{\"auth_time\":{\"essential\":true},\"acrs\":{\"essential\":true,\"value\":\"c7\"}}}", query["claims"].ToString());
+        }
+
+        [TestMethod]
         public async Task Begin_WithCallerNonce_SendsThatNonce()
         {
             using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();

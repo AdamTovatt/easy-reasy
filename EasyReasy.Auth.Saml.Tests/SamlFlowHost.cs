@@ -45,6 +45,19 @@ namespace EasyReasy.Auth.Saml.Tests
 
         public FakeTimeProvider Clock { get; }
 
+        /// <summary>
+        /// Moves the clock forward to the next whole second unless it is on one, since the fake response writes its
+        /// instants to the second: a test of a boundary in whole seconds then lands exactly on it.
+        /// </summary>
+        public void AlignClockToWholeSecond()
+        {
+            long ticksIntoSecond = Clock.GetUtcNow().Ticks % TimeSpan.TicksPerSecond;
+            if (ticksIntoSecond != 0)
+            {
+                Clock.Advance(TimeSpan.FromTicks(TimeSpan.TicksPerSecond - ticksIntoSecond));
+            }
+        }
+
         public SamlAuthOptions Options { get; }
 
         public InMemorySamlAuthStore Store { get; }

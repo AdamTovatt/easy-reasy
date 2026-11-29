@@ -128,8 +128,11 @@ namespace EasyReasy.Auth.OpenIdConnect
             string nonce = request.Nonce ?? SecureToken.Generate();
             // max_age is whole seconds, so a fraction is dropped: the provider and completion then apply the same limit.
             long? maxAgeSeconds = request.MaxAuthenticationAge is TimeSpan maxAge ? (long)maxAge.TotalSeconds : null;
+            // Decided once: completion checks a forced login's auth_time, so Begin must ask for it whenever it seals one.
+            bool forcesLogin = request.Prompt == OpenIdConnectPrompt.Login;
 
             FlowBinding binding = BindingCookie.Issue(httpContext, _stateLifetime);
+            DateTimeOffset now = _timeProvider.GetUtcNow();
 
             OpenIdConnectState state = new OpenIdConnectState
             {
@@ -142,7 +145,9 @@ namespace EasyReasy.Auth.OpenIdConnect
                 ClientId = provider.ClientId,
                 RedirectUri = request.RedirectUri,
                 CallerBinding = request.CallerBinding,
-                ExpiresAtUnixSeconds = (_timeProvider.GetUtcNow() + _stateLifetime).ToUnixTimeSeconds(),
+                ExpiresAtUnixSeconds = (now + _stateLifetime).ToUnixTimeSeconds(),
+                BeganAtUnixSeconds = now.ToUnixTimeSeconds(),
+                ForcesLogin = forcesLogin,
                 MaxAuthenticationAgeSeconds = maxAgeSeconds,
                 AcceptedAcrValues = request.AcceptedAcrValues?.ToList(),
                 AcceptedAmrValues = request.AcceptedAmrValues?.ToList(),
@@ -180,7 +185,7 @@ namespace EasyReasy.Auth.OpenIdConnect
                 parameters["max_age"] = seconds.ToString(CultureInfo.InvariantCulture);
             }
 
-            if (CreateClaimsRequest(request) is string claims)
+            if (CreateClaimsRequest(request, asksForAuthTime: maxAgeSeconds != null || forcesLogin) is string claims)
             {
                 parameters["claims"] = claims;
             }
@@ -319,9 +324,9 @@ namespace EasyReasy.Auth.OpenIdConnect
 
         /// <summary>
         /// The rules a genuine token must also meet, the first broken one reported: the flow's expected identity, its
-        /// accepted <c>acr</c> and <c>amr</c> values, its required claim values, and last its max authentication age, so
-        /// a token that is both stale and of the wrong kind is reported for its kind, as Microsoft's authentication
-        /// context always was.
+        /// accepted <c>acr</c> and <c>amr</c> values, its required claim values, and last its max authentication age and
+        /// its forced login, so a token that is both stale and of the wrong kind is reported for its kind, as Microsoft's
+        /// authentication context always was.
         /// </summary>
         private OpenIdConnectAuthFailureReason? CheckFlowRules(OpenIdConnectUserInfo userInfo, OpenIdConnectState flow)
         {
@@ -382,6 +387,22 @@ namespace EasyReasy.Auth.OpenIdConnect
                 if (_timeProvider.GetUtcNow() - authenticationTime > TimeSpan.FromSeconds(maxAgeSeconds))
                 {
                     return OpenIdConnectAuthFailureReason.StaleAuthTime;
+                }
+            }
+
+            // prompt=login travels in the browser's address bar, where it can be removed, and a provider may not honour
+            // it. The authentication time is the provider's signed word, so only it shows credentials were entered after
+            // this flow began.
+            if (flow.ForcesLogin)
+            {
+                if (userInfo.AuthenticationTime is not DateTimeOffset authenticationTime)
+                {
+                    return OpenIdConnectAuthFailureReason.ForcedLoginMissingAuthTime;
+                }
+
+                if (authenticationTime < DateTimeOffset.FromUnixTimeSeconds(flow.BeganAtUnixSeconds) - OpenIdConnectClockSkew.Allowance)
+                {
+                    return OpenIdConnectAuthFailureReason.ForcedLoginBeforeBegin;
                 }
             }
 
@@ -448,14 +469,15 @@ namespace EasyReasy.Auth.OpenIdConnect
         }
 
         /// <summary>
-        /// The OIDC <c>claims</c> request for the flow's rules: <c>auth_time</c> for a max age, <c>acr</c> with the
-        /// accepted values, <c>amr</c>, and each required claim with its value. Null when there is nothing to ask for.
+        /// The OIDC <c>claims</c> request for the flow's rules: <c>auth_time</c> when a rule reads it (a max age or a
+        /// forced login), <c>acr</c> with the accepted values, <c>amr</c>, and each required claim with its value. Null
+        /// when there is nothing to ask for.
         /// </summary>
-        private static string? CreateClaimsRequest(OpenIdConnectAuthBeginRequest request)
+        private static string? CreateClaimsRequest(OpenIdConnectAuthBeginRequest request, bool asksForAuthTime)
         {
             JsonObject idTokenClaims = new JsonObject();
 
-            if (request.MaxAuthenticationAge != null)
+            if (asksForAuthTime)
             {
                 idTokenClaims["auth_time"] = new JsonObject { ["essential"] = true };
             }

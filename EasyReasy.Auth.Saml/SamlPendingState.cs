@@ -18,6 +18,17 @@ namespace EasyReasy.Auth.Saml
 
         public required string CompletionPath { get; init; }
 
+        /// <summary>
+        /// When Begin ran: a forced authentication must have happened after it.
+        /// </summary>
+        public required DateTimeOffset BeganAt { get; init; }
+
+        /// <summary>
+        /// Whether Begin sent <c>ForceAuthn</c>, so the assertion's <c>AuthnInstant</c> must be no earlier than
+        /// <see cref="BeganAt"/>, less the allowed clock skew.
+        /// </summary>
+        public required bool ForceAuthentication { get; init; }
+
         public required TimeSpan? MaxAuthenticationAge { get; init; }
 
         public required List<string>? AcceptedAuthnContextClassRefs { get; init; }

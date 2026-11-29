@@ -371,12 +371,91 @@ namespace EasyReasy.Auth.Saml.Tests
         public async Task Complete_AuthenticationNoOlderThanTheMaxAge_IsAccepted(int secondsFromNow)
         {
             await using SamlFlowHost host = await SamlFlowHost.StartAsync();
-            // The fake writes the instant to the second, so the clock is put on a whole second for the boundary.
-            host.Clock.Advance(TimeSpan.FromTicks(TimeSpan.TicksPerSecond - (host.Clock.GetUtcNow().Ticks % TimeSpan.TicksPerSecond)));
+            host.AlignClockToWholeSecond();
 
             SamlAuthCompletionResult result = await host.SignInThroughServiceAsync(
                 request => request.MaxAuthenticationAge = MaxAge,
                 response => response.AuthenticationInstant = host.Clock.GetUtcNow().AddSeconds(secondsFromNow));
+
+            Assert.IsTrue(result.Success, result.ToString());
+        }
+
+        [TestMethod]
+        public async Task Complete_ForceAuthenticationAndAnAuthenticationFromBeforeTheRequestWithinTheMaxAge_IsRefusedAsBeforeBegin()
+        {
+            // The re-check ForceAuthn with a five minute max age, answered from an authentication four minutes old: the
+            // max age holds, and only the time the sign-in began shows no credentials were entered for it.
+            await using SamlFlowHost host = await SamlFlowHost.StartAsync();
+            DateTimeOffset beforeTheRequest = host.Clock.GetUtcNow().AddMinutes(-4);
+
+            SamlAuthCompletionResult result = await host.SignInThroughServiceAsync(
+                request =>
+                {
+                    request.ForceAuthentication = true;
+                    request.MaxAuthenticationAge = MaxAge;
+                },
+                response => response.AuthenticationInstant = beforeTheRequest);
+
+            AssertRefused(result, SamlAuthFailureReason.ForcedAuthenticationBeforeBegin, SamlFlowHost.DefaultIdentity);
+        }
+
+        [TestMethod]
+        public async Task Complete_ForceAuthenticationWithoutAMaxAgeAndAnAuthenticationFromBeforeTheRequest_IsRefusedAsBeforeBegin()
+        {
+            await using SamlFlowHost host = await SamlFlowHost.StartAsync();
+
+            SamlAuthCompletionResult result = await host.SignInThroughServiceAsync(
+                request => request.ForceAuthentication = true,
+                response => response.AuthenticationInstant = host.Clock.GetUtcNow().AddHours(-1));
+
+            AssertRefused(result, SamlAuthFailureReason.ForcedAuthenticationBeforeBegin, SamlFlowHost.DefaultIdentity);
+        }
+
+        [TestMethod]
+        [DataRow(-120, true, DisplayName = "the clock skew before the sign-in began")]
+        [DataRow(-121, false, DisplayName = "a second beyond the clock skew")]
+        public async Task Complete_ForceAuthenticationAndAnAuthenticationAroundTheClockSkewBeforeBegin_AllowsTheSkewOnly(int secondsFromBegin, bool accepted)
+        {
+            await using SamlFlowHost host = await SamlFlowHost.StartAsync();
+            host.AlignClockToWholeSecond();
+
+            SamlAuthCompletionResult result = await host.SignInThroughServiceAsync(
+                request => request.ForceAuthentication = true,
+                response => response.AuthenticationInstant = host.Clock.GetUtcNow().AddSeconds(secondsFromBegin));
+
+            Assert.AreEqual(accepted ? null : SamlAuthFailureReason.ForcedAuthenticationBeforeBegin, result.FailureReason, result.ToString());
+        }
+
+        [TestMethod]
+        public async Task Complete_ForceAuthenticationAndAnAuthenticationFromBeforeTheRequestOfAnotherClass_IsRefusedForTheForcedAuthenticationFirst()
+        {
+            await using SamlFlowHost host = await SamlFlowHost.StartAsync();
+
+            SamlAuthCompletionResult result = await host.SignInThroughServiceAsync(
+                request =>
+                {
+                    request.ForceAuthentication = true;
+                    request.AcceptedAuthnContextClassRefs = [MfaClass];
+                },
+                response => response.AuthenticationInstant = host.Clock.GetUtcNow().AddHours(-1));
+
+            AssertRefused(result, SamlAuthFailureReason.ForcedAuthenticationBeforeBegin, SamlFlowHost.DefaultIdentity);
+        }
+
+        [TestMethod]
+        public async Task Complete_ForceAuthenticationAndAnAuthenticationAfterBeginButMinutesBeforeTheResponse_IsAccepted()
+        {
+            // Measured from the time the sign-in began, not from the response: a person who takes four minutes over the
+            // identity provider's sign-in page passes.
+            await using SamlFlowHost host = await SamlFlowHost.StartAsync();
+            FakeBrowser browser = new FakeBrowser(host.Clock);
+            SamlAuthBeginRequest request = SamlFlowHost.AppRequest(request => request.ForceAuthentication = true);
+            DateTimeOffset beganAt = host.Clock.GetUtcNow();
+            SamlAuthBeginResult? begun = await host.ServiceBeginAsync(browser, request);
+            host.Clock.Advance(TimeSpan.FromMinutes(5));
+
+            string code = await host.AnswerAsync(begun!.RedirectUrl, response => response.AuthenticationInstant = beganAt.AddMinutes(1));
+            SamlAuthCompletionResult result = await host.ServiceCompleteAsync(browser, code, request.CallerBinding);
 
             Assert.IsTrue(result.Success, result.ToString());
         }

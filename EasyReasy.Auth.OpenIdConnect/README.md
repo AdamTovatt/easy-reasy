@@ -221,19 +221,20 @@ A flow's provider is resolved again at completion, and a provider whose issuer o
 | `StateKey` | yes | Exactly 32 bytes, the AES-256 key that seals the `state`. Use a key for this alone, never your MFA-secret cipher's, the JWT secret or another package's state key. Copied at registration. Changing it only fails flows in progress. |
 | `StateLifetime` | no | How long a begun flow can be completed, default 10 minutes. The binding cookie expires with it. |
 
-The package calls providers through a named `HttpClient`, `OpenIdConnectCodeFlow.HttpClientName`. Configure it with `services.AddHttpClient(OpenIdConnectCodeFlow.HttpClientName)` to add a proxy or a timeout. The clock is the registered `TimeProvider` (`TimeProvider.System` unless one is registered): state expiry, token lifetime and the max authentication age are all checked against it.
+The package calls providers through a named `HttpClient`, `OpenIdConnectCodeFlow.HttpClientName`. Configure it with `services.AddHttpClient(OpenIdConnectCodeFlow.HttpClientName)` to add a proxy or a timeout. The clock is the registered `TimeProvider` (`TimeProvider.System` unless one is registered): state expiry, token lifetime, the max authentication age and a forced login's begin time are all checked against it.
 
 ## Re-checking a sign-in
 
 `OpenIdConnectSignInSettings` (and `OpenIdConnectAuthBeginRequest` for your own flows) carry the rules a flow is begun with. Each is sent to the provider and checked again on the ID token, so a provider that ignores a request is still refused:
 
-- **`MaxAuthenticationAge`**: sent as `max_age` in whole seconds, with `auth_time` asked for as an essential claim. A token without `auth_time` is refused as `MissingAuthTime`, and one older than the age as `StaleAuthTime`. The age is the server clock's now minus `auth_time` with no skew allowance, so keep the clock synchronized; an `auth_time` ahead of the server clock counts as no age. This proves the person authenticated within that time, not that a second factor ran.
+- **`Prompt`** `Login`: sent as `prompt=login`, with `auth_time` asked for as an essential claim. A token without `auth_time` is refused as `ForcedLoginMissingAuthTime`, and one earlier than the moment the flow began, less two minutes of clock skew, as `ForcedLoginBeforeBegin`, with or without a max age. Begin seals the time it began in the state, so this proves the person entered their credentials after this flow began, whatever the browser removed from the authorize URL and whether or not the provider honoured the prompt.
+- **`MaxAuthenticationAge`**: sent as `max_age` in whole seconds, with `auth_time` asked for as an essential claim. A token without `auth_time` is refused as `MissingAuthTime`, and one older than the age as `StaleAuthTime`. The age is the server clock's now minus `auth_time` with no skew allowance, so keep the clock synchronized; an `auth_time` ahead of the server clock counts as no age. This proves the person authenticated within that time, not that they authenticated for this flow (that is `Prompt` `Login`), nor that a second factor ran.
 - **`AcceptedAcrValues`**: asked for as an essential `acr` claim with these values. A token without `acr` is `MissingAcr`, and one with another value `AcrNotAccepted`.
 - **`AcceptedAmrValues`**: asked for as an essential `amr` claim. A token without `amr` is `MissingAmr`, and one holding none of these `AmrNotAccepted`. With both `acr` and `amr` values set, the token must meet both.
 - **`RequiredClaimValues`**: further claims with the one value each must have (equal, or as an array, holding it), asked for as essential claims. A missing claim is `MissingRequiredClaim`, another value `RequiredClaimMismatch`. Names may not be `auth_time`, `acr` or `amr`.
 - **`ExpectedIdentity`** (begin request only): the account the person must sign in as, for a re-check of a signed-in user. Another account is `IdentityMismatch`.
 
-A matching `acr` or `amr` proves what the provider asserts, not that a factor ran for this act: a provider may report a factor from earlier in its session. Which values a provider sends, and whether it honours `prompt` and `max_age`, is the provider's property, so check its documentation.
+A matching `acr` or `amr` proves what the provider asserts, not that a factor ran for this act: a provider may report a factor from earlier in its session. Which values a provider sends, and whether it sends `auth_time`, which a max age and `prompt=login` need, is the provider's property, so check its documentation.
 
 ## Your own flows: linking an account, re-checking at signing
 
@@ -277,7 +278,7 @@ app.MapPost("/api/sign/{recordId}/oidc", async (string recordId, OpenIdConnectAu
 
 `OpenIdConnectAuthBeginRequest.Nonce` ties the sign-in to something of yours (for example a hash of the record being signed); it comes back as `OpenIdConnectUserInfo.Nonce`.
 
-**Signing evidence.** On success, `OpenIdConnectAuthCompletionResult.IdToken` is the raw ID token the identity was read from, after every check passed: the provider's own signature over the account, the sign-in time, `acr`, `amr` and your nonce. Seal it with the record (encrypted, access audited) and never log it or send it to a browser: until it expires it is a bearer credential for your client id. Keep `IdTokenSigningKey`, the provider's public key it verified with as a JSON Web Key (with the provider's `x5c` certificates when its key set has them), with it: providers drop a key from their key set once they rotate it out, and the saved key is what lets the signature be checked after that. A later check shows the token was signed by that key; that the key was the provider's rests on your record that this server read it from the provider's key set at sign-in, so seal the key with the token and the record. The result's `ToString()` shows the token as `[REDACTED]`, its JSON leaves out the token, the key and `UserInfo`, and the sign-in endpoints never pass the token on.
+**Signing evidence.** On success, `OpenIdConnectAuthCompletionResult.IdToken` is the raw ID token the identity was read from, after every check passed: the provider's own signature over the account, the sign-in time, `acr`, `amr` and your nonce. Seal it with the record (encrypted, access audited) and never log it or send it to a browser: until it expires it is a bearer credential for your client id. Keep `IdTokenSigningKey`, the provider's public key it verified with as a JSON Web Key (with the provider's `x5c` certificates when its key set has them), with it: providers drop a key from their key set once they rotate it out, and the saved key is what lets the signature be checked after that. A later check shows the token was signed by that key; that the key was the provider's rests on your record that this server read it from the provider's key set at sign-in, so seal the key with the token and the record. The token's `auth_time` is the sign-in time, but the time the flow began, which `prompt=login` was checked against, is not in the token: the check is made at completion, so an auditor checking it later needs your own record of when the re-check began, kept with the record. The result's `ToString()` shows the token as `[REDACTED]`, its JSON leaves out the token, the key and `UserInfo`, and the sign-in endpoints never pass the token on.
 
 `CompleteAsync` returns an `OpenIdConnectAuthFailureReason` on refusal. It throws when the provider's token endpoint cannot be reached or answers with a status other than 400 or 401, such as a server error or a 429 (`HttpRequestException`), when the discovery document or keys cannot be retrieved, and when the token endpoint refuses the client itself, such as `invalid_client` for an expired secret (`InvalidOperationException`): an outage or a configuration error is not a refusal of the person.
 
@@ -309,7 +310,7 @@ Begin sets a `__Host-easyreasy-oidc-` cookie (HttpOnly, Secure, SameSite=Lax) fo
 
 ## Discovery and signing keys
 
-Each provider's discovery document and keys are fetched through the named `HttpClient`, cached per discovery address and issuer, and refreshed periodically. A document is checked before it is used or cached: its `issuer` must be the provider's, and its authorize endpoint must be https (or http on `localhost`, a name under it or a loopback address), and its token endpoint https. Plain http on a loopback host is allowed for the token endpoint and key set only when the provider's own discovery address is one, as a local test provider's is, so a remote provider's document cannot point the server at this machine's own services. When a token names a key the cache does not hold yet, because the provider rotated its keys, the keys are fetched again at once and the token validated once more before it is refused: the code is single-use, so a refusal would send the person back to the provider. Only a token returned by the token endpoint over the server's own connection reaches that fetch. Token lifetimes allow five minutes of clock skew.
+Each provider's discovery document and keys are fetched through the named `HttpClient`, cached per discovery address and issuer, and refreshed periodically. A document is checked before it is used or cached: its `issuer` must be the provider's, and its authorize endpoint must be https (or http on `localhost`, a name under it or a loopback address), and its token endpoint https. Plain http on a loopback host is allowed for the token endpoint and key set only when the provider's own discovery address is one, as a local test provider's is, so a remote provider's document cannot point the server at this machine's own services. When a token names a key the cache does not hold yet, because the provider rotated its keys, the keys are fetched again at once and the token validated once more before it is refused: the code is single-use, so a refusal would send the person back to the provider. Only a token returned by the token endpoint over the server's own connection reaches that fetch. Token lifetimes allow two minutes of clock skew, the package's one allowance, which a forced login's `auth_time` is also given.
 
 ## Audit Logging
 
@@ -346,8 +347,9 @@ If you register an `IAuthAuditLogger` (see "Security Audit Logging" in the EasyR
 | `MissingAmr` / `AmrNotAccepted` | `Rejected` | The flow named `amr` values, and the token has none or none of them. |
 | `MissingRequiredClaim` / `RequiredClaimMismatch` | `Rejected` | The flow required a claim value, and the token lacks the claim or has another value. |
 | `MissingAuthTime` / `StaleAuthTime` | `Rejected` | The flow set a max age, and the token has no `auth_time` or an older one. |
+| `ForcedLoginMissingAuthTime` / `ForcedLoginBeforeBegin` | `Rejected` | The flow was begun with `prompt=login`, and the token has no `auth_time` or one earlier than the flow's begin, less two minutes of clock skew. |
 
-When a token breaks several of the flow's rules, the first in this order is reported: identity, `acr`, `amr`, required claims, max age.
+When a token breaks several of the flow's rules, the first in this order is reported: identity, `acr`, `amr`, required claims, max age, forced login.
 
 ## Models
 
@@ -375,7 +377,7 @@ A readonly struct of `Issuer` and `Subject`, compared ordinally. `ToString()` is
 | Property | Type | Description |
 |----------|------|-------------|
 | `RedirectUri` | `string` (required) | The sign-in page's redirect URI, one of the provider's. |
-| `Prompt` | `OpenIdConnectPrompt?` | `Login`, `None`, `Consent` or `SelectAccount`, or null to send none. |
+| `Prompt` | `OpenIdConnectPrompt?` | `Login`, `None`, `Consent` or `SelectAccount`, or null to send none. `Login` is checked at completion; see "Re-checking a sign-in". |
 | `MaxAuthenticationAge` | `TimeSpan?` | See "Re-checking a sign-in". |
 | `AcceptedAcrValues` | `IReadOnlyList<string>?` | See "Re-checking a sign-in". |
 | `AcceptedAmrValues` | `IReadOnlyList<string>?` | See "Re-checking a sign-in". |

@@ -21,7 +21,8 @@ namespace EasyReasy.Auth.Microsoft
         public Guid? TenantId { get; init; }
 
         /// <summary>
-        /// The <c>prompt</c> to send, or null to send none.
+        /// The <c>prompt</c> to send, or null to send none. <see cref="OpenIdConnectPrompt.Login"/> is checked at
+        /// completion; see <see cref="MicrosoftAuthBeginRequest.Prompt"/>.
         /// </summary>
         public OpenIdConnectPrompt? Prompt { get; init; }
 

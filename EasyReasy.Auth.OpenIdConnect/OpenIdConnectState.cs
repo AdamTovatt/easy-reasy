@@ -69,6 +69,19 @@ namespace EasyReasy.Auth.OpenIdConnect
         public required long ExpiresAtUnixSeconds { get; init; }
 
         /// <summary>
+        /// When Begin ran, in Unix seconds: a forced login must have authenticated after it.
+        /// </summary>
+        [JsonPropertyName("t")]
+        public required long BeganAtUnixSeconds { get; init; }
+
+        /// <summary>
+        /// Whether Begin sent <c>prompt=login</c>, so completion requires an <c>auth_time</c> no earlier than
+        /// <see cref="BeganAtUnixSeconds"/>, less the allowed clock skew.
+        /// </summary>
+        [JsonPropertyName("l")]
+        public required bool ForcesLogin { get; init; }
+
+        /// <summary>
         /// The max authentication age in seconds, or null.
         /// </summary>
         [JsonPropertyName("m")]

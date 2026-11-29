@@ -105,6 +105,8 @@ namespace EasyReasy.Auth.Saml
                 IdentityProviderEntityId = metadata.EntityId,
                 CallerBinding = request.CallerBinding,
                 CompletionPath = request.CompletionPath,
+                BeganAt = now,
+                ForceAuthentication = request.ForceAuthentication,
                 MaxAuthenticationAge = request.MaxAuthenticationAge,
                 AcceptedAuthnContextClassRefs = request.AcceptedAuthnContextClassRefs?.ToList(),
                 ExpectedIdentity = request.ExpectedIdentity,
@@ -313,6 +315,14 @@ namespace EasyReasy.Auth.Saml
             if (state.MaxAuthenticationAge is TimeSpan maxAge && _timeProvider.GetUtcNow() - assertion.AuthenticationInstant > maxAge)
             {
                 return SamlAuthFailureReason.StaleAuthentication;
+            }
+
+            // An unsigned AuthnRequest travels in the browser's address bar, where ForceAuthn can be removed, and an
+            // identity provider may not honour it. The AuthnInstant is the identity provider's signed word, so only it
+            // shows credentials were entered after this sign-in began.
+            if (state.ForceAuthentication && assertion.AuthenticationInstant < state.BeganAt - SamlClockSkew.Allowance)
+            {
+                return SamlAuthFailureReason.ForcedAuthenticationBeforeBegin;
             }
 
             if (state.AcceptedAuthnContextClassRefs != null)

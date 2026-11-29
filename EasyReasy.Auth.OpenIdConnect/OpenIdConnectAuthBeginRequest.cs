@@ -8,10 +8,11 @@ namespace EasyReasy.Auth.OpenIdConnect
     /// Every value here except <see cref="ProviderKey"/> and <see cref="LoginHint"/> decides what the resulting sign-in
     /// proves, so build it from the application's own rules for the flow, never from what the browser sends.
     /// <para>
-    /// A re-check at a sensitive moment is <see cref="Prompt"/> <see cref="OpenIdConnectPrompt.Login"/> with a
-    /// <see cref="MaxAuthenticationAge"/>, and optionally <see cref="AcceptedAcrValues"/> or
-    /// <see cref="AcceptedAmrValues"/>. A matching <c>acr</c> or <c>amr</c> proves what the provider asserts, not that a
-    /// factor ran for this act: a provider may report a factor from earlier in its session.
+    /// A re-check at a sensitive moment is <see cref="Prompt"/> <see cref="OpenIdConnectPrompt.Login"/>, which completion
+    /// verifies from the token's <c>auth_time</c> against the time Begin ran, and optionally a
+    /// <see cref="MaxAuthenticationAge"/>, <see cref="AcceptedAcrValues"/> or <see cref="AcceptedAmrValues"/>. A matching
+    /// <c>acr</c> or <c>amr</c> proves what the provider asserts, not that a factor ran for this act: a provider may
+    /// report a factor from earlier in its session.
     /// </para>
     /// </remarks>
     public sealed class OpenIdConnectAuthBeginRequest
@@ -40,6 +41,14 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <summary>
         /// The <c>prompt</c> to send, or null to send none.
         /// </summary>
+        /// <remarks>
+        /// <see cref="OpenIdConnectPrompt.Login"/> is also checked at completion: Begin asks for <c>auth_time</c> as an
+        /// essential claim, and completion refuses a token without it
+        /// (<see cref="OpenIdConnectAuthFailureReason.ForcedLoginMissingAuthTime"/>) or with one earlier than the time
+        /// Begin ran, less two minutes of clock skew (<see cref="OpenIdConnectAuthFailureReason.ForcedLoginBeforeBegin"/>),
+        /// with or without a <see cref="MaxAuthenticationAge"/>. That proves the person entered credentials after this flow
+        /// began, whatever the browser removed from the authorize URL and whether or not the provider honoured the prompt.
+        /// </remarks>
         public OpenIdConnectPrompt? Prompt { get; init; }
 
         /// <summary>
