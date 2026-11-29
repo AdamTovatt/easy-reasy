@@ -96,7 +96,7 @@ namespace EasyReasy.Auth.Saml.Tests
         {
             DateTimeOffset now = WholeSecondNow();
             DateTimeOffset notBefore = now.AddMinutes(-1);
-            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notBefore - SamlResponseValidator.AllowedClockSkew));
+            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notBefore - SamlClockSkew.Allowance));
             FakeSamlResponse response = RespondValidUntil(harness, now, now.AddHours(1));
             response.ConditionsNotBefore = notBefore;
 
@@ -110,7 +110,7 @@ namespace EasyReasy.Auth.Saml.Tests
         {
             DateTimeOffset now = WholeSecondNow();
             DateTimeOffset notOnOrAfter = now.AddMinutes(10);
-            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + SamlResponseValidator.AllowedClockSkew - TimeSpan.FromSeconds(1)));
+            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + SamlClockSkew.Allowance - TimeSpan.FromSeconds(1)));
             FakeSamlResponse response = RespondValidUntil(harness, now, now.AddHours(1));
             response.ConditionsNotOnOrAfter = notOnOrAfter;
 
@@ -124,7 +124,7 @@ namespace EasyReasy.Auth.Saml.Tests
         {
             DateTimeOffset now = WholeSecondNow();
             DateTimeOffset notOnOrAfter = now.AddMinutes(10);
-            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + SamlResponseValidator.AllowedClockSkew));
+            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + SamlClockSkew.Allowance));
             FakeSamlResponse response = RespondValidUntil(harness, now, now.AddHours(1));
             response.ConditionsNotOnOrAfter = notOnOrAfter;
 
@@ -138,7 +138,7 @@ namespace EasyReasy.Auth.Saml.Tests
         {
             DateTimeOffset now = WholeSecondNow();
             DateTimeOffset notOnOrAfter = now.AddMinutes(10);
-            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + SamlResponseValidator.AllowedClockSkew - TimeSpan.FromSeconds(1)));
+            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + SamlClockSkew.Allowance - TimeSpan.FromSeconds(1)));
             FakeSamlResponse response = RespondValidUntil(harness, now, now.AddHours(1));
             response.ConfirmationNotOnOrAfter = notOnOrAfter;
 
@@ -152,7 +152,7 @@ namespace EasyReasy.Auth.Saml.Tests
         {
             DateTimeOffset now = WholeSecondNow();
             DateTimeOffset notOnOrAfter = now.AddMinutes(10);
-            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + SamlResponseValidator.AllowedClockSkew));
+            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + SamlClockSkew.Allowance));
             FakeSamlResponse response = RespondValidUntil(harness, now, now.AddHours(1));
             response.ConfirmationNotOnOrAfter = notOnOrAfter;
 

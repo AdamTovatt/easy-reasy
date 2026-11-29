@@ -24,11 +24,6 @@ namespace EasyReasy.Auth.Saml
     /// </summary>
     internal sealed class SamlResponseValidator
     {
-        /// <summary>
-        /// How far the identity provider's clock may be from this server's when checking the assertion's times.
-        /// </summary>
-        internal static readonly TimeSpan AllowedClockSkew = TimeSpan.FromMinutes(2);
-
         private const string BearerConfirmationMethod = "urn:oasis:names:tc:SAML:2.0:cm:bearer";
         private const string AssertionNamespace = "urn:oasis:names:tc:SAML:2.0:assertion";
         private const string AssertionElementName = "Assertion";
@@ -290,7 +285,7 @@ namespace EasyReasy.Auth.Saml
                 throw new SamlResponseRejectedException("The assertion has no Conditions.");
             }
 
-            if (conditions.NotBefore is DateTime notBefore && now < ToUtc(notBefore) - AllowedClockSkew)
+            if (conditions.NotBefore is DateTime notBefore && now < ToUtc(notBefore) - SamlClockSkew.Allowance)
             {
                 throw new SamlResponseRejectedException($"The assertion is not valid before {ToUtc(notBefore):O}.");
             }
@@ -345,7 +340,7 @@ namespace EasyReasy.Auth.Saml
                 throw new SamlResponseRejectedException($"No NotOnOrAfter on the {what}.");
             }
 
-            if (now >= ToUtc(expiry) + AllowedClockSkew)
+            if (now >= ToUtc(expiry) + SamlClockSkew.Allowance)
             {
                 throw new SamlResponseRejectedException($"The {what} expired at {ToUtc(expiry):O}.");
             }

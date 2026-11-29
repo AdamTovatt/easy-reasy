@@ -86,6 +86,18 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
+        public async Task Begin_WithPromptLoginAndNoMaxAge_AsksForAuthTimeAsEssential()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+
+            OpenIdConnectAuthBeginResult result = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(prompt: OpenIdConnectPrompt.Login), harness.CreateBrowser());
+            Dictionary<string, StringValues> query = OpenIdConnectAuthHarness.ParseQuery(result.AuthorizationUrl);
+
+            Assert.IsFalse(query.ContainsKey("max_age"));
+            Assert.AreEqual("{\"id_token\":{\"auth_time\":{\"essential\":true}}}", query["claims"].ToString());
+        }
+
+        [TestMethod]
         public async Task Begin_WithAcceptedAcrAndAmrValues_AsksForAcrWithTheValuesAndAmrAsEssential()
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();

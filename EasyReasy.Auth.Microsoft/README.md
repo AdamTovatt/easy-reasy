@@ -23,7 +23,7 @@ In the Microsoft Entra admin center, under **App registrations**:
 1. **New registration.** For supported account types, choose *Accounts in any organizational directory* to let any work or school tenant sign in (and narrow it with `AllowedTenantIds` or a per-request tenant), or *Accounts in this organizational directory only* for one tenant. Never include personal Microsoft accounts: the package refuses them.
 2. **Authentication → Add a platform → Web**, and add each redirect URI your application uses: one page per flow (for example `https://app.example/auth/microsoft/callback` for sign-in and `https://app.example/sign/microsoft/callback` for a re-check at signing). Do not use the *Single-page application* platform: the code is redeemed by the server with a client secret, which only the Web platform allows. Leave the implicit grant options off.
 3. **Certificates & secrets → New client secret.** Store the value as a server secret; it is `ClientSecret` below. Certificate credentials are not supported.
-4. **Token configuration → Add optional claim → ID**, and add `auth_time` (needed for a max authentication age) and `acrs` (needed for a required authentication context). Without them, a flow that asks for either is refused as `MissingAuthTime` or `MissingAuthenticationContext`.
+4. **Token configuration → Add optional claim → ID**, and add `auth_time` (needed for a max authentication age and for `prompt=login`) and `acrs` (needed for a required authentication context). Without them, a flow that asks for one is refused as `MissingAuthTime`, `ForcedLoginMissingAuthTime` or `MissingAuthenticationContext`.
 
 The scopes are `openid profile`, which need no admin consent.
 
@@ -176,9 +176,10 @@ The package calls Microsoft through EasyReasy.Auth.OpenIdConnect's named `HttpCl
 
 ## Second factor and sign-in freshness
 
-`MicrosoftSignInSettings` (and `MicrosoftAuthBeginRequest` for your own flows) carry two optional checks:
+`MicrosoftSignInSettings` (and `MicrosoftAuthBeginRequest` for your own flows) carry three optional checks:
 
-- **`MaxAuthenticationAge`**: Begin sends `max_age` in whole seconds, and Complete refuses a token without `auth_time` (`MissingAuthTime`) or with one older than the age (`StaleAuthTime`). The age is measured on the server's clock with no skew allowance, so keep it synchronized (or allow for its drift in the age you choose); an `auth_time` ahead of the server clock counts as no age. This proves the user entered their credentials within that time. It does not prove a second factor ran: Microsoft can satisfy an MFA requirement from an earlier MFA in the session, and `prompt=login` only forces the credentials to be entered again.
+- **`Prompt`** `Login`: Begin sends `prompt=login` and asks for `auth_time` as an essential claim, and Complete refuses a token without `auth_time` (`ForcedLoginMissingAuthTime`) or with one earlier than the moment the flow began, less two minutes of clock skew (`ForcedLoginBeforeBegin`), with or without a max age. Begin seals the time it began in the state, so this proves the user entered their credentials after this flow began, whatever the browser removed from the authorize URL. It needs `auth_time` as an optional claim on the app registration (above).
+- **`MaxAuthenticationAge`**: Begin sends `max_age` in whole seconds, and Complete refuses a token without `auth_time` (`MissingAuthTime`) or with one older than the age (`StaleAuthTime`). The age is measured on the server's clock with no skew allowance, so keep it synchronized (or allow for its drift in the age you choose); an `auth_time` ahead of the server clock counts as no age. This proves the user entered their credentials within that time, not for this flow (that is `prompt=login`). It does not prove a second factor ran: Microsoft can satisfy an MFA requirement from an earlier MFA in the session, and `prompt=login` only forces the credentials to be entered again.
 - **`RequiredAuthenticationContextId`**: Begin asks for a Conditional Access authentication context (for example `c1`) through the `claims` parameter, and Complete refuses a token whose `acrs` does not contain it (`MissingAuthenticationContext`). Conditional Access puts the id in `acrs` only when every policy assigned to it is satisfied. This is how a sign-in proves a second factor ran, and it rests on tenant setup the package cannot see from the token.
 
 The tenant setup a required authentication context relies on:
@@ -192,7 +193,7 @@ What that cannot cover: Microsoft issues the `acrs` value even when no policy is
 
 `MicrosoftUserInfo.AuthenticationMethods` (`amr`) is passed through as given, for information only; it does not prove a second factor ran at this sign-in.
 
-A token that both lacks the required authentication context and is older than the max age is refused as `MissingAuthenticationContext`: the context is checked first.
+A token that both lacks the required authentication context and is older than the max age is refused as `MissingAuthenticationContext`: the context is checked first, then the max age, and the forced login last.
 
 ## Your own flows: linking an account, re-checking at signing
 
@@ -235,7 +236,7 @@ app.MapPost("/api/sign/{recordId}/microsoft", async (string recordId, OpenIdConn
 
 `MicrosoftAuthBeginRequest.Nonce` lets a flow tie the sign-in to something of yours (for example a hash of the record being signed); it comes back as `MicrosoftUserInfo.Nonce`.
 
-**Signing evidence.** On success, `MicrosoftAuthCompletionResult.IdToken` is the raw ID token the identity was read from, after every check passed. It carries Microsoft's own signature over the account, the sign-in time, the authentication contexts and your nonce, so a record signed through a re-check carries Microsoft's signature over those facts. Seal it with the record (encrypted, access audited) and never log it or send it to a browser: until it expires it is a bearer credential for your client id. Keep `IdTokenSigningKey`, Microsoft's public key the token verified with as a JSON Web Key (with Microsoft's `x5c` certificate), with it: Microsoft rotates and retires keys, and the saved key is what lets the signature be checked after that. A later check shows the token was signed by that key; that the key was Microsoft's rests on your record that this server read it from Microsoft's key set at sign-in, so seal the key with the token and the record. The result's `ToString()` shows the token as `[REDACTED]` and its JSON leaves out the token, the key and `UserInfo`, and the sign-in endpoints never pass the token on: your `IMicrosoftAuthHandler` and the audit record do not see it.
+**Signing evidence.** On success, `MicrosoftAuthCompletionResult.IdToken` is the raw ID token the identity was read from, after every check passed. It carries Microsoft's own signature over the account, the sign-in time, the authentication contexts and your nonce, so a record signed through a re-check carries Microsoft's signature over those facts. Seal it with the record (encrypted, access audited) and never log it or send it to a browser: until it expires it is a bearer credential for your client id. Keep `IdTokenSigningKey`, Microsoft's public key the token verified with as a JSON Web Key (with Microsoft's `x5c` certificate), with it: Microsoft rotates and retires keys, and the saved key is what lets the signature be checked after that. A later check shows the token was signed by that key; that the key was Microsoft's rests on your record that this server read it from Microsoft's key set at sign-in, so seal the key with the token and the record. The token's `auth_time` is the sign-in time, but the time the flow began, which `prompt=login` was checked against, is not in the token: the check is made at completion, so an auditor checking it later needs your own record of when the re-check began, kept with the record. The result's `ToString()` shows the token as `[REDACTED]` and its JSON leaves out the token, the key and `UserInfo`, and the sign-in endpoints never pass the token on: your `IMicrosoftAuthHandler` and the audit record do not see it.
 
 `CompleteAsync` returns a refusal as the shared flow's `FlowFailureReason` or the Entra rules' `MicrosoftFailureReason`, exactly one of them (see "Refusal reasons"). It throws when Microsoft's token endpoint cannot be reached or answers with a status other than 400 or 401, such as a server error or a 429 (`HttpRequestException`), when Microsoft's OpenID configuration or signing keys cannot be retrieved, and when the token endpoint refuses the client itself, such as `invalid_client` for an expired client secret (`InvalidOperationException`). `BeginAsync` reads the OpenID configuration too, so it throws `InvalidOperationException` while Microsoft is unreachable.
 
@@ -274,8 +275,8 @@ Microsoft's OpenID configuration and signing keys are fetched for the flow's ten
 If you register an `IAuthAuditLogger` (see "Security Audit Logging" in the EasyReasy.Auth README), the sign-in endpoint invokes `OnExternalAuthAsync` after every attempt, success or failure, before the response is written. The begin endpoint reports nothing, since nobody has signed in yet.
 
 - `Provider` is `"microsoft"`.
-- `AttemptedSubject` is `tid:oid` (for example `22222222-bbbb-4bbb-8bbb-222222222222:44444444-dddd-4ddd-8ddd-444444444444`) on success and whenever a genuine token was refused by the tenant, authentication context or max age rules or by your handler returning null; it is null when the state, the cookie, the caller binding, the response, the code or the token failed, since no trustworthy account is known then.
-- `FailureReason`, the audit category in the tables below, is `InvalidToken` for a failure of those, and `Rejected` for a genuine account refused by the tenant, authentication context or max age rules, or by your handler returning null.
+- `AttemptedSubject` is `tid:oid` (for example `22222222-bbbb-4bbb-8bbb-222222222222:44444444-dddd-4ddd-8ddd-444444444444`) on success and whenever a genuine token was refused by the tenant, authentication context, max age or forced login rules or by your handler returning null; it is null when the state, the cookie, the caller binding, the response, the code or the token failed, since no trustworthy account is known then.
+- `FailureReason`, the audit category in the tables below, is `InvalidToken` for a failure of those, and `Rejected` for a genuine account refused by the tenant, authentication context, max age or forced login rules, or by your handler returning null.
 - `FailureDetail` is the reason's member name (`MicrosoftAuthCompletionResult.FailureDetail`) for every refusal the package makes itself, and null when your handler refused. No `MicrosoftAuthFailureReason` member shares a name with an `OpenIdConnectAuthFailureReason` member, so the name alone tells the check. Member names are a stable contract, so they are safe to store and query.
 
 As with the other result types, log the metadata, never the whole result: on success it embeds the issued bearer token.
@@ -304,6 +305,8 @@ The shared flow's refusals are EasyReasy.Auth.OpenIdConnect's `OpenIdConnectAuth
 | `NonceMismatch` | `InvalidToken` | The nonce is missing or not the flow's. |
 | `MissingAuthTime` | `Rejected` | The flow set a max age and the token has no `auth_time`. |
 | `StaleAuthTime` | `Rejected` | The flow set a max age and `auth_time` is older. |
+| `ForcedLoginMissingAuthTime` | `Rejected` | The flow was begun with `prompt=login` and the token has no `auth_time`. |
+| `ForcedLoginBeforeBegin` | `Rejected` | The flow was begun with `prompt=login` and `auth_time` is earlier than the flow's begin, less two minutes of clock skew. |
 
 The Entra rules' refusals are `MicrosoftAuthFailureReason`, in the result's `MicrosoftFailureReason`, each of a genuine account and so always `Rejected`:
 
@@ -335,7 +338,7 @@ The Entra rules' refusals are `MicrosoftAuthFailureReason`, in the result's `Mic
 |----------|------|-------------|
 | `RedirectUri` | `string` (required) | The sign-in page's redirect URI, one of `RedirectUris`. |
 | `TenantId` | `Guid?` | The tenant the account must belong to, or null for any work or school tenant. |
-| `Prompt` | `OpenIdConnectPrompt?` | `Login`, `None`, `Consent` or `SelectAccount`, or null to send none. |
+| `Prompt` | `OpenIdConnectPrompt?` | `Login`, `None`, `Consent` or `SelectAccount`, or null to send none. `Login` is checked at completion; see "Second factor and sign-in freshness". |
 | `RequiredAuthenticationContextId` | `string?` | The authentication context the sign-in must satisfy, or null. |
 | `MaxAuthenticationAge` | `TimeSpan?` | The longest accepted time since the user entered credentials, or null. |
 
@@ -348,7 +351,7 @@ The input to `IMicrosoftAuthService.BeginAsync` for your own flows, which return
 | `RedirectUri` | `string` (required) | One of `RedirectUris`, compared exactly. The code is redeemed with this same URI, and completion refuses a response posted from another. |
 | `CallerBinding` | `string` (required) | What the flow is for; your completing endpoint passes the value it expects to `CompleteAsync`. Must not be null; it travels in the encrypted state, so keep it short. |
 | `TenantId` | `Guid?` | The tenant the account must belong to, or null for any work or school tenant. Must not be the personal accounts tenant. |
-| `Prompt` | `OpenIdConnectPrompt?` | `Login`, `None`, `Consent` or `SelectAccount`, or null to send none. Must be a defined member. |
+| `Prompt` | `OpenIdConnectPrompt?` | `Login`, `None`, `Consent` or `SelectAccount`, or null to send none. Must be a defined member. `Login` is checked at completion; see "Second factor and sign-in freshness". |
 | `Nonce` | `string?` | Your nonce, or null for a random one. Must be null or non-blank. |
 | `LoginHint` | `string?` | Fills in the account picker; proves nothing. |
 | `RequiredAuthenticationContextId` | `string?` | The authentication context the sign-in must satisfy, or null. Must be null or non-blank. |
@@ -362,11 +365,11 @@ The input to `IMicrosoftAuthService.BeginAsync` for your own flows, which return
 | `UserInfo` | `MicrosoftUserInfo?` | The verified identity. Set only on success. Personal data: left out of `ToString()` and JSON. |
 | `IdToken` | `string?` | The validated raw ID token, as signing evidence to seal with the record. Set only on success. Never log it; `ToString()` shows it as `[REDACTED]` and JSON leaves it out. |
 | `IdTokenSigningKey` | `string?` | Microsoft's public key the token verified with, as JWK JSON, to keep with the token. Set only on success; left out of JSON. |
-| `FlowFailureReason` | `OpenIdConnectAuthFailureReason?` | Why the shared flow refused it: its state, cookie, response, code, token or max age; also `InvalidToken` for a `tid` or `oid` the package cannot read. Set only on such a failure. |
+| `FlowFailureReason` | `OpenIdConnectAuthFailureReason?` | Why the shared flow refused it: its state, cookie, response, code, token, max age or forced login; also `InvalidToken` for a `tid` or `oid` the package cannot read. Set only on such a failure. |
 | `MicrosoftFailureReason` | `MicrosoftAuthFailureReason?` | Why the Entra rules refused the account: its tenant or authentication context. Set only on such a failure. |
 | `FailureDetail` | `string?` | The name of whichever reason is set, as the audit record carries it. Null on success. |
 | `FailureCategory` | `ExternalAuthFailureReason?` | The audit category the refusal is filed under (see "Refusal reasons"). Null on success. |
-| `AttemptedSubject` | `string?` | The account as `tid:oid`: set on success and when a genuine token was refused (tenant, authentication context or max age), null otherwise. |
+| `AttemptedSubject` | `string?` | The account as `tid:oid`: set on success and when a genuine token was refused (tenant, authentication context, max age or forced login), null otherwise. |
 
 ### Endpoint bodies
 

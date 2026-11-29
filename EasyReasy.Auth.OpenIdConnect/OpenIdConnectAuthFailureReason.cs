@@ -159,5 +159,17 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// before the code is redeemed.
         /// </summary>
         CallerBindingMismatch,
+
+        /// <summary>
+        /// The flow was begun with <see cref="OpenIdConnectPrompt.Login"/>, and the token carries no <c>auth_time</c>, so
+        /// nothing shows credentials were entered for it.
+        /// </summary>
+        ForcedLoginMissingAuthTime,
+
+        /// <summary>
+        /// The flow was begun with <see cref="OpenIdConnectPrompt.Login"/>, and the token's <c>auth_time</c> is earlier
+        /// than the time Begin ran, less the allowed clock skew: the provider answered from an earlier authentication.
+        /// </summary>
+        ForcedLoginBeforeBegin,
     }
 }
