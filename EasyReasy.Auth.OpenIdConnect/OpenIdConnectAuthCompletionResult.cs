@@ -80,7 +80,8 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// Evidence beside <see cref="IdToken"/>: a flow begun with
         /// <see cref="OpenIdConnectAuthBeginRequest.ForceAuthentication"/> was checked to have the token's <c>auth_time</c>
         /// no earlier than this, less <see cref="ExternalSignInClockSkew.Allowance"/>. The token does not carry
-        /// this time, so seal it with the token and the record, and an auditor can repeat the check later.
+        /// this time, so seal it with the token and the record to show what the check compared. It is this server's word,
+        /// not the provider's: the provider signs the <c>auth_time</c>, never this time.
         /// </remarks>
         public DateTimeOffset? BeganAt { get; }
 

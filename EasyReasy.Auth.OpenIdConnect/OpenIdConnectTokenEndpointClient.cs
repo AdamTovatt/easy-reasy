@@ -79,11 +79,11 @@ namespace EasyReasy.Auth.OpenIdConnect
             request.Content = new FormUrlEncodedContent(form);
 
             HttpClient client = _httpClientFactory.CreateClient(OpenIdConnectCodeFlow.HttpClientName);
-            BoundedHttpResponse response = await OpenIdConnectResponseBody.SendAsync(client, request, cancellationToken);
+            BoundedHttpResponse response = await BoundedHttpExchange.SendAsync(client, request, OpenIdConnectResponseBody.MaxLength, cancellationToken);
 
             if (response.StatusCode == HttpStatusCode.BadRequest || response.StatusCode == HttpStatusCode.Unauthorized)
             {
-                string? error = ReadStringProperty(OpenIdConnectResponseBody.ReadText(response, request.RequestUri), "error");
+                string? error = ReadStringProperty(response.ReadBodyAsText(), "error");
                 if (RefusalErrors.Contains(error ?? ""))
                 {
                     return null;
@@ -97,9 +97,9 @@ namespace EasyReasy.Auth.OpenIdConnect
 
             // A redirect is not followed (the client is registered so), so the code and secret never go to another address,
             // and it fails here as an unsuccessful status.
-            OpenIdConnectResponseBody.EnsureSuccess(response, request.RequestUri);
+            response.EnsureSuccessStatusCode();
 
-            return ReadStringProperty(OpenIdConnectResponseBody.ReadText(response, request.RequestUri), "id_token");
+            return ReadStringProperty(response.ReadBodyAsText(), "id_token");
         }
 
         /// <summary>

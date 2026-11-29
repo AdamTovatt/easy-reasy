@@ -16,13 +16,6 @@ namespace EasyReasy.Auth.Microsoft
         /// </summary>
         private static readonly IReadOnlyList<string> SigningAlgorithms = [SecurityAlgorithms.RsaSha256];
 
-        /// <summary>
-        /// The authority comes from the application's own options, never runtime data, and its rule already allows plain
-        /// http only on a loopback host, for a local fake identity provider; so the provider allows what the authority
-        /// does.
-        /// </summary>
-        private const bool AllowLoopbackHttp = true;
-
         private readonly MicrosoftAuthority _authority;
         private readonly OpenIdConnectProvider _organizationsProvider;
 
@@ -84,7 +77,10 @@ namespace EasyReasy.Auth.Microsoft
 
         private static OpenIdConnectProvider CreateProvider(OpenIdConnectIssuer issuer, string clientId, string clientSecret, IReadOnlyList<string> redirectUris)
         {
-            return new OpenIdConnectProvider(issuer, clientId, clientSecret, redirectUris, ClientAuthentication, SigningAlgorithms, MicrosoftAuthority.Scope, AllowLoopbackHttp);
+            // The authority comes from the application's own options, never runtime data, and its rule already allows plain
+            // http only on a loopback host, for a local fake identity provider; so the provider allows what the authority
+            // does.
+            return new OpenIdConnectProvider(issuer, clientId, clientSecret, redirectUris, ClientAuthentication, SigningAlgorithms, MicrosoftAuthority.Scope, allowLoopbackHttp: true);
         }
     }
 }

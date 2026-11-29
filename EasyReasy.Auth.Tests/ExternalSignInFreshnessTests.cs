@@ -13,7 +13,7 @@ namespace EasyReasy.Auth.Tests
         private static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(5);
 
         [TestMethod]
-        public void ClockSkewAllowance_IsTwoMinutes()
+        public void Allowance_Always_IsTwoMinutes()
         {
             Assert.AreEqual(TimeSpan.FromMinutes(2), ExternalSignInClockSkew.Allowance);
         }

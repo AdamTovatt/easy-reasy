@@ -101,11 +101,42 @@ namespace EasyReasy.Auth.Tests
             Assert.IsNotInstanceOfType<TimeoutException>(exception.InnerException);
         }
 
-        private static async Task<BoundedHttpResponse> SendAsync(HttpContent content, HttpStatusCode status = HttpStatusCode.OK)
+        [TestMethod]
+        public async Task SendAsync_ConnectionDropsWhileTheBodyIsRead_ThrowsAnHttpRequestException()
+        {
+            // As a buffered read reports it: the server could not be read, not a read error of this server's own.
+            HttpRequestException exception = await Assert.ThrowsExceptionAsync<HttpRequestException>(
+                () => SendAsync(new StreamContent(new DroppingStream())));
+
+            Assert.IsInstanceOfType<HttpIOException>(exception.InnerException);
+        }
+
+        [TestMethod]
+        [DataRow(HttpStatusCode.Found)]
+        [DataRow(HttpStatusCode.InternalServerError)]
+        public async Task EnsureSuccessStatusCode_StatusOtherThanSuccess_ThrowsWithTheStatus(HttpStatusCode status)
+        {
+            BoundedHttpResponse response = await SendAsync(new ByteArrayContent(Bytes(1)), status);
+
+            HttpRequestException exception = Assert.ThrowsException<HttpRequestException>(response.EnsureSuccessStatusCode);
+
+            Assert.AreEqual(status, exception.StatusCode);
+        }
+
+        [TestMethod]
+        public async Task SendAsync_LimitOfIntMaxValue_ReadsWithoutOverflowing()
+        {
+            // The read buffer is sized from the limit plus one.
+            BoundedHttpResponse response = await SendAsync(new StreamContent(new UnsizedStream(Bytes(3))), maxBodyBytes: int.MaxValue);
+
+            Assert.AreEqual(3, response.Body.Length);
+        }
+
+        private static async Task<BoundedHttpResponse> SendAsync(HttpContent content, HttpStatusCode status = HttpStatusCode.OK, int maxBodyBytes = Limit)
         {
             using HttpClient client = new HttpClient(new FixedResponseHandler(() => content, status));
             using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, "https://provider.example.test/doc");
-            return await BoundedHttpExchange.SendAsync(client, request, Limit, CancellationToken.None);
+            return await BoundedHttpExchange.SendAsync(client, request, maxBodyBytes, CancellationToken.None);
         }
 
         private static byte[] Bytes(int length)
@@ -170,7 +201,39 @@ namespace EasyReasy.Auth.Tests
         /// <summary>
         /// A body whose bytes never arrive.
         /// </summary>
-        private sealed class StallingStream : Stream
+        private sealed class StallingStream : ReadOnlyBodyStream
+        {
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// A body whose connection drops after its first bytes, as the socket handler reports it.
+        /// </summary>
+        private sealed class DroppingStream : ReadOnlyBodyStream
+        {
+            private bool _sentFirstBytes;
+
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                if (_sentFirstBytes)
+                {
+                    throw new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
+                }
+
+                _sentFirstBytes = true;
+                buffer.Span[0] = (byte)'{';
+                return ValueTask.FromResult(1);
+            }
+        }
+
+        /// <summary>
+        /// A body read only forwards and asynchronously, as a response stream is.
+        /// </summary>
+        private abstract class ReadOnlyBodyStream : Stream
         {
             public override bool CanRead => true;
 
@@ -186,11 +249,7 @@ namespace EasyReasy.Auth.Tests
                 set => throw new NotSupportedException();
             }
 
-            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-            {
-                await Task.Delay(Timeout.Infinite, cancellationToken);
-                return 0;
-            }
+            public abstract override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default);
 
             public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
             {

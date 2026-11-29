@@ -31,6 +31,12 @@ namespace EasyReasy.Auth.Tests
         public bool AppBearerWritesItsOwnBody { get; init; }
 
         /// <summary>
+        /// The metadata document client's timeout in place of the package's five seconds, or null to keep it, for a test
+        /// of a document that never arrives.
+        /// </summary>
+        public TimeSpan? MetadataDocumentTimeout { get; init; }
+
+        /// <summary>
         /// A logger provider the host logs to, or null for none.
         /// </summary>
         public ILoggerProvider? LoggerProvider { get; init; }

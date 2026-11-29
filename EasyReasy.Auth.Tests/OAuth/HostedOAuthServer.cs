@@ -128,6 +128,12 @@ namespace EasyReasy.Auth.Tests
                     .ConfigurePrimaryHttpMessageHandler(() => parts.MetadataDocuments);
             }
 
+            if (setup.MetadataDocumentTimeout is TimeSpan metadataDocumentTimeout)
+            {
+                builder.Services.AddHttpClient(OAuthServerServiceCollectionExtensions.MetadataDocumentHttpClientName)
+                    .ConfigureHttpClient(client => client.Timeout = metadataDocumentTimeout);
+            }
+
             if (setup.AppBearerWritesItsOwnBody)
             {
                 builder.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, bearerOptions => bearerOptions.Events = new JwtBearerEvents

@@ -116,7 +116,7 @@ namespace EasyReasy.Auth
                 return OAuthClientMetadataDocumentResult.Failed($"The client ID metadata document answered {(int)response.StatusCode}, not 200.");
             }
 
-            JsonDocument? document = response.IsTooLong || response.Body.Length == 0 ? null : OAuthJson.TryParse(response.Body);
+            JsonDocument? document = OAuthJson.TryParseLimited(response.IsTooLong ? null : response.Body);
             if (document == null)
             {
                 return OAuthClientMetadataDocumentResult.Failed($"The client ID metadata document is not a JSON document of at most {MaxDocumentBytes} bytes.");
