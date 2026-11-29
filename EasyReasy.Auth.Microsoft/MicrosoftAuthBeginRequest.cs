@@ -34,7 +34,17 @@ namespace EasyReasy.Auth.Microsoft
         public Guid? TenantId { get; init; }
 
         /// <summary>
-        /// The <c>prompt</c> to send, or null to send none.
+        /// Whether the person must enter their credentials for this flow, even with a session at Microsoft: Begin sends
+        /// <c>prompt=login</c>, and the shared flow checks the token's <c>auth_time</c> at completion, as
+        /// <see cref="OpenIdConnectAuthBeginRequest.ForceAuthentication"/> describes.
+        /// </summary>
+        /// <remarks>
+        /// Add <c>auth_time</c> as an optional ID token claim in the app registration, or every such flow is refused.
+        /// </remarks>
+        public bool ForceAuthentication { get; init; }
+
+        /// <summary>
+        /// The <c>prompt</c> to send beside a <see cref="ForceAuthentication"/>, or null to send none.
         /// </summary>
         public OpenIdConnectPrompt? Prompt { get; init; }
 
@@ -66,9 +76,10 @@ namespace EasyReasy.Auth.Microsoft
         /// </summary>
         /// <remarks>
         /// The age is the registered <see cref="TimeProvider"/>'s now minus <c>auth_time</c>, with no clock skew
-        /// allowance (the token's lifetime check allows five minutes; this does not): a server clock ahead of
+        /// allowance (the token's lifetime check allows two minutes; this does not): a server clock ahead of
         /// Microsoft's makes every sign-in look that much older, so keep the server clock synchronized, or allow for its
-        /// drift in the age chosen. An <c>auth_time</c> ahead of the server clock counts as no age.
+        /// drift in the age chosen. An <c>auth_time</c> up to two minutes ahead of the server clock counts as no age; one
+        /// further ahead is refused for any flow, as <see cref="OpenIdConnectAuthFailureReason.InvalidToken"/>.
         /// </remarks>
         public TimeSpan? MaxAuthenticationAge { get; init; }
     }

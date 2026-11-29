@@ -57,7 +57,6 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
-        [DataRow(OpenIdConnectPrompt.Login, "login")]
         [DataRow(OpenIdConnectPrompt.None, "none")]
         [DataRow(OpenIdConnectPrompt.Consent, "consent")]
         [DataRow(OpenIdConnectPrompt.SelectAccount, "select_account")]
@@ -68,6 +67,46 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             OpenIdConnectAuthBeginResult result = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(prompt: prompt), harness.CreateBrowser());
 
             Assert.AreEqual(expected, OpenIdConnectAuthHarness.ParseQuery(result.AuthorizationUrl)["prompt"].ToString());
+        }
+
+        [TestMethod]
+        public async Task Begin_WithNeitherAPromptNorForcedAuthentication_SendsNoPrompt()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+
+            OpenIdConnectAuthBeginResult result = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), harness.CreateBrowser());
+
+            Assert.IsFalse(OpenIdConnectAuthHarness.ParseQuery(result.AuthorizationUrl).ContainsKey("prompt"));
+        }
+
+        [TestMethod]
+        [DataRow(null, "login")]
+        [DataRow(OpenIdConnectPrompt.SelectAccount, "login select_account")]
+        [DataRow(OpenIdConnectPrompt.Consent, "login consent")]
+        public async Task Begin_ForcingAuthentication_SendsLoginBeforeThePrompt(OpenIdConnectPrompt? prompt, string expected)
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+
+            OpenIdConnectAuthBeginResult result = await harness.BeginAsync(
+                OpenIdConnectAuthHarness.CreateRequest(forceAuthentication: true, prompt: prompt),
+                harness.CreateBrowser());
+
+            Assert.AreEqual(expected, OpenIdConnectAuthHarness.ParseQuery(result.AuthorizationUrl)["prompt"].ToString());
+        }
+
+        [TestMethod]
+        public async Task Begin_ForcingAuthenticationWithPromptNone_ThrowsAndSetsNoCookie()
+        {
+            // prompt=none allows no sign-in, so a forced authentication beside it could never pass.
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            FakeBrowser browser = harness.CreateBrowser();
+
+            ArgumentException exception = await Assert.ThrowsExceptionAsync<ArgumentException>(() => harness.BeginAsync(
+                OpenIdConnectAuthHarness.CreateRequest(forceAuthentication: true, prompt: OpenIdConnectPrompt.None),
+                browser));
+
+            StringAssert.Contains(exception.Message, nameof(OpenIdConnectAuthBeginRequest.ForceAuthentication));
+            Assert.AreEqual(0, browser.Cookies.Count);
         }
 
         [TestMethod]
@@ -82,6 +121,18 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
 
             Assert.AreEqual("ada@example.test", query["login_hint"].ToString());
             Assert.AreEqual("300", query["max_age"].ToString());
+            Assert.AreEqual("{\"id_token\":{\"auth_time\":{\"essential\":true}}}", query["claims"].ToString());
+        }
+
+        [TestMethod]
+        public async Task Begin_ForcingAuthenticationWithNoMaxAge_AsksForAuthTimeAsEssential()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+
+            OpenIdConnectAuthBeginResult result = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(forceAuthentication: true), harness.CreateBrowser());
+            Dictionary<string, StringValues> query = OpenIdConnectAuthHarness.ParseQuery(result.AuthorizationUrl);
+
+            Assert.IsFalse(query.ContainsKey("max_age"));
             Assert.AreEqual("{\"id_token\":{\"auth_time\":{\"essential\":true}}}", query["claims"].ToString());
         }
 
@@ -261,6 +312,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
             FakeBrowser browser = harness.CreateBrowser();
 
+            // A redirect URI without the key on purpose: the key rule is checked only once a provider resolves.
             OpenIdConnectAuthBeginResult? result = await harness.TryBeginAsync(
                 OpenIdConnectAuthHarness.CreateRequest(providerKey: providerKey, redirectUri: "https://app.example/x"),
                 browser);
@@ -291,6 +343,41 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
                 browser));
 
             Assert.AreEqual(0, browser.Cookies.Count);
+        }
+
+        [TestMethod]
+        public async Task Begin_RedirectUriWithoutTheProviderKeyThatTheProviderRegisters_ThrowsAndSetsNoCookie()
+        {
+            // An application's own flow, past the sign-in endpoint, with a redirect URI two providers could share.
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            const string sharedRedirectUri = "https://app.example/callback";
+            harness.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey] = OpenIdConnectAuthHarness.CopyProvider(
+                harness.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey], redirectUris: [sharedRedirectUri]);
+            FakeBrowser browser = harness.CreateBrowser();
+
+            ArgumentException exception = await Assert.ThrowsExceptionAsync<ArgumentException>(() => harness.BeginAsync(
+                OpenIdConnectAuthHarness.CreateRequest(redirectUri: sharedRedirectUri),
+                browser));
+
+            StringAssert.Contains(exception.Message, $"no path segment equal to the provider key '{OpenIdConnectAuthHarness.PrimaryKey}'");
+            Assert.AreEqual(0, browser.Cookies.Count);
+            Assert.AreEqual(0, harness.Network.RequestCount);
+        }
+
+        [TestMethod]
+        public async Task Begin_OnAFlowAProviderPackageBuildsWithARedirectUriWithoutTheProviderKey_Begins()
+        {
+            // A provider package's providers may share one redirect URI by design, so its flow keeps its own rule.
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            const string sharedRedirectUri = "https://app.example/callback";
+            harness.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey] = OpenIdConnectAuthHarness.CopyProvider(
+                harness.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey], redirectUris: [sharedRedirectUri]);
+            FakeBrowser browser = harness.CreateBrowser();
+
+            OpenIdConnectAuthBeginResult? result = await harness.CreateFlow().BeginAsync(
+                OpenIdConnectAuthHarness.CreateRequest(redirectUri: sharedRedirectUri), harness.Resolver, harness.CreateContext(browser));
+
+            Assert.IsNotNull(result);
         }
 
         [TestMethod]
@@ -378,7 +465,8 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
 
             ArgumentException exception = await Assert.ThrowsExceptionAsync<ArgumentException>(() => harness.BeginAsync(request, harness.CreateBrowser()));
 
-            StringAssert.Contains(exception.Message, "elsewhere.example");
+            StringAssert.Contains(exception.Message, nameof(OpenIdConnectProvider.RedirectUris));
+            StringAssert.Contains(exception.Message, $"no path segment equal to the provider key '{OpenIdConnectAuthHarness.PrimaryKey}'");
             StringAssert.Contains(exception.Message, nameof(OpenIdConnectAuthBeginRequest.CallerBinding));
             StringAssert.Contains(exception.Message, nameof(OpenIdConnectAuthBeginRequest.Prompt));
             StringAssert.Contains(exception.Message, nameof(OpenIdConnectAuthBeginRequest.Nonce));
@@ -407,6 +495,67 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             harness.Primary.AuthorizationEndpoint = "http://primary.fake.test/authorize";
 
             await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), harness.CreateBrowser()));
+        }
+
+        [TestMethod]
+        public async Task Begin_DiscoveryDocumentAtTheSizeLimit_Begins()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            harness.Primary.MetadataLength = OpenIdConnectResponseBody.MaxLength;
+
+            OpenIdConnectAuthBeginResult result = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), harness.CreateBrowser());
+
+            StringAssert.StartsWith(result.AuthorizationUrl, harness.Primary.AuthorizationEndpoint);
+        }
+
+        [TestMethod]
+        public async Task Begin_DiscoveryDocumentAByteOverTheSizeLimit_ThrowsInvalidOperationForItsLengthAndSetsNoCookie()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            harness.Primary.MetadataLength = OpenIdConnectResponseBody.MaxLength + 1;
+            FakeBrowser browser = harness.CreateBrowser();
+
+            InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), browser));
+
+            // Every discovery failure is an InvalidOperationException, so the length is told by the cause it carries.
+            StringAssert.Contains(Causes(exception), $"longer than {OpenIdConnectResponseBody.MaxLength} bytes");
+            Assert.AreEqual(0, browser.Cookies.Count);
+        }
+
+        [TestMethod]
+        public async Task Begin_DiscoveryDocumentStartingWithAByteOrderMark_Begins()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            harness.Primary.MetadataStartsWithByteOrderMark = true;
+
+            OpenIdConnectAuthBeginResult result = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), harness.CreateBrowser());
+
+            StringAssert.StartsWith(result.AuthorizationUrl, harness.Primary.AuthorizationEndpoint);
+        }
+
+        [TestMethod]
+        public async Task Begin_DiscoveryDocumentAnswering3xx_ThrowsInvalidOperationAndSetsNoCookie()
+        {
+            // A 3xx is refused as an unsuccessful status. That the client follows none is the registration tests' to show.
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            harness.Primary.MetadataStatusOverride = HttpStatusCode.Found;
+            FakeBrowser browser = harness.CreateBrowser();
+
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), browser));
+
+            Assert.AreEqual(0, browser.Cookies.Count);
+        }
+
+        [TestMethod]
+        public async Task Begin_KeySetAnswering3xx_ThrowsInvalidOperationAndSetsNoCookie()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            harness.Primary.KeysStatusOverride = HttpStatusCode.Found;
+            FakeBrowser browser = harness.CreateBrowser();
+
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), browser));
+
+            Assert.AreEqual(0, browser.Cookies.Count);
         }
 
         [TestMethod]
@@ -459,6 +608,20 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             }
 
             return pending;
+        }
+
+        /// <summary>
+        /// The messages of an exception and every exception under it.
+        /// </summary>
+        private static string Causes(Exception exception)
+        {
+            List<string> messages = new List<string>();
+            for (Exception? cause = exception; cause != null; cause = cause.InnerException)
+            {
+                messages.Add(cause.Message);
+            }
+
+            return string.Join("\n", messages);
         }
     }
 }

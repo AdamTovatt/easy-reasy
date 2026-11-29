@@ -24,7 +24,7 @@ EasyReasy.Auth makes it easy to issue, validate, and work with JWT tokens in you
 - **Files in a new tab**: Opt-in, per-path acceptance of the token in a host-only, `HttpOnly`, `SameSite=Strict` cookie on `GET` and `HEAD`, set and cleared by the built-in endpoints, so opening a protected file needs the user's own browser session rather than a public link
 - **Testable clock**: One `TimeProvider` registered in DI drives token issuing, refreshing and validation, so tests can mint expired or not-yet-valid tokens
 - **OAuth 2.1 authorization server**: MCP clients and other systems connect once a person approves on your own consent page — authorization code with PKCE, rotating refresh tokens with reuse detection, revocation by token or by grant, discovery, dynamic client registration and client ID metadata documents, over a store you implement (section 17)
-- **Building blocks for sign-in packages**: the binding cookie that ties a browser-redirect sign-in to the browser that began it, a sealer for what a flow carries through the browser, and the random values and PKCE challenge a client sends (section 18)
+- **Building blocks for sign-in packages**: the binding cookie that ties a browser-redirect sign-in to the browser that began it, a sealer for what a flow carries through the browser, the random values and PKCE challenge a client sends, and the rule for how fresh a sign-in's authentication must be (section 18)
 - **Flexible configuration**: Options pattern for JWT settings (issuer, audience, clock skew) and progressive delay tuning
 - **Clear error messages**: Enforces minimum secret length for security
 
@@ -1675,7 +1675,7 @@ Everywhere else the token is invalid: a protected endpoint answers 401 with `WWW
 #### Clients
 
 - **Dynamic client registration.** `redirect_uris` (1 to 10) must each be an absolute https URL, an http URL on a loopback host (`127.0.0.1`, `[::1]`, `localhost`), or an app's private-use scheme (`com.example.app:/callback`, `cursor://...`); never `javascript:`, `data:`, `file:` or another scheme the browser handles itself, never with a fragment or userinfo. `token_endpoint_auth_method` is `none` (a public client, as MCP clients register), `client_secret_basic` or `client_secret_post` (the names are constants on `OAuthClientAuthenticationMethodNames`); a registration naming none gets `client_secret_basic`, RFC 7591's default, and a secret. `grant_types` and `response_types`, when sent, must include `authorization_code` and `code`; other values are dropped. `client_name` is at most 200 characters. The body is at most 16 KiB. Registration is anonymous: rate limit it with `oauth.Registration?.RequireRateLimiting(...)` on the builder `AddOAuthServerEndpoints` returns if you need to.
-- **Client ID metadata documents.** A `client_id` that is an https URL with a path is fetched at the authorization endpoint, with no redirects followed, no cookies sent, no proxy, a 5-second timeout and a 5 KiB cap, and only from a public address: the connection is refused when the host resolves to a loopback, private, link-local or other special-use address. The document's `client_id` must equal the URL exactly, its `redirect_uris` must hold the request's redirect URI, and it must be public (`token_endpoint_auth_method` absent or `none`; no secret). A usable document is kept for 5 minutes, as the draft recommends, so a client's repeated authorizations fetch it once; a refused one is not kept, so a client fixing its document can retry at once. At most 1,000 are kept at a time, since anyone can name a client id. Nothing is stored: the pending request keeps the name for the consent page. The fetch uses the named client `OAuthServerServiceCollectionExtensions.MetadataDocumentHttpClientName`. The address check runs on the connection itself, so giving that client a proxy or replacing its primary handler removes the guard.
+- **Client ID metadata documents.** A `client_id` that is an https URL with a path is fetched at the authorization endpoint, with no redirects followed (even when the application replaces the client's `SocketsHttpHandler` or `HttpClientHandler`), no cookies sent, no proxy, a 5-second timeout over the whole exchange, body included, and a 5 KiB cap, and only from a public address: the connection is refused when the host resolves to a loopback, private, link-local or other special-use address. The document's `client_id` must equal the URL exactly, its `redirect_uris` must hold the request's redirect URI, and it must be public (`token_endpoint_auth_method` absent or `none`; no secret). A usable document is kept for 5 minutes, as the draft recommends, so a client's repeated authorizations fetch it once; a refused one is not kept, so a client fixing its document can retry at once. At most 1,000 are kept at a time, since anyone can name a client id. Nothing is stored: the pending request keeps the name for the consent page. The fetch uses the named client `OAuthServerServiceCollectionExtensions.MetadataDocumentHttpClientName`. The address check runs on the connection itself, so giving that client a proxy or replacing its primary handler removes the guard.
 - **Redirect URI matching** is exact string comparison, except that an http loopback URI matches on any port (RFC 8252 section 7.3).
 
 #### Refusals
@@ -1756,6 +1756,50 @@ The rule for an address a sign-in sends the browser to, or has it post to: a red
 ```csharp
 if (!SecureBrowserAddress.TryParse(redirectUri, out Uri? uri)) { /* refuse it */ }
 ```
+
+#### `ExternalSignInFreshness`
+
+The rule for when a sign-in's authentication happened, checked against the time the provider signed (an OpenID Connect `auth_time`, a SAML `AuthnInstant`). A request to re-authenticate (`prompt=login`, `ForceAuthn`) travels in the browser's address bar, where it can be removed, and a provider may not honour it, so a flow that forces authentication seals the time it began and completion compares the signed time with it.
+
+```csharp
+// Complete: the rule from what begin sealed in the flow's state (when it began, the forced authentication, the max age).
+ExternalSignInFreshness rule = new ExternalSignInFreshness
+{
+    BeganAt = state.BeganAt,
+    ForcesAuthentication = state.ForcesAuthentication,
+    MaxAge = state.MaxAge,
+};
+
+// Complete: a time ahead of the clock is a malformed token or assertion, refused for every flow.
+if (ExternalSignInFreshness.IsAheadOfClock(authenticatedAt, timeProvider))
+{
+    // Refuse as malformed, with no account.
+}
+
+// Then the flow's rule: null when the time meets it.
+ExternalSignInFreshnessFailure? failure = rule.Check(authenticatedAt, timeProvider);
+```
+
+`IsAheadOfClock` is true for a time more than `ExternalSignInClockSkew.Allowance` (two minutes) ahead of the clock, which no authentication that happened can be: check it first, whatever the flow's rule, and refuse such a token or assertion as malformed rather than as a refused account. `Check` throws an `ArgumentException` for such a time, so a caller that skips the first check fails closed instead of counting it as no age. `Check` then reports the first broken rule: `MissingForMaxAge` or `Stale`, against `MaxAge` with no skew; then `MissingForForcedAuthentication` or `BeforeBegin`, a time earlier than `BeganAt` less the allowance. Map each to a refusal of your own.
+
+#### `ExternalSignInClockSkew`
+
+`ExternalSignInClockSkew.Allowance`, two minutes, is how far a provider's clock may be from this server's: the one allowance the sign-in packages give every time a provider signs, an ID token's or assertion's own lifetime as well as the authentication time `ExternalSignInFreshness` checks.
+
+#### `BoundedHttpExchange` and `FollowNoRedirects`
+
+A call to another server (a provider's discovery document, key set or token endpoint, a client's metadata document) must not let that server make this one hold an unbounded body, wait on a body it trickles out, or send a secret on to where a redirect points.
+
+```csharp
+services.AddHttpClient("my-provider").FollowNoRedirects();
+
+BoundedHttpResponse response = await BoundedHttpExchange.SendAsync(client, request, maxBodyBytes: 1024 * 1024, cancellationToken);
+response.EnsureSuccessStatusCode(); // an HttpRequestException carrying the status, a redirect included
+if (response.IsTooLong) { /* refuse it */ }
+string body = response.ReadBodyAsText(); // UTF-8, a leading byte-order mark dropped
+```
+
+`SendAsync` bounds the whole exchange, body included, by the client's `Timeout`, which alone stops applying once the headers arrive, and keeps the body only up to the limit; a `Content-Length` over it is refused unread. A timeout is a `TaskCanceledException` whose inner exception is a `TimeoutException`, and a connection that drops while the body is read is an `HttpRequestException`, as when the server cannot be reached. `Body` and `ReadBodyAsText` throw an `InvalidOperationException` naming the address and the limit for a body that was too long. `FollowNoRedirects` turns `AllowAutoRedirect` off on the client's `SocketsHttpHandler` or `HttpClientHandler`, whichever the client is built with, and runs after the application's own configuration, so a handler set later (for a proxy) cannot turn redirects back on.
 
 #### `ArgumentProblems` and the startup check
 
@@ -1954,7 +1998,7 @@ For more details, see XML comments in the code or explore the source. This libra
 
 ## Migration from 5.18.0
 
-Version 5.19.0 adds the building blocks the browser-redirect sign-in packages are built on and `StoreSweep`, and moves the IdentityModel packages to 8.23.0. Nothing is removed.
+Version 5.19.0 adds the building blocks the browser-redirect sign-in packages are built on and `StoreSweep`, bounds the OAuth server's client metadata document fetch in time through its body, and moves the IdentityModel packages to 8.23.0. Nothing is removed.
 
 ### New: `FlowBindingCookie`, `FlowBinding` and `FlowBindingCookieCheck`
 - **The binding cookie of a browser-redirect sign-in**, with a `__Host-` name prefix per kind of flow and at most five pending flows per prefix. See [section 18](#18-building-blocks-for-sign-in-packages).
@@ -1971,6 +2015,15 @@ Version 5.19.0 adds the building blocks the browser-redirect sign-in packages ar
 - **`SecureBrowserAddress`** is the rule for an address a sign-in sends the browser to: https, or plain http on a loopback host, `localhost` or a name under it. Any other scheme, such as `javascript:`, is refused.
 - **`ArgumentProblems.ThrowIfAny`** reports every problem a validation found in one `ArgumentException`, under `Invalid {subject}:`.
 - **`ExternalSignInEndpoint.ThrowIfServicesMissing`** checks at startup that a provider package's endpoints can run, given its `ExternalSignInDependency` list: services its registration adds, and the application's own implementations. It names every missing one, with how to register it, and adds what `FindMissingServices` finds.
+
+### New: `ExternalSignInFreshness`, `ExternalSignInFreshnessFailure` and `ExternalSignInClockSkew`
+- **The one rule for when a sign-in's authentication happened**, with `ExternalSignInClockSkew.Allowance`, the two minutes the sign-in packages share. See [section 18](#18-building-blocks-for-sign-in-packages).
+
+### New: `BoundedHttpExchange` and `FollowNoRedirects`
+- **A call to another server bounded in size and time, and a named client that follows no redirects.** See [section 18](#18-building-blocks-for-sign-in-packages).
+
+### Changed: the client metadata document fetch's timeout covers the body
+- **The OAuth server's fetch of a client ID metadata document** now gives up on a body still arriving after its five seconds, where only the headers were bounded, and keeps its client from following redirects even when the application replaces its handler.
 
 ### New: `StoreSweep`
 - **The hosted service the OAuth server's sweep is built on, now public.** Derive from it to delete expired rows from a store of your own. See [Sweeping Expired Rows](#sweeping-expired-rows-from-a-store-of-your-own-storesweep). The OAuth server's sweep behaves as before.

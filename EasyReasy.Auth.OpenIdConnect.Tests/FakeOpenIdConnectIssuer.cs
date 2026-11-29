@@ -112,6 +112,21 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         /// </summary>
         public HttpStatusCode? MetadataStatusOverride { get; set; }
 
+        /// <summary>
+        /// When set, the key set answers with this status and no body.
+        /// </summary>
+        public HttpStatusCode? KeysStatusOverride { get; set; }
+
+        /// <summary>
+        /// When set, the discovery document is padded with a member of its own to exactly this many bytes.
+        /// </summary>
+        public int? MetadataLength { get; set; }
+
+        /// <summary>
+        /// Whether the discovery document's bytes begin with a UTF-8 byte-order mark, as some servers send.
+        /// </summary>
+        public bool MetadataStartsWithByteOrderMark { get; set; }
+
         public int RequestCount => _requestCount;
 
         public int MetadataRequestCount => _metadataRequestCount;
@@ -214,12 +229,30 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
                     document["authorization_response_iss_parameter_supported"] = true;
                 }
 
+                if (MetadataLength is int length)
+                {
+                    // ,"padding":"" adds 13 bytes besides the padding itself.
+                    int paddingLength = length - Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(document)) - 13;
+                    document["padding"] = new string('x', paddingLength);
+                }
+
+                if (MetadataStartsWithByteOrderMark)
+                {
+                    byte[] json = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(document));
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([.. Encoding.UTF8.Preamble, .. json]) };
+                }
+
                 return Json(HttpStatusCode.OK, document);
             }
 
             if (request.Method == HttpMethod.Get && url == JwksUri)
             {
                 Interlocked.Increment(ref _keysRequestCount);
+                if (KeysStatusOverride is HttpStatusCode keysStatus)
+                {
+                    return new HttpResponseMessage(keysStatus);
+                }
+
                 return Json(HttpStatusCode.OK, new Dictionary<string, object>
                 {
                     ["keys"] = PublishedKeys.Select(ToPublicJwk).ToArray(),

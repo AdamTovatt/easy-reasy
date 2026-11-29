@@ -273,19 +273,22 @@ SamlAuthCompletionResult result = await samlAuth.CompleteAsync(code, $"sign:{use
 if (result.Success)
 {
     // result.UserInfo: the verified identity, AuthenticationInstant, AuthnContextClassRef, attributes
+    // result.BeganAt: when Begin ran, as sealed with the pending request; keep it with the record, which then shows
+    // what the ForceAuthentication check compared (AuthnInstant no earlier than this, less the clock skew). The
+    // signed assertion is not handed over, so the record is this server's word, not a signature to verify again.
 }
 ```
 
 **The rules a begin request can set**
-- `ForceAuthentication` sends `ForceAuthn`.
-- `MaxAuthenticationAge` refuses an `AuthnInstant` older than that, measured on the server's clock with no clock skew allowance. An `AuthnInstant` ahead of the server's clock counts as no age.
+- `ForceAuthentication` sends `ForceAuthn`, and refuses an `AuthnInstant` earlier than the moment Begin ran, less two minutes of clock skew, as `ForcedAuthenticationBeforeBegin`, with or without a max age. Begin seals the time it began with the pending request, so this proves the person entered their credentials after this sign-in began, whatever the browser removed from an unsigned AuthnRequest and whether or not the identity provider honoured `ForceAuthn`.
+- `MaxAuthenticationAge` refuses an `AuthnInstant` older than that, measured on the server's clock with no clock skew allowance. An `AuthnInstant` up to two minutes ahead of the server's clock counts as no age; one further ahead is refused for any sign-in as `InvalidResponse`. This proves the person authenticated within that time, not that they authenticated for this sign-in (that is `ForceAuthentication`).
 - `AcceptedAuthnContextClassRefs` is sent as an exact `RequestedAuthnContext`. It refuses an assertion with no class or with another class. A missing value is refused, never assumed.
 - `ExpectedIdentity` refuses any other account. Its key must be the request's `IdentityProviderKey`, and its entity id the resolved identity provider's, or Begin throws, since no sign-in could pass.
 - `CompletionPath` is a path on your site: one leading `/`, no `//`, no backslash and no `#`. It may carry a query string; the code joins it.
 
 `CompleteAsync` takes the caller binding your endpoint began with and refuses a code begun with any other as `CallerBindingMismatch`. So a re-check endpoint never accepts a plain sign-in, which carried none of its rules, and the sign-in endpoint never accepts a code from your own flows.
 
-**These are the identity provider's assertions.** Whether an identity provider honours `ForceAuthn`, and whether a class it reports proves that a second factor ran for this act, is up to the identity provider. The package checks neither, for any provider. Choose classes your identity provider documents, and test that it refuses what it cannot meet.
+**These are the identity provider's assertions.** The `AuthnInstant` that `ForceAuthentication` and `MaxAuthenticationAge` are checked against is a time the identity provider signs, which the package checks. Whether a class it reports proves that a second factor ran for this act is the identity provider's meaning, which the package cannot check, for any provider. Choose classes your identity provider documents, and test that it refuses what it cannot meet.
 
 ## Identity
 
@@ -334,8 +337,8 @@ ITfoxtec parses the response, refuses DTDs, decrypts it and verifies every signa
 - The `SAMLResponse` is at most 256 KiB, far beyond a real response. A longer one is refused unread with a 400, so what an outcome stores stays small whoever posts it.
 - The status is Success.
 - There is exactly one bearer confirmation, with no `NotBefore`.
-- The assertion is within its conditions' and confirmation's times, with 2 minutes of clock skew.
-- There is exactly one `AuthnStatement`.
+- The assertion is within its conditions' and confirmation's times, with 2 minutes of clock skew, EasyReasy.Auth's `ExternalSignInClockSkew.Allowance`, the one allowance every sign-in package gives, which a forced authentication's `AuthnInstant` is also given.
+- There is exactly one `AuthnStatement`. Its `AuthnInstant` is no more than the clock skew ahead of the server's clock, and its `SessionNotOnOrAfter`, when it states one, has not passed (with the same skew): a session the identity provider says has ended signs no one in.
 
 The suite drives an in-process fake identity provider through hostile responses:
 - signature wrapping in several forms
@@ -386,6 +389,13 @@ The category is the `ExternalAuthFailureReason` the sign-in endpoint audits a re
 | `StaleAuthentication` | `Rejected` | `AuthnInstant` older than `MaxAuthenticationAge` |
 | `MissingAuthnContextClass` | `Rejected` | Classes are required and the assertion names none |
 | `AuthnContextClassNotAccepted` | `Rejected` | The class is not one of the accepted ones |
+| `ForcedAuthenticationBeforeBegin` | `Rejected` | `ForceAuthentication` was set and `AuthnInstant` is earlier than the sign-in's begin, less two minutes of clock skew |
+
+When a verified assertion breaks several of the sign-in's rules, the first in this order is reported: identity, authentication context class, max age, forced authentication, as EasyReasy.Auth.OpenIdConnect orders its own. The freshness rules (an `AuthnInstant` ahead of the clock, the max age and a forced authentication) are EasyReasy.Auth's `ExternalSignInFreshness`, the one rule the OpenID Connect flow applies too.
+
+## Logging
+
+A refused response is logged as a warning for the operator, with the reason as a structured parameter. The reason can hold text from the unverified response (its issuer or audiences, say), so a log sink that writes plain text should not treat it as trusted; a structured sink keeps it a value.
 
 ## Not supported
 

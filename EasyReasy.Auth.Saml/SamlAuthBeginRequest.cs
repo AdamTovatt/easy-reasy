@@ -8,10 +8,10 @@ namespace EasyReasy.Auth.Saml
     /// Every value here except <see cref="IdentityProviderKey"/> decides what the resulting sign-in proves, so build it
     /// from the application's own rules for the flow, never from what the browser sends.
     /// <para>
-    /// A re-check at a sensitive moment is <see cref="ForceAuthentication"/> with a <see cref="MaxAuthenticationAge"/>,
-    /// and optionally <see cref="AcceptedAuthnContextClassRefs"/>. These are the identity provider's assertions: whether it
-    /// honours <c>ForceAuthn</c>, and whether a class it reports proves a second factor ran for this act, is the identity
-    /// provider's, and the package checks neither for any provider.
+    /// A re-check at a sensitive moment is <see cref="ForceAuthentication"/>, which completion verifies from the
+    /// assertion's <c>AuthnInstant</c> against the time Begin ran, and optionally a <see cref="MaxAuthenticationAge"/> or
+    /// <see cref="AcceptedAuthnContextClassRefs"/>. Whether a class the identity provider reports proves a second factor
+    /// ran for this act is the identity provider's assertion, which the package cannot check for any provider.
     /// </para>
     /// </remarks>
     public sealed class SamlAuthBeginRequest
@@ -42,7 +42,11 @@ namespace EasyReasy.Auth.Saml
 
         /// <summary>
         /// Whether to send <c>ForceAuthn</c>, asking the identity provider to authenticate the person again rather than
-        /// reuse its session. Pair it with <see cref="MaxAuthenticationAge"/>, which checks the answer.
+        /// reuse its session. Completion checks the answer: it refuses an assertion whose <c>AuthnInstant</c> is earlier
+        /// than the time Begin ran, less two minutes of clock skew, as
+        /// <see cref="SamlAuthFailureReason.ForcedAuthenticationBeforeBegin"/>, with or without a
+        /// <see cref="MaxAuthenticationAge"/>. That proves the person entered credentials after this sign-in began,
+        /// whatever the browser removed from the AuthnRequest and whether or not the identity provider honoured it.
         /// </summary>
         public bool ForceAuthentication { get; init; }
 
@@ -50,8 +54,9 @@ namespace EasyReasy.Auth.Saml
         /// The longest time since the person authenticated at the identity provider (the assertion's
         /// <c>AuthnInstant</c>) that the sign-in accepts, or null for no limit. Completion refuses an older one as
         /// <see cref="SamlAuthFailureReason.StaleAuthentication"/>. Measured on the registered
-        /// <see cref="TimeProvider"/> with no clock skew allowance; an <c>AuthnInstant</c> ahead of the server clock
-        /// counts as no age.
+        /// <see cref="TimeProvider"/> with no clock skew allowance; an <c>AuthnInstant</c> up to two minutes ahead of the
+        /// server clock counts as no age, and one further ahead is refused for any sign-in, as
+        /// <see cref="SamlAuthFailureReason.InvalidResponse"/>.
         /// </summary>
         public TimeSpan? MaxAuthenticationAge { get; init; }
 

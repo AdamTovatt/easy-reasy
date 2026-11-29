@@ -70,5 +70,12 @@ namespace EasyReasy.Auth.Saml
         /// <see cref="SamlAuthBeginRequest.AcceptedAuthnContextClassRefs"/>.
         /// </summary>
         AuthnContextClassNotAccepted,
+
+        /// <summary>
+        /// The sign-in was begun with <see cref="SamlAuthBeginRequest.ForceAuthentication"/>, and the assertion's
+        /// <c>AuthnInstant</c> is earlier than the time Begin ran, less the allowed clock skew: the identity provider
+        /// answered from an earlier authentication.
+        /// </summary>
+        ForcedAuthenticationBeforeBegin,
     }
 }

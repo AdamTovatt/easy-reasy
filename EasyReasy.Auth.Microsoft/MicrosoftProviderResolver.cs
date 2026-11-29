@@ -21,13 +21,13 @@ namespace EasyReasy.Auth.Microsoft
 
         /// <summary>
         /// Initializes a new instance of the <see cref="MicrosoftProviderResolver"/> class, building the
-        /// <c>organizations</c> provider now. Check the values with <see cref="FindProblems"/> first.
+        /// <c>organizations</c> provider now. Check the values with <see cref="FindClientProblems"/> first.
         /// </summary>
         /// <param name="authority">The authority built from the options.</param>
         /// <param name="clientId">The app registration's client id.</param>
         /// <param name="clientSecret">The app registration's client secret.</param>
         /// <param name="redirectUris">The redirect URIs, copied now.</param>
-        /// <exception cref="ArgumentException">A value breaks a rule <see cref="FindProblems"/> reports.</exception>
+        /// <exception cref="ArgumentException">A value breaks a rule <see cref="FindClientProblems"/> reports.</exception>
         public MicrosoftProviderResolver(MicrosoftAuthority authority, string clientId, string clientSecret, IReadOnlyList<string> redirectUris)
         {
             _authority = authority;
@@ -35,15 +35,16 @@ namespace EasyReasy.Auth.Microsoft
         }
 
         /// <summary>
-        /// Every rule the app registration's values break as a provider, one line each.
+        /// Every rule the app registration's values break as a provider's client, one line each. The authority's issuers
+        /// add none: <see cref="MicrosoftAuthority"/> checks its own address, and the provider allows what it does.
         /// </summary>
         /// <param name="clientId">The client id.</param>
         /// <param name="clientSecret">The client secret.</param>
         /// <param name="redirectUris">The redirect URIs.</param>
         /// <returns>The problems, empty when there are none.</returns>
-        public static IReadOnlyList<string> FindProblems(string clientId, string clientSecret, IReadOnlyList<string> redirectUris)
+        public static IReadOnlyList<string> FindClientProblems(string clientId, string clientSecret, IReadOnlyList<string> redirectUris)
         {
-            return OpenIdConnectProvider.FindProblems(clientId, clientSecret, redirectUris, ClientAuthentication, SigningAlgorithms, MicrosoftAuthority.Scope);
+            return OpenIdConnectProvider.FindClientProblems(clientId, clientSecret, redirectUris, ClientAuthentication, SigningAlgorithms, MicrosoftAuthority.Scope);
         }
 
         /// <inheritdoc />
@@ -76,7 +77,10 @@ namespace EasyReasy.Auth.Microsoft
 
         private static OpenIdConnectProvider CreateProvider(OpenIdConnectIssuer issuer, string clientId, string clientSecret, IReadOnlyList<string> redirectUris)
         {
-            return new OpenIdConnectProvider(issuer, clientId, clientSecret, redirectUris, ClientAuthentication, SigningAlgorithms, MicrosoftAuthority.Scope);
+            // The authority comes from the application's own options, never runtime data, and its rule already allows plain
+            // http only on a loopback host, for a local fake identity provider; so the provider allows what the authority
+            // does.
+            return new OpenIdConnectProvider(issuer, clientId, clientSecret, redirectUris, ClientAuthentication, SigningAlgorithms, MicrosoftAuthority.Scope, allowLoopbackHttp: true);
         }
     }
 }

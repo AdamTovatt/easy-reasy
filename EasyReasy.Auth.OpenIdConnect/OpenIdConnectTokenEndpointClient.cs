@@ -41,9 +41,11 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <returns>The raw ID token, or null when the provider refused the code (a 400 or 401 with
         /// <c>invalid_grant</c> or <c>invalid_request</c>) or answered without an ID token.</returns>
         /// <exception cref="InvalidOperationException">The endpoint answered 400 or 401 with any other error, or none,
-        /// such as <c>invalid_client</c>: the client itself is refused.</exception>
+        /// such as <c>invalid_client</c>: the client itself is refused. Or its body is longer than
+        /// <see cref="OpenIdConnectResponseBody.MaxLength"/>.</exception>
         /// <exception cref="HttpRequestException">The endpoint could not be reached or answered with any other
-        /// unsuccessful status, such as a server error or a 429 throttle.</exception>
+        /// unsuccessful status, such as a server error, a 429 throttle or a redirect.</exception>
+        /// <exception cref="TaskCanceledException">The exchange took longer than the named client's timeout.</exception>
         public async Task<string?> RedeemCodeAsync(
             OpenIdConnectProvider provider,
             string tokenEndpoint,
@@ -77,11 +79,11 @@ namespace EasyReasy.Auth.OpenIdConnect
             request.Content = new FormUrlEncodedContent(form);
 
             HttpClient client = _httpClientFactory.CreateClient(OpenIdConnectCodeFlow.HttpClientName);
-            using HttpResponseMessage response = await client.SendAsync(request, cancellationToken);
+            BoundedHttpResponse response = await BoundedHttpExchange.SendAsync(client, request, OpenIdConnectResponseBody.MaxLength, cancellationToken);
 
             if (response.StatusCode == HttpStatusCode.BadRequest || response.StatusCode == HttpStatusCode.Unauthorized)
             {
-                string? error = ReadStringProperty(await response.Content.ReadAsStringAsync(cancellationToken), "error");
+                string? error = ReadStringProperty(response.ReadBodyAsText(), "error");
                 if (RefusalErrors.Contains(error ?? ""))
                 {
                     return null;
@@ -93,9 +95,11 @@ namespace EasyReasy.Auth.OpenIdConnect
                     $"The token endpoint '{tokenEndpoint}' refused the client with {(int)response.StatusCode} and error '{error ?? "(none)"}'. Check the provider's client id, secret and client authentication method.");
             }
 
+            // A redirect is not followed (the client is registered so), so the code and secret never go to another address,
+            // and it fails here as an unsuccessful status.
             response.EnsureSuccessStatusCode();
 
-            return ReadStringProperty(await response.Content.ReadAsStringAsync(cancellationToken), "id_token");
+            return ReadStringProperty(response.ReadBodyAsText(), "id_token");
         }
 
         /// <summary>

@@ -13,6 +13,7 @@ namespace EasyReasy.Auth.Saml.Tests
                 SamlAuthFailureReason.StaleAuthentication,
                 SamlAuthFailureReason.MissingAuthnContextClass,
                 SamlAuthFailureReason.AuthnContextClassNotAccepted,
+                SamlAuthFailureReason.ForcedAuthenticationBeforeBegin,
             ];
 
             foreach (SamlAuthFailureReason reason in Enum.GetValues<SamlAuthFailureReason>())

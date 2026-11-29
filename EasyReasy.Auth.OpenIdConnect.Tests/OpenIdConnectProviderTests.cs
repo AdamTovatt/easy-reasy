@@ -85,6 +85,23 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
+        public void FindIssuerProblemsAndFindClientProblems_ABadIssuerAndBadClientValues_ReportExactlyWhatTheConstructorThrowsFor()
+        {
+            OpenIdConnectIssuer issuer = OpenIdConnectIssuer.Fixed("http://127.0.0.1:8080/realms/test");
+
+            IReadOnlyList<string> issuerProblems = OpenIdConnectProvider.FindIssuerProblems(issuer);
+            // The client's values are checked without an issuer.
+            IReadOnlyList<string> clientProblems = OpenIdConnectProvider.FindClientProblems(" ", "", [], scope: "profile");
+            ArgumentException exception = Assert.ThrowsException<ArgumentException>(() => new OpenIdConnectProvider(issuer, " ", "", [], scope: "profile"));
+
+            Assert.AreEqual(1, issuerProblems.Count);
+            Assert.AreEqual(4, clientProblems.Count, string.Join("\n", clientProblems));
+            CollectionAssert.AreEqual(
+                issuerProblems.Concat(clientProblems).ToList(),
+                exception.Message.Split('\n').Skip(1).ToList());
+        }
+
+        [TestMethod]
         public void Constructor_SeveralProblems_ReportsEveryOneInOneException()
         {
             ArgumentException exception = Assert.ThrowsException<ArgumentException>(() => new OpenIdConnectProvider(
@@ -102,6 +119,43 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             StringAssert.Contains(exception.Message, "client authentication 9");
             StringAssert.Contains(exception.Message, "at least one signing algorithm");
             StringAssert.Contains(exception.Message, "scope 'profile'");
+        }
+
+        [TestMethod]
+        [DataRow("http://127.0.0.1:8080/realms/test")]
+        [DataRow("http://localhost:8080")]
+        public void Constructor_PlainHttpLoopbackIssuerWithoutTheOptIn_ThrowsNamingIt(string issuer)
+        {
+            ArgumentException exception = Assert.ThrowsException<ArgumentException>(() =>
+                new OpenIdConnectProvider(OpenIdConnectIssuer.Fixed(issuer), "client", "secret", ["https://app.example/callback"]));
+
+            StringAssert.Contains(exception.Message, "allowLoopbackHttp");
+        }
+
+        [TestMethod]
+        [DataRow(false, 1, DisplayName = "without the opt-in")]
+        [DataRow(true, 0, DisplayName = "with the opt-in")]
+        public void FindIssuerProblems_PlainHttpLoopbackIssuer_ReportsWhatTheConstructorThrowsFor(bool allowLoopbackHttp, int expectedProblems)
+        {
+            IReadOnlyList<string> problems = OpenIdConnectProvider.FindIssuerProblems(
+                OpenIdConnectIssuer.Fixed("http://127.0.0.1:8080/realms/test"), allowLoopbackHttp);
+
+            Assert.AreEqual(expectedProblems, problems.Count, string.Join("\n", problems));
+        }
+
+        [TestMethod]
+        public void Constructor_PlainHttpLoopbackIssuerWithTheOptIn_BuildsAProviderThatAllowsIt()
+        {
+            OpenIdConnectProvider provider = new OpenIdConnectProvider(
+                OpenIdConnectIssuer.Fixed("http://127.0.0.1:8080/realms/test"), "client", "secret", ["https://app.example/callback"], allowLoopbackHttp: true);
+
+            Assert.IsTrue(provider.AllowsLoopbackHttp);
+        }
+
+        [TestMethod]
+        public void Constructor_HttpsIssuer_DoesNotNeedTheOptIn()
+        {
+            Assert.IsFalse(Create().AllowsLoopbackHttp);
         }
 
         private static OpenIdConnectProvider Create(IReadOnlyList<string>? redirectUris = null, IReadOnlyList<string>? signingAlgorithms = null)

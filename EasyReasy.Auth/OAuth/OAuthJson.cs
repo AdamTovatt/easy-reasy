@@ -34,40 +34,17 @@ namespace EasyReasy.Auth
         /// <returns>The parsed document, or null when the body is empty, too large or not JSON.</returns>
         public static async Task<JsonDocument?> TryReadAsync(Stream body, int maxBytes, CancellationToken cancellationToken)
         {
-            ReadOnlyMemory<byte>? bytes = await ReadLimitedAsync(body, maxBytes, cancellationToken);
-            return bytes == null || bytes.Value.Length == 0 ? null : TryParse(bytes.Value);
+            return TryParseLimited(await LimitedStreamReader.ReadToEndAsync(body, maxBytes, cancellationToken));
         }
 
         /// <summary>
-        /// Reads a stream to its end, up to a byte limit.
+        /// Parses a body read up to a byte limit as JSON.
         /// </summary>
-        /// <param name="body">The stream.</param>
-        /// <param name="maxBytes">The most bytes to read.</param>
-        /// <param name="cancellationToken">A token to cancel the operation.</param>
-        /// <returns>The bytes, possibly none, or null when the stream holds more than the limit.</returns>
-        public static async Task<ReadOnlyMemory<byte>?> ReadLimitedAsync(Stream body, int maxBytes, CancellationToken cancellationToken)
+        /// <param name="bytes">The body, or null when it was longer than the limit.</param>
+        /// <returns>The parsed document, or null when the body is empty, too large or not JSON.</returns>
+        public static JsonDocument? TryParseLimited(ReadOnlyMemory<byte>? bytes)
         {
-            byte[] buffer = new byte[maxBytes + 1];
-            int total = 0;
-            while (total < buffer.Length)
-            {
-                int read = await body.ReadAsync(buffer.AsMemory(total, buffer.Length - total), cancellationToken);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                total += read;
-            }
-
-            // Two statements, not a conditional: in "total > maxBytes ? null : buffer.AsMemory(...)" the null converts to
-            // an empty Memory<byte> through the array conversion, and an oversized body would read as no body.
-            if (total > maxBytes)
-            {
-                return null;
-            }
-
-            return new ReadOnlyMemory<byte>(buffer, 0, total);
+            return bytes == null || bytes.Value.Length == 0 ? null : TryParse(bytes.Value);
         }
 
         /// <summary>

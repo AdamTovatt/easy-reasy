@@ -32,6 +32,8 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <param name="signingAlgorithms">The algorithms an ID token may be signed with (see
         /// <see cref="SigningAlgorithms"/>), or null for RS256 alone.</param>
         /// <param name="scope">The space-separated scopes a flow asks for, holding <c>openid</c>.</param>
+        /// <param name="allowLoopbackHttp">Whether the issuer may be plain http on a loopback host (see
+        /// <see cref="AllowsLoopbackHttp"/>): set only for a test or local development provider.</param>
         /// <exception cref="ArgumentNullException"><paramref name="issuer"/> is null.</exception>
         /// <exception cref="ArgumentException">A value breaks its rule, every problem reported at once.</exception>
         public OpenIdConnectProvider(
@@ -41,7 +43,8 @@ namespace EasyReasy.Auth.OpenIdConnect
             IReadOnlyList<string> redirectUris,
             OpenIdConnectClientAuthentication clientAuthentication = OpenIdConnectClientAuthentication.ClientSecretBasic,
             IReadOnlyList<string>? signingAlgorithms = null,
-            string scope = DefaultScope)
+            string scope = DefaultScope,
+            bool allowLoopbackHttp = false)
         {
             ArgumentNullException.ThrowIfNull(issuer);
 
@@ -49,9 +52,12 @@ namespace EasyReasy.Auth.OpenIdConnect
             IReadOnlyList<string> redirectUriCopy = redirectUris?.ToList() ?? [];
             IReadOnlyList<string> signingAlgorithmCopy = signingAlgorithms?.ToList() ?? [SecurityAlgorithms.RsaSha256];
 
-            ArgumentProblems.ThrowIfAny(FindProblems(clientId, clientSecret, redirectUriCopy, clientAuthentication, signingAlgorithmCopy, scope), nameof(OpenIdConnectProvider));
+            ArgumentProblems.ThrowIfAny(
+                [.. FindIssuerProblems(issuer, allowLoopbackHttp), .. FindClientProblems(clientId, clientSecret, redirectUriCopy, clientAuthentication, signingAlgorithmCopy, scope)],
+                nameof(OpenIdConnectProvider));
 
             Issuer = issuer;
+            AllowsLoopbackHttp = allowLoopbackHttp;
             ClientId = clientId;
             ClientSecret = clientSecret;
             RedirectUris = redirectUriCopy;
@@ -64,6 +70,14 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// The issuer, and where its discovery document is read from.
         /// </summary>
         public OpenIdConnectIssuer Issuer { get; }
+
+        /// <summary>
+        /// Whether the issuer may be plain http on a loopback host, the opt-in a test or local development provider sets.
+        /// Without it, the constructor refuses a plain-http issuer, and the server then calls the provider (its discovery
+        /// document, key set and token endpoint) over https only. Never set it for an issuer taken from runtime data, such
+        /// as one a customer's administrator supplies.
+        /// </summary>
+        public bool AllowsLoopbackHttp { get; }
 
         /// <summary>
         /// The client id registered at the provider. An ID token's audience must hold it.
@@ -102,8 +116,34 @@ namespace EasyReasy.Auth.OpenIdConnect
         public string Scope { get; }
 
         /// <summary>
-        /// Every rule the client's values break, one line each, which the constructor throws for. A package that builds
-        /// providers from its own options reports these with its other problems at startup.
+        /// Every rule the issuer breaks for a provider, one line each: what the constructor throws for about its
+        /// <c>issuer</c> and <c>allowLoopbackHttp</c>. With <see cref="FindClientProblems"/>, exactly what the constructor
+        /// throws for.
+        /// </summary>
+        /// <param name="issuer">The issuer, usually <see cref="OpenIdConnectIssuer.Fixed"/>.</param>
+        /// <param name="allowLoopbackHttp">Whether the issuer may be plain http on a loopback host.</param>
+        /// <returns>The problems, empty when there are none.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="issuer"/> is null.</exception>
+        public static IReadOnlyList<string> FindIssuerProblems(OpenIdConnectIssuer issuer, bool allowLoopbackHttp = false)
+        {
+            ArgumentNullException.ThrowIfNull(issuer);
+
+            // The issuer's own rule lets a loopback host speak plain http, so a test provider can be built; a provider
+            // allows it only when told to, so an issuer taken from runtime data never points the server at this
+            // machine's own plain-http services.
+            if (!allowLoopbackHttp && new Uri(issuer.MetadataAddress).Scheme == Uri.UriSchemeHttp)
+            {
+                return [$"The issuer's discovery address '{issuer.MetadataAddress}' is plain http, which a provider allows only with {nameof(allowLoopbackHttp)} set, for a test or local development provider."];
+            }
+
+            return [];
+        }
+
+        /// <summary>
+        /// Every rule the client registered at the provider breaks, one line each: what the constructor throws for about
+        /// the values other than the issuer. With <see cref="FindIssuerProblems"/>, exactly what the constructor throws
+        /// for, so an application can check its stored providers ahead of time, and a package that builds providers from
+        /// its own options can report these with its other problems at startup, whether or not it has a usable issuer.
         /// </summary>
         /// <param name="clientId">The client id.</param>
         /// <param name="clientSecret">The client secret.</param>
@@ -112,7 +152,7 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <param name="signingAlgorithms">The signing algorithms, or null for RS256 alone.</param>
         /// <param name="scope">The scopes.</param>
         /// <returns>The problems, empty when there are none.</returns>
-        public static IReadOnlyList<string> FindProblems(
+        public static IReadOnlyList<string> FindClientProblems(
             string clientId,
             string clientSecret,
             IReadOnlyList<string> redirectUris,

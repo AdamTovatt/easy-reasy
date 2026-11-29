@@ -46,7 +46,8 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <returns>Where to send the browser, or null when the provider key is blank, not offered for sign-in by the
         /// handler, or resolves to no provider.</returns>
         /// <exception cref="ArgumentException">The handler's settings are refused by
-        /// <see cref="IOpenIdConnectAuthService.BeginAsync"/>.</exception>
+        /// <see cref="IOpenIdConnectAuthService.BeginAsync"/>, such as a redirect URI with no path segment equal to the
+        /// provider key.</exception>
         public async Task<OpenIdConnectSignInBeginResponse?> BeginAsync(string? providerKey, string? loginHint, HttpContext httpContext)
         {
             if (string.IsNullOrWhiteSpace(providerKey))
@@ -65,6 +66,7 @@ namespace EasyReasy.Auth.OpenIdConnect
                 ProviderKey = providerKey,
                 RedirectUri = settings.RedirectUri,
                 CallerBinding = SignInCallerBinding,
+                ForceAuthentication = settings.ForceAuthentication,
                 Prompt = settings.Prompt,
                 LoginHint = OpenIdConnectLoginHint.FromBrowser(loginHint),
                 MaxAuthenticationAge = settings.MaxAuthenticationAge,

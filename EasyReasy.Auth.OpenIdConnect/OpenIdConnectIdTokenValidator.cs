@@ -82,6 +82,7 @@ namespace EasyReasy.Auth.OpenIdConnect
                 ValidAlgorithms = provider.SigningAlgorithms,
                 ValidateLifetime = true,
                 RequireExpirationTime = true,
+                ClockSkew = ExternalSignInClockSkew.Allowance,
                 LifetimeValidator = TimeProviderLifetimeValidator.Create(_timeProvider),
             };
 

@@ -22,7 +22,8 @@ namespace EasyReasy.Auth.Microsoft
         /// <remarks>
         /// Settings <see cref="IMicrosoftAuthService.BeginAsync"/> refuses (a redirect URI outside
         /// <see cref="MicrosoftAuthOptions.RedirectUris"/>, the personal accounts tenant, an undefined
-        /// <see cref="OpenIdConnectPrompt"/> value, a blank authentication context id, a max age under one second)
+        /// <see cref="OpenIdConnectPrompt"/> value, a forced authentication with <see cref="OpenIdConnectPrompt.None"/>, a
+        /// blank authentication context id, a max age under one second)
         /// are a configuration error: the begin request fails with its <see cref="ArgumentException"/>.
         /// </remarks>
         /// <param name="httpContext">The begin request.</param>

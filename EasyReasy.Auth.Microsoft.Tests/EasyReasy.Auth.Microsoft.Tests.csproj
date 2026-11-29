@@ -26,6 +26,7 @@
     <Compile Include="..\EasyReasy.Auth.Tests\InertRefreshTokenService.cs" Link="InertRefreshTokenService.cs" />
     <Compile Include="..\EasyReasy.Auth.Tests\FakeBrowser.cs" Link="FakeBrowser.cs" />
     <Compile Include="..\EasyReasy.Auth.Tests\EndpointBuilderMarks.cs" Link="EndpointBuilderMarks.cs" />
+    <Compile Include="..\EasyReasy.Auth.Tests\PrimaryHttpHandler.cs" Link="PrimaryHttpHandler.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -30,7 +30,8 @@ namespace EasyReasy.Auth.Saml
                     or SamlAuthFailureReason.IdentityMismatch
                     or SamlAuthFailureReason.StaleAuthentication
                     or SamlAuthFailureReason.MissingAuthnContextClass
-                    or SamlAuthFailureReason.AuthnContextClassNotAccepted => ExternalAuthFailureReason.Rejected,
+                    or SamlAuthFailureReason.AuthnContextClassNotAccepted
+                    or SamlAuthFailureReason.ForcedAuthenticationBeforeBegin => ExternalAuthFailureReason.Rejected,
                 _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "The refusal reason has no category."),
             };
         }

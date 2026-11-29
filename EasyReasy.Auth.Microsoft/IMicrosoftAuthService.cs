@@ -23,8 +23,9 @@ namespace EasyReasy.Auth.Microsoft
         /// The request is invalid: its tenant id is the personal accounts tenant or its authentication context id is
         /// blank (both reported together first), or else its redirect URI is not in
         /// <see cref="MicrosoftAuthOptions.RedirectUris"/>, its caller binding is null, its prompt is not an
-        /// <see cref="OpenIdConnectPrompt"/> member, its max authentication age is under one second, or its nonce is
-        /// blank (reported together). No cookie is set.
+        /// <see cref="OpenIdConnectPrompt"/> member or is <see cref="OpenIdConnectPrompt.None"/> with a forced
+        /// authentication, its max authentication age is under one second, or its nonce is blank (reported together). No
+        /// cookie is set.
         /// </exception>
         /// <exception cref="InvalidOperationException">Microsoft's OpenID configuration could not be retrieved.</exception>
         Task<OpenIdConnectAuthBeginResult> BeginAsync(MicrosoftAuthBeginRequest request, HttpContext httpContext, CancellationToken cancellationToken = default);
@@ -50,8 +51,10 @@ namespace EasyReasy.Auth.Microsoft
         /// 401 (a server error, or a 429 throttle). An outage is not a refusal, so it is not reported as one.
         /// </exception>
         /// <exception cref="InvalidOperationException">Microsoft's OpenID configuration or signing keys could not be
-        /// retrieved, or its token endpoint refused the client itself (such as <c>invalid_client</c> for an expired
-        /// secret).</exception>
+        /// retrieved, its token endpoint refused the client itself (such as <c>invalid_client</c> for an expired
+        /// secret), or its token response was longer than 1 MiB.</exception>
+        /// <exception cref="TaskCanceledException">The token endpoint did not answer in full within the named client's
+        /// timeout.</exception>
         Task<MicrosoftAuthCompletionResult> CompleteAsync(OpenIdConnectAuthorizationResponse response, string expectedCallerBinding, HttpContext httpContext, CancellationToken cancellationToken = default);
     }
 }

@@ -24,11 +24,6 @@ namespace EasyReasy.Auth.Saml
     /// </summary>
     internal sealed class SamlResponseValidator
     {
-        /// <summary>
-        /// How far the identity provider's clock may be from this server's when checking the assertion's times.
-        /// </summary>
-        internal static readonly TimeSpan AllowedClockSkew = TimeSpan.FromMinutes(2);
-
         private const string BearerConfirmationMethod = "urn:oasis:names:tc:SAML:2.0:cm:bearer";
         private const string AssertionNamespace = "urn:oasis:names:tc:SAML:2.0:assertion";
         private const string AssertionElementName = "Assertion";
@@ -103,6 +98,7 @@ namespace EasyReasy.Auth.Saml
             RequireBearerConfirmation(assertion.Subject, expectedRequestId, now);
             RequireConditions(assertion.Conditions, now);
             Saml2AuthenticationStatement authentication = RequireAuthenticationStatement(assertion);
+            RequireOpenSession(authentication, now);
 
             // Whether the subject's identity is a NameID or an attribute is the identity provider's identity source's to
             // decide, so the NameID is returned as it is, absent or not.
@@ -290,7 +286,7 @@ namespace EasyReasy.Auth.Saml
                 throw new SamlResponseRejectedException("The assertion has no Conditions.");
             }
 
-            if (conditions.NotBefore is DateTime notBefore && now < ToUtc(notBefore) - AllowedClockSkew)
+            if (conditions.NotBefore is DateTime notBefore && now < ToUtc(notBefore) - ExternalSignInClockSkew.Allowance)
             {
                 throw new SamlResponseRejectedException($"The assertion is not valid before {ToUtc(notBefore):O}.");
             }
@@ -325,6 +321,18 @@ namespace EasyReasy.Auth.Saml
             return statements[0];
         }
 
+        /// <summary>
+        /// The identity provider's own end of the session it authenticated, when it states one. The AuthnInstant is the
+        /// completion's to check, against the sign-in's <see cref="ExternalSignInFreshness"/>.
+        /// </summary>
+        private static void RequireOpenSession(Saml2AuthenticationStatement authentication, DateTimeOffset now)
+        {
+            if (authentication.SessionNotOnOrAfter is DateTime sessionEnd && now >= ToUtc(sessionEnd) + ExternalSignInClockSkew.Allowance)
+            {
+                throw new SamlResponseRejectedException($"The authentication's session ended at {ToUtc(sessionEnd):O}.");
+            }
+        }
+
         private static IReadOnlyDictionary<string, IReadOnlyList<string>> ReadAttributes(Saml2Assertion assertion)
         {
             // One name in several AttributeStatements is one attribute with all their values, so a single-valued identity
@@ -345,7 +353,7 @@ namespace EasyReasy.Auth.Saml
                 throw new SamlResponseRejectedException($"No NotOnOrAfter on the {what}.");
             }
 
-            if (now >= ToUtc(expiry) + AllowedClockSkew)
+            if (now >= ToUtc(expiry) + ExternalSignInClockSkew.Allowance)
             {
                 throw new SamlResponseRejectedException($"The {what} expired at {ToUtc(expiry):O}.");
             }

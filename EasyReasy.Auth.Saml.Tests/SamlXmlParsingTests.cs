@@ -73,5 +73,38 @@ namespace EasyReasy.Auth.Saml.Tests
 
             Assert.AreEqual("victim@example.test.attacker.test", result.NameId);
         }
+
+        [TestMethod]
+        public void Validate_CommentsAndCdataInsertedIntoSignedNameId_ReturnsTheWholeSignedValue()
+        {
+            SamlValidationHarness harness = new SamlValidationHarness();
+            XmlDocument document = harness.Respond("victim.attacker").BuildDocument();
+            XmlElement nameId = SamlXmlEdit.NameId(SamlXmlEdit.Assertion(document));
+            nameId.InnerXml = "<!--a-->vic<![CDATA[tim]]><!--b-->.attacker";
+
+            SamlValidatedAssertion result = harness.Validate(FakeSamlResponse.Encode(document));
+
+            Assert.AreEqual("victim.attacker", result.NameId);
+        }
+
+        [TestMethod]
+        public async Task Complete_CommentInsertedIntoSignedIdentityAttribute_SignsInAsTheWholeSignedValue()
+        {
+            await using SamlFlowHost host = await SamlFlowHost.StartAsync(identitySource: SamlIdentitySource.Attribute("employeeId"));
+            FakeBrowser browser = new FakeBrowser(host.Clock);
+            SamlAuthBeginRequest request = SamlFlowHost.AppRequest();
+            SamlAuthBeginResult? begun = await host.ServiceBeginAsync(browser, request);
+            FakeSamlResponse response = host.CreateResponse(begun!.RedirectUrl);
+            response.Attributes["employeeId"] = ["E-1001.attacker"];
+            XmlDocument document = response.BuildDocument();
+            XmlElement value = (XmlElement)document.GetElementsByTagName("AttributeValue", FakeSamlResponse.AssertionNamespace)[0]!;
+            value.InnerXml = "E-1001<!---->.attacker";
+
+            string code = await host.PostAssertionForCodeAsync(FakeSamlResponse.Encode(document));
+            SamlAuthCompletionResult result = await host.ServiceCompleteAsync(browser, code, request.CallerBinding);
+
+            Assert.IsTrue(result.Success, result.ToString());
+            Assert.AreEqual("E-1001.attacker", result.UserInfo.Identity.Subject);
+        }
     }
 }

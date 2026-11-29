@@ -24,9 +24,19 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// a provider kept only for linking accounts), and the endpoint answers 400. A key the handler returns settings
         /// for but the resolver does not know also answers 400. Settings
         /// <see cref="IOpenIdConnectAuthService.BeginAsync"/> refuses (a redirect URI that is not the provider's, an
-        /// undefined <see cref="OpenIdConnectPrompt"/> value, a max age under one second, an empty or blank accepted
+        /// undefined <see cref="OpenIdConnectPrompt"/> value, a forced authentication with
+        /// <see cref="OpenIdConnectPrompt.None"/>, a max age under one second, an empty or blank accepted
         /// value, a blank or reserved required claim) are a configuration error: the begin request fails with its
         /// <see cref="ArgumentException"/>.
+        /// <para>
+        /// Every provider needs redirect URIs of its own, never shared with another provider: completion tells one
+        /// provider's response from another's by the redirect URI it arrived at, so a shared one would let a provider
+        /// pass off a response as another's. <see cref="IOpenIdConnectAuthService.BeginAsync"/> checks for the key, for
+        /// the sign-in endpoint and an application's own flows alike: a redirect URI with no path segment equal to
+        /// <paramref name="providerKey"/> (a whole segment, so <c>a</c> never matches <c>ab</c>) fails the begin request
+        /// with an <see cref="ArgumentException"/>. That catches a URI copied from another provider, not one written with
+        /// two providers' keys, so put the provider's own key alone in its URIs.
+        /// </para>
         /// </remarks>
         /// <param name="providerKey">The non-blank key of the provider the browser chose.</param>
         /// <param name="httpContext">The begin request.</param>

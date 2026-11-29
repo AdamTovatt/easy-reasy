@@ -84,6 +84,7 @@ namespace EasyReasy.Auth.Microsoft.Tests
             string? requiredAuthenticationContextId = null,
             TimeSpan? maxAuthenticationAge = null,
             string? nonce = null,
+            bool forceAuthentication = false,
             OpenIdConnectPrompt? prompt = null,
             string? loginHint = null,
             string redirectUri = SigningRedirectUri)
@@ -96,6 +97,7 @@ namespace EasyReasy.Auth.Microsoft.Tests
                 RequiredAuthenticationContextId = requiredAuthenticationContextId,
                 MaxAuthenticationAge = maxAuthenticationAge,
                 Nonce = nonce,
+                ForceAuthentication = forceAuthentication,
                 Prompt = prompt,
                 LoginHint = loginHint,
             };

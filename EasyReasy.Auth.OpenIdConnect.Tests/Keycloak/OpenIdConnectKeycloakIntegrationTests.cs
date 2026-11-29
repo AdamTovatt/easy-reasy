@@ -85,7 +85,8 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
                 OpenIdConnectIssuer.Fixed(Realm.Issuer),
                 KeycloakServer.ClientId,
                 Realm.ClientSecret,
-                [RedirectUri]);
+                [RedirectUri],
+                allowLoopbackHttp: true);
 
             ServiceCollection services = new ServiceCollection();
             services.AddEasyReasyOpenIdConnectAuth(OpenIdConnectAuthHarness.CreateOptions());

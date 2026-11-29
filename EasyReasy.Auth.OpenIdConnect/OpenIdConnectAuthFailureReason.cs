@@ -76,7 +76,7 @@ namespace EasyReasy.Auth.OpenIdConnect
 
         /// <summary>
         /// The ID token is malformed, not yet valid, has no <c>exp</c> or no <c>sub</c>, or has an <c>auth_time</c> that is
-        /// not a number.
+        /// not a number or is ahead of the server clock by more than <see cref="ExternalSignInClockSkew.Allowance"/>.
         /// </summary>
         InvalidToken,
 
@@ -159,5 +159,18 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// before the code is redeemed.
         /// </summary>
         CallerBindingMismatch,
+
+        /// <summary>
+        /// The flow was begun with <see cref="OpenIdConnectAuthBeginRequest.ForceAuthentication"/>, and the token carries no
+        /// <c>auth_time</c>, so nothing shows credentials were entered for it.
+        /// </summary>
+        ForcedAuthenticationMissingAuthTime,
+
+        /// <summary>
+        /// The flow was begun with <see cref="OpenIdConnectAuthBeginRequest.ForceAuthentication"/>, and the token's
+        /// <c>auth_time</c> is earlier than the time Begin ran, less <see cref="ExternalSignInClockSkew.Allowance"/>: the
+        /// provider answered from an earlier authentication.
+        /// </summary>
+        ForcedAuthenticationBeforeBegin,
     }
 }

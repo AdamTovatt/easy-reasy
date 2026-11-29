@@ -59,6 +59,9 @@ namespace EasyReasy.Auth.Saml.Tests
         /// <summary>The AuthnStatement's <c>AuthnInstant</c>; <see cref="IssueInstant"/> when null.</summary>
         public DateTimeOffset? AuthenticationInstant { get; set; }
 
+        /// <summary>The AuthnStatement's <c>SessionNotOnOrAfter</c>; omitted when null.</summary>
+        public DateTimeOffset? SessionNotOnOrAfter { get; set; }
+
         /// <summary>The AuthnStatement's <c>AuthnContextClassRef</c>; omitted when null.</summary>
         public string? AuthnContextClassRef { get; set; } = "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport";
 
@@ -211,6 +214,11 @@ namespace EasyReasy.Auth.Saml.Tests
             XmlElement authnStatement = AppendAssertionElement(assertion, "AuthnStatement");
             authnStatement.SetAttribute("AuthnInstant", FormatTime(AuthenticationInstant ?? IssueInstant));
             authnStatement.SetAttribute("SessionIndex", "_session-" + AssertionId);
+            if (SessionNotOnOrAfter is DateTimeOffset sessionEnd)
+            {
+                authnStatement.SetAttribute("SessionNotOnOrAfter", FormatTime(sessionEnd));
+            }
+
             XmlElement authnContext = AppendAssertionElement(authnStatement, "AuthnContext");
             if (AuthnContextClassRef != null)
             {

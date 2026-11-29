@@ -96,9 +96,12 @@ namespace EasyReasy.Auth.Saml.Tests
         {
             DateTimeOffset now = WholeSecondNow();
             DateTimeOffset notBefore = now.AddMinutes(-1);
-            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notBefore - SamlResponseValidator.AllowedClockSkew));
+            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notBefore - ExternalSignInClockSkew.Allowance));
             FakeSamlResponse response = RespondValidUntil(harness, now, now.AddHours(1));
             response.ConditionsNotBefore = notBefore;
+            // Authenticated by the package clock, which stands three minutes before the issue instant, so only NotBefore
+            // is near its edge.
+            response.AuthenticationInstant = notBefore - ExternalSignInClockSkew.Allowance;
 
             SamlValidatedAssertion result = harness.Validate(response.ToFormValue());
 
@@ -110,7 +113,7 @@ namespace EasyReasy.Auth.Saml.Tests
         {
             DateTimeOffset now = WholeSecondNow();
             DateTimeOffset notOnOrAfter = now.AddMinutes(10);
-            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + SamlResponseValidator.AllowedClockSkew - TimeSpan.FromSeconds(1)));
+            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + ExternalSignInClockSkew.Allowance - TimeSpan.FromSeconds(1)));
             FakeSamlResponse response = RespondValidUntil(harness, now, now.AddHours(1));
             response.ConditionsNotOnOrAfter = notOnOrAfter;
 
@@ -124,7 +127,7 @@ namespace EasyReasy.Auth.Saml.Tests
         {
             DateTimeOffset now = WholeSecondNow();
             DateTimeOffset notOnOrAfter = now.AddMinutes(10);
-            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + SamlResponseValidator.AllowedClockSkew));
+            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + ExternalSignInClockSkew.Allowance));
             FakeSamlResponse response = RespondValidUntil(harness, now, now.AddHours(1));
             response.ConditionsNotOnOrAfter = notOnOrAfter;
 
@@ -138,7 +141,7 @@ namespace EasyReasy.Auth.Saml.Tests
         {
             DateTimeOffset now = WholeSecondNow();
             DateTimeOffset notOnOrAfter = now.AddMinutes(10);
-            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + SamlResponseValidator.AllowedClockSkew - TimeSpan.FromSeconds(1)));
+            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + ExternalSignInClockSkew.Allowance - TimeSpan.FromSeconds(1)));
             FakeSamlResponse response = RespondValidUntil(harness, now, now.AddHours(1));
             response.ConfirmationNotOnOrAfter = notOnOrAfter;
 
@@ -152,7 +155,7 @@ namespace EasyReasy.Auth.Saml.Tests
         {
             DateTimeOffset now = WholeSecondNow();
             DateTimeOffset notOnOrAfter = now.AddMinutes(10);
-            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + SamlResponseValidator.AllowedClockSkew));
+            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(notOnOrAfter + ExternalSignInClockSkew.Allowance));
             FakeSamlResponse response = RespondValidUntil(harness, now, now.AddHours(1));
             response.ConfirmationNotOnOrAfter = notOnOrAfter;
 
@@ -199,6 +202,40 @@ namespace EasyReasy.Auth.Saml.Tests
             SamlResponseRejectedException rejection = harness.Reject(response.ToFormValue());
 
             SamlRejectionAssert.ByPackage(rejection, "NotBefore");
+        }
+
+        [TestMethod]
+        public void Validate_SessionNotOnOrAfterASecondBeforeItsEndPlusTheSkew_IsAccepted()
+        {
+            DateTimeOffset now = WholeSecondNow();
+            DateTimeOffset sessionEnd = now.AddMinutes(10);
+            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(sessionEnd + ExternalSignInClockSkew.Allowance - TimeSpan.FromSeconds(1)));
+            FakeSamlResponse response = RespondValidUntil(harness, now, now.AddHours(1));
+            response.SessionNotOnOrAfter = sessionEnd;
+
+            Assert.AreEqual("user-1234", harness.Validate(response.ToFormValue()).NameId);
+        }
+
+        [TestMethod]
+        public void Validate_SessionNotOnOrAfterAtItsEndPlusTheSkew_IsRefused()
+        {
+            DateTimeOffset now = WholeSecondNow();
+            DateTimeOffset sessionEnd = now.AddMinutes(10);
+            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(sessionEnd + ExternalSignInClockSkew.Allowance));
+            FakeSamlResponse response = RespondValidUntil(harness, now, now.AddHours(1));
+            response.SessionNotOnOrAfter = sessionEnd;
+
+            SamlRejectionAssert.ByPackage(harness.Reject(response.ToFormValue()), "session ended");
+        }
+
+        [TestMethod]
+        public void Validate_NoSessionNotOnOrAfter_IsAccepted()
+        {
+            DateTimeOffset now = WholeSecondNow();
+            SamlValidationHarness harness = new SamlValidationHarness(timeProvider: new FakeTimeProvider(now));
+            FakeSamlResponse response = RespondValidUntil(harness, now, now.AddHours(1));
+
+            Assert.AreEqual("user-1234", harness.Validate(response.ToFormValue()).NameId);
         }
 
         /// <summary>

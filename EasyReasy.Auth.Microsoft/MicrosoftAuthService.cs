@@ -41,6 +41,7 @@ namespace EasyReasy.Auth.Microsoft
                 ProviderKey = MicrosoftAuthority.GetTenantSegment(request.TenantId),
                 RedirectUri = request.RedirectUri,
                 CallerBinding = request.CallerBinding,
+                ForceAuthentication = request.ForceAuthentication,
                 Prompt = request.Prompt,
                 Nonce = request.Nonce,
                 LoginHint = request.LoginHint,
@@ -89,7 +90,7 @@ namespace EasyReasy.Auth.Microsoft
                     : MicrosoftAuthCompletionResult.Refused(result.FailureReason.Value, userInfo);
             }
 
-            return MicrosoftAuthCompletionResult.Succeeded(userInfo, result.IdToken, result.IdTokenSigningKey);
+            return MicrosoftAuthCompletionResult.Succeeded(userInfo, result.IdToken, result.IdTokenSigningKey, result.BeganAt.Value);
         }
 
         /// <summary>

@@ -21,7 +21,7 @@ dotnet add package EasyReasy.Auth.OpenIdConnect
 For each provider, register a confidential web client (the provider may call it a *web application* or *server-side* client):
 
 1. Enable the **authorization code** grant only. Leave the implicit and password grants off.
-2. Add each redirect URI your application uses for this provider: one page per flow, for example `https://app.example/auth/okta/callback` for sign-in and `https://app.example/sign/okta/callback` for a re-check at signing. Give every provider redirect URIs of its own, never shared with another provider (see "Mix-up" below).
+2. Add each redirect URI your application uses for this provider: one page per flow, for example `https://app.example/auth/okta/callback` for sign-in and `https://app.example/sign/okta/callback` for a re-check at signing. Give every provider redirect URIs of its own, never shared with another provider, with the provider key as a path segment, which every begin requires (see "Mix-up" below).
 3. Create a client secret and store it as a server secret. The secret is sent as `client_secret_basic` by default or `client_secret_post`; private key JWT and mutual TLS are not supported.
 4. Require PKCE with S256 if the provider lets you; the package always sends it.
 
@@ -58,7 +58,7 @@ public class MyProviderResolver : IOpenIdConnectProviderResolver
 }
 ```
 
-The key reaching the begin endpoint comes from the browser, so treat it as untrusted. `OpenIdConnectIssuer.Fixed` throws an `ArgumentException` for an issuer that breaks its rule, and `OpenIdConnectProvider`'s constructor checks every other value and throws one `ArgumentException` listing every problem, so a resolver can only return a usable provider.
+The key reaching the begin endpoint comes from the browser, so treat it as untrusted. `OpenIdConnectIssuer.Fixed` throws an `ArgumentException` for an issuer that breaks its rule, and `OpenIdConnectProvider`'s constructor checks every other value and throws one `ArgumentException` listing every problem, so a resolver can only return a usable provider. If your providers' issuers come from your customers, see "Issuers from your customers" below.
 
 ### 4. Implement `IOpenIdConnectAuthHandler`
 
@@ -188,27 +188,30 @@ Both calls must reach the API over HTTPS (or http on `localhost` in development)
 
 The flow keeps no record of begun or used flows. A code can be redeemed once because the provider refuses a second redemption, as the specification requires; the binding cookie is cleared at the first completion, and the PKCE verifier and nonce are sealed in the `state`. The package's tests check that Keycloak refuses a second redemption. An application that needs an audit of every sign-in writes it from the completion result.
 
+**A completion is not single-use.** A code is redeemed once, but one Begin can be completed more than once in the same browser while its state lives (`StateLifetime`): a browser that keeps its binding cookie can fetch another code from the provider under the same state, with the same nonce and caller binding. A sign-in is unaffected, since each completion only signs the same person in again. An application that counts each completion as an act (one signature per completion, say) makes the act single-use itself: store the act under its nonce or caller binding, and refuse a second act under the same one.
+
 ## Providers
 
 `OpenIdConnectProvider`:
 
 | Constructor argument | Required | Description |
 |----------------------|----------|-------------|
-| `issuer` | yes | `OpenIdConnectIssuer.Fixed("https://acme.okta.com")`. Absolute https (http only on `localhost` or a loopback address), without a query or fragment. The discovery document's `issuer` and every ID token's `iss` must equal it exactly. |
+| `issuer` | yes | `OpenIdConnectIssuer.Fixed("https://acme.okta.com")`. Absolute https (http only on `localhost` or a loopback address, and only with `allowLoopbackHttp`), without a query or fragment. The discovery document's `issuer` and every ID token's `iss` must equal it exactly. |
 | `clientId` | yes | The client id registered at the provider. An ID token's audience must hold it, and its `azp`, when present, must be it. |
 | `clientSecret` | yes | The client secret. It never reaches the browser. |
 | `redirectUris` | yes | Every redirect URI a flow with this provider may name, each registered at the provider, at least one. Absolute https (http only on `localhost`, a name under it or a loopback address), written exactly as the page posts it, its origin plus path: a lowercase host, no default port, no query or fragment. Matching is exact. |
 | `clientAuthentication` | no | An `OpenIdConnectClientAuthentication`: `ClientSecretBasic` (default) or `ClientSecretPost`. |
 | `signingAlgorithms` | no | The algorithms an ID token may be signed with, from RS, PS and ES at 256, 384 and 512. Defaults to RS256 alone. HMAC is never accepted: it is keyed with the client secret, so anyone holding the secret could mint a token. |
 | `scope` | no | Space-separated, holding `openid`. Defaults to `openid profile email`. |
+| `allowLoopbackHttp` | no | Allows a plain-http issuer on a loopback host, for a test or local development provider such as a Keycloak on `http://127.0.0.1:8080`. Off by default, so the constructor refuses such an issuer; never set it for an issuer from runtime data. |
 
-`OpenIdConnectProvider.FindProblems(...)` returns the same problems the constructor throws for, for an application that checks its stored providers ahead of time. It takes every argument but the issuer, so check a stored issuer by calling `OpenIdConnectIssuer.Fixed` on it.
+`OpenIdConnectProvider.FindIssuerProblems(issuer, allowLoopbackHttp)` and `OpenIdConnectProvider.FindClientProblems(clientId, clientSecret, redirectUris, ...)` together return the same problems the constructor throws for, for an application that checks its stored providers ahead of time: the first for the issuer, the second for the client registered there, which needs no issuer. Build the issuer with `OpenIdConnectIssuer.Fixed`, which throws for an issuer that is no absolute URL.
 
 `OpenIdConnectIssuer.TenantTemplate(template, tenantClaim, metadataAddress)` is the other form of issuer: a multi-tenant template such as Microsoft Entra ID's `organizations` endpoint, where each token's `iss` is the template with the token's own tenant claim in place of `{tenantid}`. It is for provider packages (EasyReasy.Auth.Microsoft builds one); a provider your application configures is a fixed issuer.
 
 ### Mix-up
 
-A provider must not be able to pass off its response as another's. Completion refuses a response that arrived at another redirect URI than the flow named (`RedirectUriMismatch`) before anything is sent to a provider, and that only stops a mix-up while no two providers share a redirect URI: give each its own. When the response carries the `iss` parameter (RFC 9207), it must be the flow's provider's issuer (`IssuerParameterMismatch`), and when the provider's discovery document says it sends one, a response without it is refused (`IssuerParameterMissing`).
+A provider must not be able to pass off its response as another's. Completion refuses a response that arrived at another redirect URI than the flow named (`RedirectUriMismatch`) before anything is sent to a provider, and that only stops a mix-up while no two providers share a redirect URI: give each its own, such as `/auth/{key}/callback`. `IOpenIdConnectAuthService.BeginAsync` checks for the key, for the sign-in endpoint and your own flows alike: a redirect URI with no path segment equal to the provider key (a whole segment, percent-decoded, so `a` never matches `/ab/`) fails the begin request with an `ArgumentException`, among the request's other problems. That catches a redirect URI copied from another provider, but not one written with two providers' keys, which passes for both, so put each provider's own key alone in its URIs. When the response carries the `iss` parameter (RFC 9207), it must be the flow's provider's issuer (`IssuerParameterMismatch`), and when the provider's discovery document says it sends one, a response without it is refused (`IssuerParameterMissing`).
 
 A flow's provider is resolved again at completion, and a provider whose issuer or client id changed since the flow began is refused as `ProviderChanged`; a key that no longer resolves is `UnknownProvider`.
 
@@ -221,19 +224,21 @@ A flow's provider is resolved again at completion, and a provider whose issuer o
 | `StateKey` | yes | Exactly 32 bytes, the AES-256 key that seals the `state`. Use a key for this alone, never your MFA-secret cipher's, the JWT secret or another package's state key. Copied at registration. Changing it only fails flows in progress. |
 | `StateLifetime` | no | How long a begun flow can be completed, default 10 minutes. The binding cookie expires with it. |
 
-The package calls providers through a named `HttpClient`, `OpenIdConnectCodeFlow.HttpClientName`. Configure it with `services.AddHttpClient(OpenIdConnectCodeFlow.HttpClientName)` to add a proxy or a timeout. The clock is the registered `TimeProvider` (`TimeProvider.System` unless one is registered): state expiry, token lifetime and the max authentication age are all checked against it.
+The package calls providers through a named `HttpClient`, `OpenIdConnectCodeFlow.HttpClientName`. Configure it with `services.AddHttpClient(OpenIdConnectCodeFlow.HttpClientName)` to add a proxy or a timeout; redirects stay off whichever handler you set (see "Discovery and signing keys"), and the timeout bounds each whole exchange, body included. The clock is the registered `TimeProvider` (`TimeProvider.System` unless one is registered): state expiry, token lifetime, the max authentication age and a forced authentication's begin time are all checked against it.
 
 ## Re-checking a sign-in
 
 `OpenIdConnectSignInSettings` (and `OpenIdConnectAuthBeginRequest` for your own flows) carry the rules a flow is begun with. Each is sent to the provider and checked again on the ID token, so a provider that ignores a request is still refused:
 
-- **`MaxAuthenticationAge`**: sent as `max_age` in whole seconds, with `auth_time` asked for as an essential claim. A token without `auth_time` is refused as `MissingAuthTime`, and one older than the age as `StaleAuthTime`. The age is the server clock's now minus `auth_time` with no skew allowance, so keep the clock synchronized; an `auth_time` ahead of the server clock counts as no age. This proves the person authenticated within that time, not that a second factor ran.
+- **`ForceAuthentication`**: sent as `prompt=login`, with `auth_time` asked for as an essential claim. A token without `auth_time` is refused as `ForcedAuthenticationMissingAuthTime`, and one earlier than the moment the flow began, less two minutes of clock skew, as `ForcedAuthenticationBeforeBegin`, with or without a max age. Begin seals the time it began in the state, so this proves the person entered their credentials after this flow began, whatever the browser removed from the authorize URL and whether or not the provider honoured the prompt. It is the only way to send `prompt=login`, so `prompt=login` is never sent unchecked. With a `Prompt` both are sent (`login select_account`); with `Prompt` `None`, Begin throws.
+- **`Prompt`**: `None`, `Consent` or `SelectAccount`, sent as `prompt`. Not checked at completion.
+- **`MaxAuthenticationAge`**: sent as `max_age` in whole seconds, with `auth_time` asked for as an essential claim. A token without `auth_time` is refused as `MissingAuthTime`, and one older than the age as `StaleAuthTime`. The age is the server clock's now minus `auth_time` with no skew allowance, so keep the clock synchronized; an `auth_time` up to two minutes ahead of the server clock counts as no age, and one further ahead is refused for any flow as `InvalidToken`. This proves the person authenticated within that time, not that they authenticated for this flow (that is `ForceAuthentication`), nor that a second factor ran.
 - **`AcceptedAcrValues`**: asked for as an essential `acr` claim with these values. A token without `acr` is `MissingAcr`, and one with another value `AcrNotAccepted`.
 - **`AcceptedAmrValues`**: asked for as an essential `amr` claim. A token without `amr` is `MissingAmr`, and one holding none of these `AmrNotAccepted`. With both `acr` and `amr` values set, the token must meet both.
 - **`RequiredClaimValues`**: further claims with the one value each must have (equal, or as an array, holding it), asked for as essential claims. A missing claim is `MissingRequiredClaim`, another value `RequiredClaimMismatch`. Names may not be `auth_time`, `acr` or `amr`.
 - **`ExpectedIdentity`** (begin request only): the account the person must sign in as, for a re-check of a signed-in user. Another account is `IdentityMismatch`.
 
-A matching `acr` or `amr` proves what the provider asserts, not that a factor ran for this act: a provider may report a factor from earlier in its session. Which values a provider sends, and whether it honours `prompt` and `max_age`, is the provider's property, so check its documentation.
+A matching `acr` or `amr` proves what the provider asserts, not that a factor ran for this act: a provider may report a factor from earlier in its session. Which values a provider sends, and whether it sends `auth_time`, which a max age and a forced authentication need, is the provider's property, so check its documentation.
 
 ## Your own flows: linking an account, re-checking at signing
 
@@ -249,7 +254,7 @@ app.MapPost("/api/sign/{recordId}/oidc/begin", async (string recordId, ILinkedAc
         ProviderKey = account.ProviderKey,
         RedirectUri = $"https://app.example/sign/{account.ProviderKey}/callback",
         CallerBinding = $"sign:{userId}:{recordId}",
-        Prompt = OpenIdConnectPrompt.Login,
+        ForceAuthentication = true,
         MaxAuthenticationAge = TimeSpan.FromMinutes(5),
         ExpectedIdentity = new OpenIdConnectIdentity(account.Issuer, account.Subject),
         Nonce = hashOfThisRecord, // comes back as UserInfo.Nonce
@@ -268,7 +273,7 @@ app.MapPost("/api/sign/{recordId}/oidc", async (string recordId, OpenIdConnectAu
         return Results.Unauthorized();
     }
 
-    // Sign, sealing result.IdToken and result.IdTokenSigningKey with the record (see "Signing evidence" below).
+    // Sign, sealing result.IdToken, result.IdTokenSigningKey and result.BeganAt with the record (see "Signing evidence" below).
     return Results.Ok();
 }).RequireAuthorization();
 ```
@@ -277,9 +282,9 @@ app.MapPost("/api/sign/{recordId}/oidc", async (string recordId, OpenIdConnectAu
 
 `OpenIdConnectAuthBeginRequest.Nonce` ties the sign-in to something of yours (for example a hash of the record being signed); it comes back as `OpenIdConnectUserInfo.Nonce`.
 
-**Signing evidence.** On success, `OpenIdConnectAuthCompletionResult.IdToken` is the raw ID token the identity was read from, after every check passed: the provider's own signature over the account, the sign-in time, `acr`, `amr` and your nonce. Seal it with the record (encrypted, access audited) and never log it or send it to a browser: until it expires it is a bearer credential for your client id. Keep `IdTokenSigningKey`, the provider's public key it verified with as a JSON Web Key (with the provider's `x5c` certificates when its key set has them), with it: providers drop a key from their key set once they rotate it out, and the saved key is what lets the signature be checked after that. A later check shows the token was signed by that key; that the key was the provider's rests on your record that this server read it from the provider's key set at sign-in, so seal the key with the token and the record. The result's `ToString()` shows the token as `[REDACTED]`, its JSON leaves out the token, the key and `UserInfo`, and the sign-in endpoints never pass the token on.
+**Signing evidence.** On success, `OpenIdConnectAuthCompletionResult.IdToken` is the raw ID token the identity was read from, after every check passed: the provider's own signature over the account, the sign-in time, `acr`, `amr` and your nonce. Seal it with the record (encrypted, access audited) and never log it or send it to a browser: until it expires it is a bearer credential for your client id. Keep `IdTokenSigningKey`, the provider's public key it verified with as a JSON Web Key (with the provider's `x5c` certificates when its key set has them), with it: providers drop a key from their key set once they rotate it out, and the saved key is what lets the signature be checked after that. A later check shows the token was signed by that key; that the key was the provider's rests on your record that this server read it from the provider's key set at sign-in, so seal the key with the token and the record. The token's `auth_time` is the sign-in time, but the time the flow began, which `prompt=login` was checked against, is not in the token: seal `BeganAt`, the begin time this server sealed in the state, with the token and the record, to show what the check compared. That time is this server's word, not the provider's signature: the provider signs the `auth_time`, never the begin time. The result's `ToString()` shows the token as `[REDACTED]`, its JSON leaves out the token, the key and `UserInfo`, and the sign-in endpoints never pass the token on.
 
-`CompleteAsync` returns an `OpenIdConnectAuthFailureReason` on refusal. It throws when the provider's token endpoint cannot be reached or answers with a status other than 400 or 401, such as a server error or a 429 (`HttpRequestException`), when the discovery document or keys cannot be retrieved, and when the token endpoint refuses the client itself, such as `invalid_client` for an expired secret (`InvalidOperationException`): an outage or a configuration error is not a refusal of the person.
+`CompleteAsync` returns an `OpenIdConnectAuthFailureReason` on refusal. It throws when the provider's token endpoint cannot be reached or answers with a status other than 400 or 401, such as a server error or a 429 (`HttpRequestException`), when the discovery document or keys cannot be retrieved, when the token endpoint refuses the client itself, such as `invalid_client` for an expired secret, or answers with more than 1 MiB (`InvalidOperationException`), and when it does not answer in full within the named client's timeout (`TaskCanceledException`): an outage or a configuration error is not a refusal of the person.
 
 ## Endpoint Behavior
 
@@ -309,7 +314,9 @@ Begin sets a `__Host-easyreasy-oidc-` cookie (HttpOnly, Secure, SameSite=Lax) fo
 
 ## Discovery and signing keys
 
-Each provider's discovery document and keys are fetched through the named `HttpClient`, cached per discovery address and issuer, and refreshed periodically. A document is checked before it is used or cached: its `issuer` must be the provider's, and its authorize endpoint must be https (or http on `localhost`, a name under it or a loopback address), and its token endpoint https. Plain http on a loopback host is allowed for the token endpoint and key set only when the provider's own discovery address is one, as a local test provider's is, so a remote provider's document cannot point the server at this machine's own services. When a token names a key the cache does not hold yet, because the provider rotated its keys, the keys are fetched again at once and the token validated once more before it is refused: the code is single-use, so a refusal would send the person back to the provider. Only a token returned by the token endpoint over the server's own connection reaches that fetch. Token lifetimes allow five minutes of clock skew.
+Each provider's discovery document and keys are fetched through the named `HttpClient`, cached per discovery address and issuer, and refreshed periodically. A document is checked before it is used or cached: its `issuer` must be the provider's, and its authorize endpoint must be https (or http on `localhost`, a name under it or a loopback address), and its token endpoint https. Plain http on a loopback host is allowed for the token endpoint and key set only when the provider's own discovery address is one, as a local test provider's is (which needs `allowLoopbackHttp`), so a remote provider's document cannot point the server at this machine's own services. The named client does not follow redirects (`AddOpenIdConnectProviderHttpClient` registers it so, and a provider package calls it too), so the code and client secret never go to another address: a token endpoint answering with a redirect fails with an `HttpRequestException`, and a discovery document or key set answering with one fails with an `InvalidOperationException`, as their other failures to be retrieved do. That holds for a `SocketsHttpHandler` or `HttpClientHandler` of your own too, set before or after registering; a handler of another type must not follow redirects itself. Each response is read to at most 1 MiB, and a longer one fails with an `InvalidOperationException`: unread when its `Content-Length` says so, otherwise once the limit is passed. The whole exchange, body included, must finish within the named client's `Timeout`: a token endpoint that does not fails with a `TaskCanceledException`, and a discovery document or key set as a failure to be retrieved. When a token names a key the cache does not hold yet, because the provider rotated its keys, the keys are fetched again at once and the token validated once more before it is refused: the code is single-use, so a refusal would send the person back to the provider. Only a token returned by the token endpoint over the server's own connection reaches that fetch. Token lifetimes allow two minutes of clock skew, EasyReasy.Auth's `ExternalSignInClockSkew.Allowance`, which a forced authentication's `auth_time` is also given.
+
+**Issuers from your customers.** The package refuses plain http (unless opted in) and redirects, but any https host passes, private addresses included. An application that takes issuers from its customers (an administrator entering their own identity provider) must restrict where they point, for example refusing private and link-local addresses in a `SocketsHttpHandler.ConnectCallback` configured on the named client with `services.AddHttpClient(OpenIdConnectCodeFlow.HttpClientName)`.
 
 ## Audit Logging
 
@@ -335,7 +342,7 @@ If you register an `IAuthAuditLogger` (see "Security Audit Logging" in the EasyR
 | `UnknownProvider` | `InvalidToken` | The flow's provider key no longer resolves. |
 | `ProviderChanged` | `InvalidToken` | The provider resolves to another issuer or client id than when the flow began. |
 | `CodeRedemptionFailed` | `InvalidToken` | The code is missing, or the token endpoint refused it with `invalid_grant` or `invalid_request` (used, expired, or issued for another redirect URI or verifier), or answered without an ID token. |
-| `InvalidToken` | `InvalidToken` | The ID token is malformed, not yet valid, has no `exp` or `sub`, or an `auth_time` that is not a number. |
+| `InvalidToken` | `InvalidToken` | The ID token is malformed, not yet valid, has no `exp` or `sub`, or an `auth_time` that is not a number or is more than two minutes ahead of the server clock. |
 | `InvalidSignature` | `InvalidToken` | The signature does not verify against the provider's keys, or the algorithm is not one of the provider's. |
 | `InvalidAudience` | `InvalidToken` | The audience does not hold the client id, or `azp` is another client. |
 | `InvalidIssuer` | `InvalidToken` | The issuer is not the provider's. |
@@ -346,8 +353,9 @@ If you register an `IAuthAuditLogger` (see "Security Audit Logging" in the EasyR
 | `MissingAmr` / `AmrNotAccepted` | `Rejected` | The flow named `amr` values, and the token has none or none of them. |
 | `MissingRequiredClaim` / `RequiredClaimMismatch` | `Rejected` | The flow required a claim value, and the token lacks the claim or has another value. |
 | `MissingAuthTime` / `StaleAuthTime` | `Rejected` | The flow set a max age, and the token has no `auth_time` or an older one. |
+| `ForcedAuthenticationMissingAuthTime` / `ForcedAuthenticationBeforeBegin` | `Rejected` | The flow was begun with `ForceAuthentication`, and the token has no `auth_time` or one earlier than the flow's begin, less two minutes of clock skew. |
 
-When a token breaks several of the flow's rules, the first in this order is reported: identity, `acr`, `amr`, required claims, max age.
+When a token breaks several of the flow's rules, the first in this order is reported: identity, `acr`, `amr`, required claims, max age, forced authentication. The freshness rules (an `auth_time` ahead of the clock, the max age and a forced authentication) are EasyReasy.Auth's `ExternalSignInFreshness`, the one rule EasyReasy.Auth.Saml applies too.
 
 ## Models
 
@@ -374,8 +382,9 @@ A readonly struct of `Issuer` and `Subject`, compared ordinally. `ToString()` is
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `RedirectUri` | `string` (required) | The sign-in page's redirect URI, one of the provider's. |
-| `Prompt` | `OpenIdConnectPrompt?` | `Login`, `None`, `Consent` or `SelectAccount`, or null to send none. |
+| `RedirectUri` | `string` (required) | The sign-in page's redirect URI, one of the provider's, with the provider key as one of its path segments. |
+| `ForceAuthentication` | `bool` | Sends `prompt=login` and checks `auth_time` against the begin at completion; see "Re-checking a sign-in". |
+| `Prompt` | `OpenIdConnectPrompt?` | `None`, `Consent` or `SelectAccount`, or null to send none. |
 | `MaxAuthenticationAge` | `TimeSpan?` | See "Re-checking a sign-in". |
 | `AcceptedAcrValues` | `IReadOnlyList<string>?` | See "Re-checking a sign-in". |
 | `AcceptedAmrValues` | `IReadOnlyList<string>?` | See "Re-checking a sign-in". |
@@ -388,8 +397,9 @@ The input to `IOpenIdConnectAuthService.BeginAsync` for your own flows, which re
 | Property | Type | Description |
 |----------|------|-------------|
 | `ProviderKey` | `string` (required) | The provider's key. One no provider has makes `BeginAsync` return null. |
-| `RedirectUri` | `string` (required) | One of the provider's redirect URIs, compared exactly. |
+| `RedirectUri` | `string` (required) | One of the provider's redirect URIs, compared exactly, with `ProviderKey` as one of its path segments. |
 | `CallerBinding` | `string` (required) | What the flow is for; your completing endpoint passes the value it expects to `CompleteAsync`. Must not be null; it travels in the encrypted state, so keep it short. |
+| `ForceAuthentication` | `bool` | As in the settings. Not with `Prompt` `None`. |
 | `Prompt` | `OpenIdConnectPrompt?` | As in the settings. Must be a defined member. |
 | `Nonce` | `string?` | Your nonce, or null for a random one. Must be null or non-blank. |
 | `LoginHint` | `string?` | Fills in the provider's account picker; proves nothing. |
@@ -411,6 +421,7 @@ The input to `IOpenIdConnectAuthService.BeginAsync` for your own flows, which re
 | `UserInfo` | `OpenIdConnectUserInfo?` | The verified identity, on success only. |
 | `IdToken` | `string?` | The validated raw ID token, as signing evidence. On success only; never log it. |
 | `IdTokenSigningKey` | `string?` | The provider's public key the token verified with, as JWK JSON. On success only. |
+| `BeganAt` | `DateTimeOffset?` | When the flow's Begin ran, as sealed in the state, to keep with the token. On success only. |
 | `FailureReason` | `OpenIdConnectAuthFailureReason?` | Why the flow was refused, on failure only. |
 | `AttemptedIdentity` | `OpenIdConnectIdentity?` | The account: on success and when a genuine token was refused by the flow's rules. |
 
@@ -421,3 +432,8 @@ The begin endpoint takes `OpenIdConnectSignInBeginRequest` (`{ providerKey, logi
 ## Building a provider package on the flow
 
 `OpenIdConnectCodeFlow` is the engine behind `IOpenIdConnectAuthService`, public so a provider package can run the same flow with rules of its own on top: EasyReasy.Auth.Microsoft builds one under its own state key, resolves Entra's tenant segments as providers, and maps the flow's outcome to its own result. Its `CompleteAsync` returns an `OpenIdConnectCodeFlowResult` whose `UserInfo` is set whenever the token itself validated, even when a flow rule then refused it, so the package can apply its own rules first. A package's begin endpoint drops an unusable hint from the browser with `OpenIdConnectLoginHint.FromBrowser`, as this package's does. A package passes the flow's `OpenIdConnectAuthFailureReason` through rather than copying it, and files it in an audit record with `ToExternalAuthFailureReason()`, the one category rule the package's own sign-in endpoint uses. An application uses `IOpenIdConnectAuthService`.
+
+A package has two duties the application's flow meets for it:
+
+- **Register the named client** with `services.AddOpenIdConnectProviderHttpClient()`, as EasyReasy.Auth.Microsoft does, so the flow's calls to providers follow no redirects.
+- **Keep one provider from passing off a response as another's.** A flow built with the public constructor does not require the provider key as a path segment of the redirect URI, as `IOpenIdConnectAuthService` does, since a package's providers may share one redirect URI by design. Completion's redirect URI check then cannot tell them apart, so the package's own rules must: EasyReasy.Auth.Microsoft's providers are tenants of one app registration, whose tokens its tenant and issuer rules tell apart.

@@ -9,9 +9,10 @@ namespace EasyReasy.Auth.Saml
     /// </summary>
     public sealed class SamlAuthCompletionResult
     {
-        private SamlAuthCompletionResult(SamlUserInfo? userInfo, SamlAuthFailureReason? failureReason, SamlIdentity? attemptedIdentity)
+        private SamlAuthCompletionResult(SamlUserInfo? userInfo, DateTimeOffset? beganAt, SamlAuthFailureReason? failureReason, SamlIdentity? attemptedIdentity)
         {
             UserInfo = userInfo;
+            BeganAt = beganAt;
             FailureReason = failureReason;
             AttemptedIdentity = attemptedIdentity;
         }
@@ -19,7 +20,7 @@ namespace EasyReasy.Auth.Saml
         /// <summary>
         /// Whether every check passed.
         /// </summary>
-        [MemberNotNullWhen(true, nameof(UserInfo), nameof(AttemptedIdentity))]
+        [MemberNotNullWhen(true, nameof(UserInfo), nameof(BeganAt), nameof(AttemptedIdentity))]
         [MemberNotNullWhen(false, nameof(FailureReason))]
         public bool Success => FailureReason == null;
 
@@ -29,6 +30,19 @@ namespace EasyReasy.Auth.Saml
         /// </summary>
         [JsonIgnore]
         public SamlUserInfo? UserInfo { get; }
+
+        /// <summary>
+        /// When the sign-in's Begin ran, as this server sealed it with the pending request. Only populated when
+        /// <see cref="Success"/> is true.
+        /// </summary>
+        /// <remarks>
+        /// Evidence beside <see cref="SamlUserInfo.AuthenticationInstant"/>: a sign-in begun with
+        /// <see cref="SamlAuthBeginRequest.ForceAuthentication"/> was checked to have authenticated no earlier than this,
+        /// less two minutes of clock skew. Keep it with the record, so the record shows what this server checked. The
+        /// package does not hand over the signed assertion, so neither time can be verified against the identity
+        /// provider's signature later: the record is this server's word.
+        /// </remarks>
+        public DateTimeOffset? BeganAt { get; }
 
         /// <summary>
         /// Why the sign-in was refused. Only populated when <see cref="Success"/> is false.
@@ -42,14 +56,14 @@ namespace EasyReasy.Auth.Saml
         /// </summary>
         public SamlIdentity? AttemptedIdentity { get; }
 
-        internal static SamlAuthCompletionResult Succeeded(SamlUserInfo userInfo)
+        internal static SamlAuthCompletionResult Succeeded(SamlUserInfo userInfo, DateTimeOffset beganAt)
         {
-            return new SamlAuthCompletionResult(userInfo, null, userInfo.Identity);
+            return new SamlAuthCompletionResult(userInfo, beganAt, null, userInfo.Identity);
         }
 
         internal static SamlAuthCompletionResult Refused(SamlAuthFailureReason reason, SamlIdentity? attemptedIdentity)
         {
-            return new SamlAuthCompletionResult(null, reason, attemptedIdentity);
+            return new SamlAuthCompletionResult(null, null, reason, attemptedIdentity);
         }
 
         /// <summary>

@@ -8,10 +8,11 @@ namespace EasyReasy.Auth.OpenIdConnect
     /// Every value here except <see cref="ProviderKey"/> and <see cref="LoginHint"/> decides what the resulting sign-in
     /// proves, so build it from the application's own rules for the flow, never from what the browser sends.
     /// <para>
-    /// A re-check at a sensitive moment is <see cref="Prompt"/> <see cref="OpenIdConnectPrompt.Login"/> with a
-    /// <see cref="MaxAuthenticationAge"/>, and optionally <see cref="AcceptedAcrValues"/> or
-    /// <see cref="AcceptedAmrValues"/>. A matching <c>acr</c> or <c>amr</c> proves what the provider asserts, not that a
-    /// factor ran for this act: a provider may report a factor from earlier in its session.
+    /// A re-check at a sensitive moment is <see cref="ForceAuthentication"/>, which completion verifies from the token's
+    /// <c>auth_time</c> against the time Begin ran, and optionally a
+    /// <see cref="MaxAuthenticationAge"/>, <see cref="AcceptedAcrValues"/> or <see cref="AcceptedAmrValues"/>. A matching
+    /// <c>acr</c> or <c>amr</c> proves what the provider asserts, not that a factor ran for this act: a provider may
+    /// report a factor from earlier in its session.
     /// </para>
     /// </remarks>
     public sealed class OpenIdConnectAuthBeginRequest
@@ -25,7 +26,9 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <summary>
         /// The redirect URI the provider sends the browser back to. Must be one of the provider's
         /// <see cref="OpenIdConnectProvider.RedirectUris"/>; the code is redeemed with this same URI, and completion
-        /// refuses a response that arrived anywhere else.
+        /// refuses a response that arrived anywhere else. Begun through <see cref="IOpenIdConnectAuthService"/>, it must
+        /// also have <see cref="ProviderKey"/> as one of its path segments, so a redirect URI copied from another
+        /// provider is refused.
         /// </summary>
         public required string RedirectUri { get; init; }
 
@@ -38,7 +41,23 @@ namespace EasyReasy.Auth.OpenIdConnect
         public required string CallerBinding { get; init; }
 
         /// <summary>
-        /// The <c>prompt</c> to send, or null to send none.
+        /// Whether the person must enter their credentials for this flow, even with a session at the provider. Begin sends
+        /// <c>prompt=login</c> and asks for <c>auth_time</c> as an essential claim, and completion refuses a token without
+        /// it (<see cref="OpenIdConnectAuthFailureReason.ForcedAuthenticationMissingAuthTime"/>) or with one earlier than
+        /// the time Begin ran, less <see cref="ExternalSignInClockSkew.Allowance"/>
+        /// (<see cref="OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin"/>), with or without a
+        /// <see cref="MaxAuthenticationAge"/>.
+        /// </summary>
+        /// <remarks>
+        /// That proves the person entered credentials after this flow began, whatever the browser removed from the
+        /// authorize URL and whether or not the provider honoured the prompt. It does not by itself prove a second factor
+        /// ran. With a <see cref="Prompt"/>, both are sent (<c>login select_account</c>); with
+        /// <see cref="OpenIdConnectPrompt.None"/>, Begin throws, since that prompt allows no sign-in.
+        /// </remarks>
+        public bool ForceAuthentication { get; init; }
+
+        /// <summary>
+        /// The <c>prompt</c> to send beside a <see cref="ForceAuthentication"/>, or null to send none.
         /// </summary>
         public OpenIdConnectPrompt? Prompt { get; init; }
 
@@ -65,8 +84,9 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <remarks>
         /// The age is the registered <see cref="TimeProvider"/>'s now minus <c>auth_time</c>, with no clock skew
         /// allowance: a server clock ahead of the provider's makes every sign-in look that much older, so keep the clock
-        /// synchronized, or allow for its drift in the age chosen. An <c>auth_time</c> ahead of the server clock counts
-        /// as no age.
+        /// synchronized, or allow for its drift in the age chosen. An <c>auth_time</c> up to two minutes ahead of the
+        /// server clock counts as no age; one further ahead is refused for any flow, as
+        /// <see cref="OpenIdConnectAuthFailureReason.InvalidToken"/>.
         /// </remarks>
         public TimeSpan? MaxAuthenticationAge { get; init; }
 

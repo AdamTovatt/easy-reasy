@@ -21,6 +21,16 @@ namespace EasyReasy.Auth.Microsoft.Tests
         }
 
         [TestMethod]
+        public void AddEasyReasyMicrosoftAuth_TheProviderHttpClientsHandler_DoesNotFollowRedirects()
+        {
+            ServiceCollection services = new ServiceCollection();
+            services.AddEasyReasyMicrosoftAuth(MicrosoftAuthHarness.CreateOptions());
+            using ServiceProvider provider = services.BuildServiceProvider();
+
+            Assert.IsFalse(PrimaryHttpHandler.AllowsAutoRedirect(provider, OpenIdConnectCodeFlow.HttpClientName));
+        }
+
+        [TestMethod]
         public void AddEasyReasyMicrosoftAuth_ClockAlreadyRegistered_KeepsIt()
         {
             ServiceCollection services = new ServiceCollection();
@@ -131,6 +141,25 @@ namespace EasyReasy.Auth.Microsoft.Tests
         public void AddEasyReasyMicrosoftAuth_AuthorityThatIsHttpHasAQueryOrIsRelative_Throws(string authorityBaseUrl)
         {
             AssertRejected(MicrosoftAuthHarness.CreateOptions(authorityBaseUrl: authorityBaseUrl), nameof(MicrosoftAuthOptions.AuthorityBaseUrl));
+        }
+
+        [TestMethod]
+        public void AddEasyReasyMicrosoftAuth_PlainHttpLoopbackAuthority_Registers()
+        {
+            // The authority's documented rule, for a local fake identity provider: the provider follows it.
+            ServiceCollection services = new ServiceCollection();
+
+            services.AddEasyReasyMicrosoftAuth(MicrosoftAuthHarness.CreateOptions(authorityBaseUrl: "http://127.0.0.1:5005"));
+        }
+
+        [TestMethod]
+        public void AddEasyReasyMicrosoftAuth_UnusableAuthorityAndABlankClientId_ReportsBoth()
+        {
+            ArgumentException exception = Assert.ThrowsException<ArgumentException>(() =>
+                new ServiceCollection().AddEasyReasyMicrosoftAuth(MicrosoftAuthHarness.CreateOptions(authorityBaseUrl: "login.example", clientId: " ")));
+
+            StringAssert.Contains(exception.Message, nameof(MicrosoftAuthOptions.AuthorityBaseUrl));
+            StringAssert.Contains(exception.Message, "client id");
         }
 
         [TestMethod]
