@@ -18,6 +18,7 @@ namespace EasyReasy.Auth.Microsoft
             MicrosoftUserInfo? userInfo,
             string? idToken,
             string? idTokenSigningKey,
+            DateTimeOffset? beganAt,
             OpenIdConnectAuthFailureReason? flowFailureReason,
             MicrosoftAuthFailureReason? microsoftFailureReason,
             string? attemptedSubject)
@@ -25,6 +26,7 @@ namespace EasyReasy.Auth.Microsoft
             UserInfo = userInfo;
             IdToken = idToken;
             IdTokenSigningKey = idTokenSigningKey;
+            BeganAt = beganAt;
             FlowFailureReason = flowFailureReason;
             MicrosoftFailureReason = microsoftFailureReason;
             AttemptedSubject = attemptedSubject;
@@ -33,7 +35,7 @@ namespace EasyReasy.Auth.Microsoft
         /// <summary>
         /// Whether every check passed.
         /// </summary>
-        [MemberNotNullWhen(true, nameof(UserInfo), nameof(IdToken), nameof(IdTokenSigningKey), nameof(AttemptedSubject))]
+        [MemberNotNullWhen(true, nameof(UserInfo), nameof(IdToken), nameof(IdTokenSigningKey), nameof(BeganAt), nameof(AttemptedSubject))]
         [MemberNotNullWhen(false, nameof(FailureDetail), nameof(FailureCategory))]
         public bool Success => FlowFailureReason == null && MicrosoftFailureReason == null;
 
@@ -76,9 +78,17 @@ namespace EasyReasy.Auth.Microsoft
         public string? IdTokenSigningKey { get; }
 
         /// <summary>
+        /// When the flow's Begin ran, as this server sealed it in the <c>state</c>. Only populated when
+        /// <see cref="Success"/> is true. See <see cref="OpenIdConnectAuthCompletionResult.BeganAt"/>: seal it with
+        /// <see cref="IdToken"/> and the record, so a forced authentication's check can be repeated later.
+        /// </summary>
+        public DateTimeOffset? BeganAt { get; }
+
+        /// <summary>
         /// Why the shared flow refused the sign-in: its state, binding cookie, response, code or token, or its max age
-        /// or forced login rule. A token whose <c>tid</c> or <c>oid</c> this package cannot read is reported here too, as
-        /// <see cref="OpenIdConnectAuthFailureReason.InvalidToken"/>, the name its audit records have always carried.
+        /// or forced authentication rule. A token whose <c>tid</c> or <c>oid</c> this package cannot read is reported here
+        /// too, as <see cref="OpenIdConnectAuthFailureReason.InvalidToken"/>, the name its audit records have always
+        /// carried.
         /// Null on success and when <see cref="MicrosoftFailureReason"/> is set.
         /// </summary>
         public OpenIdConnectAuthFailureReason? FlowFailureReason { get; }
@@ -121,10 +131,11 @@ namespace EasyReasy.Auth.Microsoft
         /// <param name="userInfo">The validated identity.</param>
         /// <param name="idToken">The validated ID token the identity was read from.</param>
         /// <param name="idTokenSigningKey">The public key the ID token was verified with, as JWK JSON.</param>
+        /// <param name="beganAt">When the flow's Begin ran, as sealed in its state.</param>
         /// <returns>A successful result.</returns>
-        internal static MicrosoftAuthCompletionResult Succeeded(MicrosoftUserInfo userInfo, string idToken, string idTokenSigningKey)
+        internal static MicrosoftAuthCompletionResult Succeeded(MicrosoftUserInfo userInfo, string idToken, string idTokenSigningKey, DateTimeOffset beganAt)
         {
-            return new MicrosoftAuthCompletionResult(userInfo, idToken, idTokenSigningKey, null, null, FormatSubject(userInfo));
+            return new MicrosoftAuthCompletionResult(userInfo, idToken, idTokenSigningKey, beganAt, null, null, FormatSubject(userInfo));
         }
 
         /// <summary>
@@ -135,7 +146,7 @@ namespace EasyReasy.Auth.Microsoft
         /// <returns>A failed result.</returns>
         internal static MicrosoftAuthCompletionResult Refused(MicrosoftAuthFailureReason reason, MicrosoftUserInfo userInfo)
         {
-            return new MicrosoftAuthCompletionResult(null, null, null, null, reason, FormatSubject(userInfo));
+            return new MicrosoftAuthCompletionResult(null, null, null, null, null, reason, FormatSubject(userInfo));
         }
 
         /// <summary>
@@ -146,7 +157,7 @@ namespace EasyReasy.Auth.Microsoft
         /// <returns>A failed result.</returns>
         internal static MicrosoftAuthCompletionResult Refused(OpenIdConnectAuthFailureReason reason, MicrosoftUserInfo userInfo)
         {
-            return new MicrosoftAuthCompletionResult(null, null, null, reason, null, FormatSubject(userInfo));
+            return new MicrosoftAuthCompletionResult(null, null, null, null, reason, null, FormatSubject(userInfo));
         }
 
         /// <summary>
@@ -157,7 +168,7 @@ namespace EasyReasy.Auth.Microsoft
         /// <returns>A failed result.</returns>
         internal static MicrosoftAuthCompletionResult Failed(OpenIdConnectAuthFailureReason reason)
         {
-            return new MicrosoftAuthCompletionResult(null, null, null, reason, null, null);
+            return new MicrosoftAuthCompletionResult(null, null, null, null, reason, null, null);
         }
 
         /// <summary>

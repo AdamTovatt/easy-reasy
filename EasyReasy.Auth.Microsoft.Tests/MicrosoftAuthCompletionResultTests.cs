@@ -26,7 +26,7 @@ namespace EasyReasy.Auth.Microsoft.Tests
         [TestMethod]
         public void Succeeded_Always_CarriesNeitherReason()
         {
-            MicrosoftAuthCompletionResult result = MicrosoftAuthCompletionResult.Succeeded(UserInfo, "header.payload.signature", "{}");
+            MicrosoftAuthCompletionResult result = MicrosoftAuthCompletionResult.Succeeded(UserInfo, "header.payload.signature", "{}", DateTimeOffset.UnixEpoch);
 
             Assert.IsTrue(result.Success);
             Assert.IsNull(result.FlowFailureReason);

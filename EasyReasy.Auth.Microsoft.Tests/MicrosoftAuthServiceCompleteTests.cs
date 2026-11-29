@@ -86,7 +86,7 @@ namespace EasyReasy.Auth.Microsoft.Tests
 
             Assert.AreEqual(
                 $"MicrosoftAuthCompletionResult {{ Success = true, AttemptedSubject = {Subject}, IdToken = [REDACTED] }}",
-                MicrosoftAuthCompletionResult.Succeeded(userInfo, "header.payload.signature", "{\"kty\":\"RSA\"}").ToString());
+                MicrosoftAuthCompletionResult.Succeeded(userInfo, "header.payload.signature", "{\"kty\":\"RSA\"}", DateTimeOffset.UnixEpoch).ToString());
             Assert.AreEqual(
                 $"MicrosoftAuthCompletionResult {{ Success = false, MicrosoftFailureReason = TenantNotAllowed, AttemptedSubject = {Subject} }}",
                 MicrosoftAuthCompletionResult.Refused(MicrosoftAuthFailureReason.TenantNotAllowed, userInfo).ToString());
@@ -624,10 +624,10 @@ namespace EasyReasy.Auth.Microsoft.Tests
             using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
             long now = harness.Clock.GetUtcNow().ToUnixTimeSeconds();
 
-            // Valid from beyond the two minutes of clock skew allowed.
+            // Valid from beyond the clock skew allowed.
             MicrosoftAuthCompletionResult result = await harness.SignInAsync(MicrosoftAuthHarness.CreateRequest(), token =>
             {
-                token.Claims["nbf"] = now + 121;
+                token.Claims["nbf"] = now + (long)ExternalSignInClockSkew.Allowance.TotalSeconds + 1;
                 token.Claims["exp"] = now + 3600;
             });
 
@@ -904,41 +904,55 @@ namespace EasyReasy.Auth.Microsoft.Tests
         }
 
         [TestMethod]
-        public async Task Complete_PromptLoginAndAnAuthTimeFromBeforeTheFlowBeganWithinTheMaxAge_IsRefusedAsForcedLoginBeforeBegin()
+        public async Task Complete_ForcedAuthenticationAndAnAuthTimeFromBeforeTheFlowBeganWithinTheMaxAge_IsRefusedAsBeforeBegin()
         {
-            // The re-check at signing, prompt=login with a five minute max age, answered from Microsoft's session with an
-            // authentication four minutes old: the shared flow's forced login rule refuses it.
+            // The re-check at signing, a forced authentication with a five minute max age, answered from Microsoft's
+            // session with an authentication four minutes old: the shared flow's forced authentication rule refuses it.
             using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
             long beforeTheFlowBegan = harness.Clock.GetUtcNow().AddMinutes(-4).ToUnixTimeSeconds();
 
             MicrosoftAuthCompletionResult result = await harness.SignInAsync(
-                MicrosoftAuthHarness.CreateRequest(prompt: OpenIdConnectPrompt.Login, maxAuthenticationAge: TimeSpan.FromMinutes(5)),
+                MicrosoftAuthHarness.CreateRequest(forceAuthentication: true, maxAuthenticationAge: TimeSpan.FromMinutes(5)),
                 token => token.Claims["auth_time"] = beforeTheFlowBegan);
 
-            Assert.AreEqual(OpenIdConnectAuthFailureReason.ForcedLoginBeforeBegin, result.FlowFailureReason);
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin, result.FlowFailureReason);
             Assert.AreEqual(Subject, result.AttemptedSubject);
         }
 
         [TestMethod]
-        public async Task Complete_PromptLoginAndNoAuthTime_IsRefusedAsForcedLoginMissingAuthTime()
+        public async Task Complete_AuthTimeBeyondTheClockSkewAhead_IsRefusedAsInvalidTokenWithNoAccount()
+        {
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+            long ahead = (harness.Clock.GetUtcNow() + ExternalSignInClockSkew.Allowance + TimeSpan.FromSeconds(1)).ToUnixTimeSeconds();
+
+            MicrosoftAuthCompletionResult result = await harness.SignInAsync(MicrosoftAuthHarness.CreateRequest(), token => token.Claims["auth_time"] = ahead);
+
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.InvalidToken, result.FlowFailureReason);
+            Assert.IsNull(result.AttemptedSubject);
+        }
+
+        [TestMethod]
+        public async Task Complete_ForcedAuthenticationAndNoAuthTime_IsRefusedAsMissingAuthTime()
         {
             using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
 
             MicrosoftAuthCompletionResult result = await harness.SignInAsync(
-                MicrosoftAuthHarness.CreateRequest(prompt: OpenIdConnectPrompt.Login), token => token.Claims.Remove("auth_time"));
+                MicrosoftAuthHarness.CreateRequest(forceAuthentication: true), token => token.Claims.Remove("auth_time"));
 
-            Assert.AreEqual(OpenIdConnectAuthFailureReason.ForcedLoginMissingAuthTime, result.FlowFailureReason);
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.ForcedAuthenticationMissingAuthTime, result.FlowFailureReason);
             Assert.AreEqual(Subject, result.AttemptedSubject);
         }
 
         [TestMethod]
-        public async Task Complete_PromptLoginAndAFreshAuthTime_Completes()
+        public async Task Complete_ForcedAuthenticationAndAFreshAuthTime_Completes()
         {
             using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+            DateTimeOffset beganAt = harness.Clock.GetUtcNow();
 
-            MicrosoftAuthCompletionResult result = await harness.SignInAsync(MicrosoftAuthHarness.CreateRequest(prompt: OpenIdConnectPrompt.Login));
+            MicrosoftAuthCompletionResult result = await harness.SignInAsync(MicrosoftAuthHarness.CreateRequest(forceAuthentication: true));
 
             Assert.IsTrue(result.Success, result.FailureDetail);
+            Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(beganAt.ToUnixTimeSeconds()), result.BeganAt);
         }
 
         [TestMethod]

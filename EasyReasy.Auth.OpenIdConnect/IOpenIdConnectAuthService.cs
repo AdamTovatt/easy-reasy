@@ -23,9 +23,9 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// or resolves to no provider (no cookie is set), so a key the browser chose cannot fail the request.</returns>
         /// <exception cref="ArgumentException">
         /// The request is invalid for the provider: a redirect URI that is not the provider's, a null caller binding, an
-        /// undefined prompt, a max authentication age under one second, a blank nonce, an empty or blank accepted value, a
-        /// required claim that is blank or reserved, or an expected identity at another issuer. Every problem is reported
-        /// in one exception, and no cookie is set.
+        /// undefined prompt, a forced authentication with prompt none, a max authentication age under one second, a blank
+        /// nonce, an empty or blank accepted value, a required claim that is blank or reserved, or an expected identity at
+        /// another issuer. Every problem is reported in one exception, and no cookie is set.
         /// </exception>
         /// <exception cref="InvalidOperationException">The provider's discovery document could not be retrieved or is not
         /// one it may use.</exception>
@@ -51,7 +51,10 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// unsuccessful status other than 400 or 401 (a server error, or a 429 throttle). An outage is not a refusal, so
         /// it is not reported as one.</exception>
         /// <exception cref="InvalidOperationException">The provider's discovery document or keys could not be retrieved,
-        /// or its token endpoint refused the client itself (such as <c>invalid_client</c> for an expired secret).</exception>
+        /// its token endpoint refused the client itself (such as <c>invalid_client</c> for an expired secret), or its
+        /// token response was longer than 1 MiB.</exception>
+        /// <exception cref="TaskCanceledException">The token endpoint did not answer in full within the named client's
+        /// timeout.</exception>
         Task<OpenIdConnectAuthCompletionResult> CompleteAsync(OpenIdConnectAuthorizationResponse response, string expectedCallerBinding, HttpContext httpContext, CancellationToken cancellationToken = default);
     }
 }

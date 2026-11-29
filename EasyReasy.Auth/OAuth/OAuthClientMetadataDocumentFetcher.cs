@@ -99,25 +99,24 @@ namespace EasyReasy.Auth
             using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, clientId);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-            JsonDocument? document;
+            BoundedHttpResponse response;
             try
             {
-                using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-
-                // Redirects are not followed (the draft forbids it), so a 3xx lands here as any other non-200.
-                if (response.StatusCode != HttpStatusCode.OK)
-                {
-                    return OAuthClientMetadataDocumentResult.Failed($"The client ID metadata document answered {(int)response.StatusCode}, not 200.");
-                }
-
-                await using Stream body = await response.Content.ReadAsStreamAsync(cancellationToken);
-                document = await OAuthJson.TryReadAsync(body, MaxDocumentBytes, cancellationToken);
+                // The whole exchange within the client's timeout, the body included, so a server trickling it out is cut off.
+                response = await BoundedHttpExchange.SendAsync(client, request, MaxDocumentBytes, cancellationToken);
             }
             catch (Exception exception) when (exception is HttpRequestException || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
             {
                 return OAuthClientMetadataDocumentResult.Failed($"The client ID metadata document could not be fetched: {exception.Message}");
             }
 
+            // Redirects are not followed (the draft forbids it), so a 3xx lands here as any other non-200.
+            if (response.StatusCode != HttpStatusCode.OK)
+            {
+                return OAuthClientMetadataDocumentResult.Failed($"The client ID metadata document answered {(int)response.StatusCode}, not 200.");
+            }
+
+            JsonDocument? document = response.IsTooLong || response.Body.Length == 0 ? null : OAuthJson.TryParse(response.Body);
             if (document == null)
             {
                 return OAuthClientMetadataDocumentResult.Failed($"The client ID metadata document is not a JSON document of at most {MaxDocumentBytes} bytes.");

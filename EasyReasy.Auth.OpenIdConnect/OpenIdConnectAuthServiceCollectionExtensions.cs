@@ -53,7 +53,7 @@ namespace EasyReasy.Auth.OpenIdConnect
             };
 
             services.TryAddSingleton(TimeProvider.System);
-            services.AddHttpClient(OpenIdConnectCodeFlow.HttpClientName);
+            services.AddOpenIdConnectProviderHttpClient();
             // Keyed, so it is the application's flow alone: a provider package builds its own under its own state key.
             services.AddKeyedSingleton(ApplicationFlowKey, (serviceProvider, _) => new OpenIdConnectCodeFlow(
                 copy,
@@ -64,6 +64,29 @@ namespace EasyReasy.Auth.OpenIdConnect
                 serviceProvider.GetService<IOpenIdConnectProviderResolver>() ?? throw new InvalidOperationException(ResolverNotRegisteredMessage)));
 
             return services;
+        }
+
+        /// <summary>
+        /// Registers the <see cref="OpenIdConnectCodeFlow.HttpClientName"/> client the flow calls providers with, set not
+        /// to follow redirects: a provider's discovery document, key set and token endpoint answer at the address the
+        /// flow checked, and a code and client secret never follow a redirect to another. A provider package on the flow
+        /// calls this when it registers; <see cref="AddEasyReasyOpenIdConnectAuth"/> does already.
+        /// </summary>
+        /// <remarks>
+        /// Configure the returned builder for a proxy or a timeout; the timeout bounds each whole exchange, its body
+        /// included. Redirects stay off on a <see cref="SocketsHttpHandler"/> or <see cref="HttpClientHandler"/> primary
+        /// handler of the application's own, set before or after this call (see
+        /// <see cref="HttpClientBuilderRedirectExtensions.FollowNoRedirects"/>); a handler of another type must not follow
+        /// them. Private-address filtering, for an application whose providers' issuers come from its customers, belongs
+        /// in such a handler (for example a <c>SocketsHttpHandler.ConnectCallback</c> refusing private addresses).
+        /// </remarks>
+        /// <param name="services">The service collection.</param>
+        /// <returns>The client's builder.</returns>
+        public static IHttpClientBuilder AddOpenIdConnectProviderHttpClient(this IServiceCollection services)
+        {
+            ArgumentNullException.ThrowIfNull(services);
+
+            return services.AddHttpClient(OpenIdConnectCodeFlow.HttpClientName).FollowNoRedirects();
         }
     }
 }

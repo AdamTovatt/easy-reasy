@@ -45,8 +45,8 @@ namespace EasyReasy.Auth.OpenIdConnect
                     or OpenIdConnectAuthFailureReason.AmrNotAccepted
                     or OpenIdConnectAuthFailureReason.MissingRequiredClaim
                     or OpenIdConnectAuthFailureReason.RequiredClaimMismatch
-                    or OpenIdConnectAuthFailureReason.ForcedLoginMissingAuthTime
-                    or OpenIdConnectAuthFailureReason.ForcedLoginBeforeBegin => ExternalAuthFailureReason.Rejected,
+                    or OpenIdConnectAuthFailureReason.ForcedAuthenticationMissingAuthTime
+                    or OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin => ExternalAuthFailureReason.Rejected,
                 _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "The refusal reason has no category."),
             };
         }

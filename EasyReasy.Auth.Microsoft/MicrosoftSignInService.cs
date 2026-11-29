@@ -50,11 +50,16 @@ namespace EasyReasy.Auth.Microsoft
         {
             MicrosoftSignInSettings settings = await _handler.GetSignInSettingsAsync(httpContext);
 
+            // No provider key segment is required of the redirect URI, as the OpenID Connect sign-in endpoint requires:
+            // the browser chooses no provider here, and every tenant segment is the one app registration at Microsoft's
+            // authority, whose tokens the tenant and issuer rules tell apart. There is no second provider to mix up.
+
             OpenIdConnectAuthBeginResult begun = await _authService.BeginAsync(new MicrosoftAuthBeginRequest
             {
                 RedirectUri = settings.RedirectUri,
                 CallerBinding = SignInCallerBinding,
                 TenantId = settings.TenantId,
+                ForceAuthentication = settings.ForceAuthentication,
                 Prompt = settings.Prompt,
                 LoginHint = OpenIdConnectLoginHint.FromBrowser(loginHint),
                 RequiredAuthenticationContextId = settings.RequiredAuthenticationContextId,

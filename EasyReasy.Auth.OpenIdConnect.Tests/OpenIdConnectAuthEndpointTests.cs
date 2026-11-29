@@ -27,7 +27,8 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             host.Handler.Settings[OpenIdConnectAuthHarness.PrimaryKey] = new OpenIdConnectSignInSettings
             {
                 RedirectUri = OpenIdConnectAuthHarness.SigningRedirectUri(OpenIdConnectAuthHarness.PrimaryKey),
-                Prompt = OpenIdConnectPrompt.Login,
+                ForceAuthentication = true,
+                Prompt = OpenIdConnectPrompt.SelectAccount,
                 MaxAuthenticationAge = TimeSpan.FromMinutes(5),
                 AcceptedAcrValues = ["urn:mfa"],
                 AcceptedAmrValues = ["otp"],
@@ -43,7 +44,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             Dictionary<string, StringValues> query = OpenIdConnectAuthHarness.ParseQuery(authorizationUrl);
             StringAssert.StartsWith(authorizationUrl, host.Primary.AuthorizationEndpoint);
             Assert.AreEqual(OpenIdConnectAuthHarness.SigningRedirectUri(OpenIdConnectAuthHarness.PrimaryKey), query["redirect_uri"].ToString());
-            Assert.AreEqual("login", query["prompt"].ToString());
+            Assert.AreEqual("login select_account", query["prompt"].ToString());
             Assert.AreEqual("300", query["max_age"].ToString());
             Assert.AreEqual("ada@example.test", query["login_hint"].ToString());
             StringAssert.Contains(query["claims"].ToString(), "urn:mfa");
@@ -141,11 +142,77 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         public async Task Begin_HandlerSettingsNamingARedirectUriNotTheProviders_FailsTheRequestWithoutACookie()
         {
             await using OpenIdConnectAuthEndpointHost host = await OpenIdConnectAuthEndpointHost.StartAsync();
-            host.Handler.Settings[OpenIdConnectAuthHarness.PrimaryKey] = new OpenIdConnectSignInSettings { RedirectUri = "https://elsewhere.example/callback" };
+            // With the key as a segment, so the provider's own redirect URI list is what refuses it.
+            host.Handler.Settings[OpenIdConnectAuthHarness.PrimaryKey] = new OpenIdConnectSignInSettings { RedirectUri = $"https://elsewhere.example/{OpenIdConnectAuthHarness.PrimaryKey}/callback" };
             FakeBrowser browser = host.CreateBrowser();
 
-            await Assert.ThrowsExceptionAsync<ArgumentException>(() => host.PostBeginAsync(browser, new { providerKey = OpenIdConnectAuthHarness.PrimaryKey }));
+            ArgumentException exception = await Assert.ThrowsExceptionAsync<ArgumentException>(() => host.PostBeginAsync(browser, new { providerKey = OpenIdConnectAuthHarness.PrimaryKey }));
 
+            StringAssert.Contains(exception.Message, nameof(OpenIdConnectProvider.RedirectUris));
+            Assert.AreEqual(0, browser.Cookies.Count);
+        }
+
+        [TestMethod]
+        [DataRow("https://app.example/auth/callback", DisplayName = "no key segment")]
+        [DataRow("https://app.example/auth/primaryx/callback", DisplayName = "a segment the key only begins")]
+        [DataRow("https://primary.example/auth/callback", DisplayName = "the key in the host only")]
+        public async Task Begin_HandlerRedirectUriOfTheProvidersWithoutTheProviderKeyAsASegment_FailsTheRequestWithoutACookie(string redirectUri)
+        {
+            await using OpenIdConnectAuthEndpointHost host = await OpenIdConnectAuthEndpointHost.StartAsync();
+            AllowRedirectUri(host, redirectUri);
+            host.Handler.Settings[OpenIdConnectAuthHarness.PrimaryKey] = new OpenIdConnectSignInSettings { RedirectUri = redirectUri };
+            FakeBrowser browser = host.CreateBrowser();
+
+            ArgumentException exception = await Assert.ThrowsExceptionAsync<ArgumentException>(() => host.PostBeginAsync(browser, new { providerKey = OpenIdConnectAuthHarness.PrimaryKey }));
+
+            StringAssert.Contains(exception.Message, "path segment");
+            Assert.AreEqual(0, browser.Cookies.Count);
+        }
+
+        [TestMethod]
+        [DataRow("https://app.example/primary", DisplayName = "the last segment")]
+        [DataRow("https://app.example/tenants/primary/oidc/callback", DisplayName = "a middle segment")]
+        public async Task Begin_HandlerRedirectUriWithTheProviderKeyAsAWholeSegment_Begins(string redirectUri)
+        {
+            await using OpenIdConnectAuthEndpointHost host = await OpenIdConnectAuthEndpointHost.StartAsync();
+            AllowRedirectUri(host, redirectUri);
+            host.Handler.Settings[OpenIdConnectAuthHarness.PrimaryKey] = new OpenIdConnectSignInSettings { RedirectUri = redirectUri };
+
+            HttpResponseMessage response = await host.PostBeginAsync(host.CreateBrowser(), new { providerKey = OpenIdConnectAuthHarness.PrimaryKey });
+
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        [TestMethod]
+        public async Task Begin_HandlerRedirectUriWithAKeyPercentEncodedInItsSegment_Begins()
+        {
+            // A key the path must escape matches its escaped segment.
+            const string providerKey = "tenant one";
+            const string redirectUri = "https://app.example/auth/tenant%20one/callback";
+            await using OpenIdConnectAuthEndpointHost host = await OpenIdConnectAuthEndpointHost.StartAsync();
+            OpenIdConnectProvider primary = host.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey];
+            host.Resolver.Providers[providerKey] = new OpenIdConnectProvider(
+                primary.Issuer, primary.ClientId, primary.ClientSecret, [redirectUri], primary.ClientAuthentication, primary.SigningAlgorithms, primary.Scope, primary.AllowsLoopbackHttp);
+            host.Handler.Settings[providerKey] = new OpenIdConnectSignInSettings { RedirectUri = redirectUri };
+
+            HttpResponseMessage response = await host.PostBeginAsync(host.CreateBrowser(), new { providerKey });
+
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        [TestMethod]
+        [DataRow("/auth/primary/callback", DisplayName = "a rooted path, which Linux would read as a file URI")]
+        [DataRow("auth/primary/callback", DisplayName = "a relative path")]
+        [DataRow("file:///auth/primary/callback", DisplayName = "a file URI")]
+        public async Task Begin_HandlerRedirectUriThatIsNotAnAbsoluteHttpsUrl_FailsTheRequestNamingItWithoutACookie(string redirectUri)
+        {
+            await using OpenIdConnectAuthEndpointHost host = await OpenIdConnectAuthEndpointHost.StartAsync();
+            host.Handler.Settings[OpenIdConnectAuthHarness.PrimaryKey] = new OpenIdConnectSignInSettings { RedirectUri = redirectUri };
+            FakeBrowser browser = host.CreateBrowser();
+
+            ArgumentException exception = await Assert.ThrowsExceptionAsync<ArgumentException>(() => host.PostBeginAsync(browser, new { providerKey = OpenIdConnectAuthHarness.PrimaryKey }));
+
+            StringAssert.Contains(exception.Message, "not an absolute https URL");
             Assert.AreEqual(0, browser.Cookies.Count);
         }
 
@@ -432,6 +499,24 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             InvalidOperationException exception = Assert.ThrowsException<InvalidOperationException>(() => app.AddOpenIdConnectAuthEndpoints());
             StringAssert.Contains(exception.Message, expectedInMessage);
             return exception;
+        }
+
+        /// <summary>
+        /// Adds a redirect URI to the primary provider's own, so only the sign-in endpoint's provider key rule can refuse
+        /// it.
+        /// </summary>
+        private static void AllowRedirectUri(OpenIdConnectAuthEndpointHost host, string redirectUri)
+        {
+            OpenIdConnectProvider provider = host.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey];
+            host.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey] = new OpenIdConnectProvider(
+                provider.Issuer,
+                provider.ClientId,
+                provider.ClientSecret,
+                [.. provider.RedirectUris, redirectUri],
+                provider.ClientAuthentication,
+                provider.SigningAlgorithms,
+                provider.Scope,
+                provider.AllowsLoopbackHttp);
         }
 
         private static WebApplicationBuilder CreateBuilder(string environment)

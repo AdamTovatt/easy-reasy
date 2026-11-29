@@ -162,7 +162,7 @@ namespace EasyReasy.Auth.Saml
                     AuthenticationInstant = success.AuthenticationInstant,
                     AuthnContextClassRef = success.AuthnContextClassRef,
                     Attributes = success.Attributes,
-                }),
+                }, success.BeganAt),
                 SamlCompletionRefusal refusal => SamlAuthCompletionResult.Refused(refusal.Reason, refusal.Identity),
                 _ => throw new InvalidOperationException($"Unknown {nameof(SamlCompletionOutcome)} '{outcome.GetType().Name}'."),
             };
@@ -281,13 +281,26 @@ namespace EasyReasy.Auth.Saml
                 return Refuse(state, SamlAuthFailureReason.InvalidResponse, null);
             }
 
+            SamlAuthFailureReason? freshnessRefusal = ToRefusal(ReadFreshness(state).Check(assertion.AuthenticationInstant, _timeProvider));
+            // An AuthnInstant ahead of the clock is no authentication that happened: a malformed response, refused and
+            // logged as the validator's refusals are.
+            if (freshnessRefusal == SamlAuthFailureReason.InvalidResponse)
+            {
+                _logger.LogWarning(
+                    "A SAML response from '{IdentityProvider}' was refused: {Reason}",
+                    metadata.EntityId,
+                    $"The AuthnInstant {assertion.AuthenticationInstant:O} is ahead of this server's clock by more than the allowed skew.");
+                return Refuse(state, SamlAuthFailureReason.InvalidResponse, null);
+            }
+
             if (identityProvider.IdentitySource.ReadSubject(assertion, _options.ServiceProviderEntityId) is not string subject)
             {
                 return Refuse(state, SamlAuthFailureReason.MissingIdentity, null);
             }
 
             SamlIdentity identity = new SamlIdentity(state.IdentityProviderKey, assertion.IdentityProviderEntityId, subject);
-            SamlAuthFailureReason? ruleFailure = CheckRules(state, assertion, identity);
+            // Freshness last, as the OpenID Connect flow orders it, so a response of the wrong kind is reported for its kind.
+            SamlAuthFailureReason? ruleFailure = CheckRules(state, assertion, identity) ?? freshnessRefusal;
             if (ruleFailure is SamlAuthFailureReason reason)
             {
                 return Refuse(state, reason, identity);
@@ -300,29 +313,22 @@ namespace EasyReasy.Auth.Saml
                 CallerBinding = state.CallerBinding,
                 Identity = identity,
                 AuthenticationInstant = assertion.AuthenticationInstant,
+                BeganAt = state.BeganAt,
                 AuthnContextClassRef = assertion.AuthnContextClassRef,
                 Attributes = assertion.Attributes,
             };
         }
 
-        private SamlAuthFailureReason? CheckRules(SamlPendingState state, SamlValidatedAssertion assertion, SamlIdentity identity)
+        /// <summary>
+        /// The account and class rules a genuine assertion must also meet, the first broken one reported: the expected
+        /// identity, then the accepted authentication context classes. Its freshness is
+        /// <see cref="ExternalSignInFreshness"/>'s.
+        /// </summary>
+        private static SamlAuthFailureReason? CheckRules(SamlPendingState state, SamlValidatedAssertion assertion, SamlIdentity identity)
         {
             if (state.ExpectedIdentity is SamlIdentity expected && identity != expected)
             {
                 return SamlAuthFailureReason.IdentityMismatch;
-            }
-
-            if (state.MaxAuthenticationAge is TimeSpan maxAge && _timeProvider.GetUtcNow() - assertion.AuthenticationInstant > maxAge)
-            {
-                return SamlAuthFailureReason.StaleAuthentication;
-            }
-
-            // An unsigned AuthnRequest travels in the browser's address bar, where ForceAuthn can be removed, and an
-            // identity provider may not honour it. The AuthnInstant is the identity provider's signed word, so only it
-            // shows credentials were entered after this sign-in began.
-            if (state.ForceAuthentication && assertion.AuthenticationInstant < state.BeganAt - SamlClockSkew.Allowance)
-            {
-                return SamlAuthFailureReason.ForcedAuthenticationBeforeBegin;
             }
 
             if (state.AcceptedAuthnContextClassRefs != null)
@@ -339,6 +345,39 @@ namespace EasyReasy.Auth.Saml
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// The refusal for a freshness failure, or null for none. A time ahead of the clock, or none at all, is a malformed
+        /// response (the validator requires an AuthnInstant, so none is never checked).
+        /// </summary>
+        private static SamlAuthFailureReason? ToRefusal(ExternalSignInFreshnessFailure? freshness)
+        {
+            return freshness switch
+            {
+                null => null,
+                ExternalSignInFreshnessFailure.AheadOfClock => SamlAuthFailureReason.InvalidResponse,
+                ExternalSignInFreshnessFailure.MissingForMaxAge => SamlAuthFailureReason.InvalidResponse,
+                ExternalSignInFreshnessFailure.MissingForForcedAuthentication => SamlAuthFailureReason.InvalidResponse,
+                ExternalSignInFreshnessFailure.Stale => SamlAuthFailureReason.StaleAuthentication,
+                ExternalSignInFreshnessFailure.BeforeBegin => SamlAuthFailureReason.ForcedAuthenticationBeforeBegin,
+                _ => throw new ArgumentOutOfRangeException(nameof(freshness), freshness, "The freshness failure has no refusal."),
+            };
+        }
+
+        /// <summary>
+        /// The freshness rule the sign-in was begun with. An unsigned AuthnRequest travels in the browser's address bar,
+        /// where ForceAuthn can be removed, and an identity provider may not honour it, so the signed AuthnInstant is
+        /// checked against the time the sign-in began.
+        /// </summary>
+        private static ExternalSignInFreshness ReadFreshness(SamlPendingState state)
+        {
+            return new ExternalSignInFreshness
+            {
+                BeganAt = state.BeganAt,
+                ForcesAuthentication = state.ForceAuthentication,
+                MaxAge = state.MaxAuthenticationAge,
+            };
         }
 
         private static SamlCompletionRefusal Refuse(SamlPendingState state, SamlAuthFailureReason reason, SamlIdentity? attemptedIdentity)

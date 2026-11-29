@@ -16,6 +16,13 @@ namespace EasyReasy.Auth.Microsoft
         /// </summary>
         private static readonly IReadOnlyList<string> SigningAlgorithms = [SecurityAlgorithms.RsaSha256];
 
+        /// <summary>
+        /// The authority comes from the application's own options, never runtime data, and its rule already allows plain
+        /// http only on a loopback host, for a local fake identity provider; so the provider allows what the authority
+        /// does.
+        /// </summary>
+        private const bool AllowLoopbackHttp = true;
+
         private readonly MicrosoftAuthority _authority;
         private readonly OpenIdConnectProvider _organizationsProvider;
 
@@ -35,15 +42,16 @@ namespace EasyReasy.Auth.Microsoft
         }
 
         /// <summary>
-        /// Every rule the app registration's values break as a provider, one line each.
+        /// Every rule the app registration's values break as a provider at the authority, one line each.
         /// </summary>
+        /// <param name="authority">The authority built from the options.</param>
         /// <param name="clientId">The client id.</param>
         /// <param name="clientSecret">The client secret.</param>
         /// <param name="redirectUris">The redirect URIs.</param>
         /// <returns>The problems, empty when there are none.</returns>
-        public static IReadOnlyList<string> FindProblems(string clientId, string clientSecret, IReadOnlyList<string> redirectUris)
+        public static IReadOnlyList<string> FindProblems(MicrosoftAuthority authority, string clientId, string clientSecret, IReadOnlyList<string> redirectUris)
         {
-            return OpenIdConnectProvider.FindProblems(clientId, clientSecret, redirectUris, ClientAuthentication, SigningAlgorithms, MicrosoftAuthority.Scope);
+            return OpenIdConnectProvider.FindProblems(authority.OrganizationsIssuer, clientId, clientSecret, redirectUris, ClientAuthentication, SigningAlgorithms, MicrosoftAuthority.Scope, AllowLoopbackHttp);
         }
 
         /// <inheritdoc />
@@ -76,7 +84,7 @@ namespace EasyReasy.Auth.Microsoft
 
         private static OpenIdConnectProvider CreateProvider(OpenIdConnectIssuer issuer, string clientId, string clientSecret, IReadOnlyList<string> redirectUris)
         {
-            return new OpenIdConnectProvider(issuer, clientId, clientSecret, redirectUris, ClientAuthentication, SigningAlgorithms, MicrosoftAuthority.Scope);
+            return new OpenIdConnectProvider(issuer, clientId, clientSecret, redirectUris, ClientAuthentication, SigningAlgorithms, MicrosoftAuthority.Scope, AllowLoopbackHttp);
         }
     }
 }

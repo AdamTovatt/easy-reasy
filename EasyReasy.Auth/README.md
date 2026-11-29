@@ -24,7 +24,7 @@ EasyReasy.Auth makes it easy to issue, validate, and work with JWT tokens in you
 - **Files in a new tab**: Opt-in, per-path acceptance of the token in a host-only, `HttpOnly`, `SameSite=Strict` cookie on `GET` and `HEAD`, set and cleared by the built-in endpoints, so opening a protected file needs the user's own browser session rather than a public link
 - **Testable clock**: One `TimeProvider` registered in DI drives token issuing, refreshing and validation, so tests can mint expired or not-yet-valid tokens
 - **OAuth 2.1 authorization server**: MCP clients and other systems connect once a person approves on your own consent page — authorization code with PKCE, rotating refresh tokens with reuse detection, revocation by token or by grant, discovery, dynamic client registration and client ID metadata documents, over a store you implement (section 17)
-- **Building blocks for sign-in packages**: the binding cookie that ties a browser-redirect sign-in to the browser that began it, a sealer for what a flow carries through the browser, and the random values and PKCE challenge a client sends (section 18)
+- **Building blocks for sign-in packages**: the binding cookie that ties a browser-redirect sign-in to the browser that began it, a sealer for what a flow carries through the browser, the random values and PKCE challenge a client sends, and the rule for how fresh a sign-in's authentication must be (section 18)
 - **Flexible configuration**: Options pattern for JWT settings (issuer, audience, clock skew) and progressive delay tuning
 - **Clear error messages**: Enforces minimum secret length for security
 
@@ -1757,6 +1757,43 @@ The rule for an address a sign-in sends the browser to, or has it post to: a red
 if (!SecureBrowserAddress.TryParse(redirectUri, out Uri? uri)) { /* refuse it */ }
 ```
 
+#### `ExternalSignInFreshness`
+
+The rule for when a sign-in's authentication happened, checked against the time the provider signed (an OpenID Connect `auth_time`, a SAML `AuthnInstant`). A request to re-authenticate (`prompt=login`, `ForceAuthn`) travels in the browser's address bar, where it can be removed, and a provider may not honour it, so a flow that forces authentication seals the time it began and completion compares the signed time with it.
+
+```csharp
+// Begin: seal BeganAt, the forced authentication and the max age in the flow's state.
+ExternalSignInFreshness rule = new ExternalSignInFreshness
+{
+    BeganAt = state.BeganAt,
+    ForcesAuthentication = state.ForcesAuthentication,
+    MaxAge = state.MaxAge,
+};
+
+// Complete: null when the time meets the rule.
+ExternalSignInFreshnessFailure? failure = rule.Check(authenticatedAt, timeProvider);
+```
+
+`Check` reports the first broken rule: `AheadOfClock`, a time more than `ExternalSignInClockSkew.Allowance` (two minutes) ahead of the clock, checked for every flow, which no authentication that happened can be; `MissingForMaxAge` or `Stale`, against `MaxAge` with no skew; then `MissingForForcedAuthentication` or `BeforeBegin`, a time earlier than `BeganAt` less the allowance. Map each to a refusal of your own; a time ahead of the clock is a malformed token or assertion rather than a refused account.
+
+#### `ExternalSignInClockSkew`
+
+`ExternalSignInClockSkew.Allowance`, two minutes, is how far a provider's clock may be from this server's: the one allowance the sign-in packages give every time a provider signs, an ID token's or assertion's own lifetime as well as the authentication time `ExternalSignInFreshness` checks.
+
+#### `BoundedHttpExchange` and `FollowNoRedirects`
+
+A call to another server (a provider's discovery document, key set or token endpoint, a client's metadata document) must not let that server make this one hold an unbounded body, wait on a body it trickles out, or send a secret on to where a redirect points.
+
+```csharp
+services.AddHttpClient("my-provider").FollowNoRedirects();
+
+BoundedHttpResponse response = await BoundedHttpExchange.SendAsync(client, request, maxBodyBytes: 1024 * 1024, cancellationToken);
+if (response.IsTooLong) { /* refuse it */ }
+string body = response.ReadBodyAsText(); // UTF-8, a leading byte-order mark dropped
+```
+
+`SendAsync` bounds the whole exchange, body included, by the client's `Timeout`, which alone stops applying once the headers arrive, and keeps the body only up to the limit; a `Content-Length` over it is refused unread. `FollowNoRedirects` turns `AllowAutoRedirect` off on the client's `SocketsHttpHandler` or `HttpClientHandler`, whichever the client is built with, and runs after the application's own configuration, so a handler set later (for a proxy) cannot turn redirects back on.
+
 #### `ArgumentProblems` and the startup check
 
 `ArgumentProblems.ThrowIfAny(problems, nameof(MyOptions), nameof(options))` throws one `ArgumentException` listing every problem a validation found, under `Invalid MyOptions:`, so the caller fixes them all at once.
@@ -1954,7 +1991,7 @@ For more details, see XML comments in the code or explore the source. This libra
 
 ## Migration from 5.18.0
 
-Version 5.19.0 adds the building blocks the browser-redirect sign-in packages are built on and `StoreSweep`, and moves the IdentityModel packages to 8.23.0. Nothing is removed.
+Version 5.19.0 adds the building blocks the browser-redirect sign-in packages are built on and `StoreSweep`, bounds the OAuth server's client metadata document fetch in time through its body, and moves the IdentityModel packages to 8.23.0. Nothing is removed.
 
 ### New: `FlowBindingCookie`, `FlowBinding` and `FlowBindingCookieCheck`
 - **The binding cookie of a browser-redirect sign-in**, with a `__Host-` name prefix per kind of flow and at most five pending flows per prefix. See [section 18](#18-building-blocks-for-sign-in-packages).
@@ -1971,6 +2008,15 @@ Version 5.19.0 adds the building blocks the browser-redirect sign-in packages ar
 - **`SecureBrowserAddress`** is the rule for an address a sign-in sends the browser to: https, or plain http on a loopback host, `localhost` or a name under it. Any other scheme, such as `javascript:`, is refused.
 - **`ArgumentProblems.ThrowIfAny`** reports every problem a validation found in one `ArgumentException`, under `Invalid {subject}:`.
 - **`ExternalSignInEndpoint.ThrowIfServicesMissing`** checks at startup that a provider package's endpoints can run, given its `ExternalSignInDependency` list: services its registration adds, and the application's own implementations. It names every missing one, with how to register it, and adds what `FindMissingServices` finds.
+
+### New: `ExternalSignInFreshness`, `ExternalSignInFreshnessFailure` and `ExternalSignInClockSkew`
+- **The one rule for when a sign-in's authentication happened**, with `ExternalSignInClockSkew.Allowance`, the two minutes the sign-in packages share. See [section 18](#18-building-blocks-for-sign-in-packages).
+
+### New: `BoundedHttpExchange` and `FollowNoRedirects`
+- **A call to another server bounded in size and time, and a named client that follows no redirects.** See [section 18](#18-building-blocks-for-sign-in-packages).
+
+### Changed: the client metadata document fetch's timeout covers the body
+- **The OAuth server's fetch of a client ID metadata document** now gives up on a body still arriving after its five seconds, where only the headers were bounded, and keeps its client from following redirects even when the application replaces its handler.
 
 ### New: `StoreSweep`
 - **The hosted service the OAuth server's sweep is built on, now public.** Derive from it to delete expired rows from a store of your own. See [Sweeping Expired Rows](#sweeping-expired-rows-from-a-store-of-your-own-storesweep). The OAuth server's sweep behaves as before.

@@ -34,7 +34,8 @@ namespace EasyReasy.Auth.Microsoft.Tests
             {
                 RedirectUri = MicrosoftAuthHarness.SignInRedirectUri,
                 TenantId = FakeMicrosoftIdentityProvider.Tenant,
-                Prompt = OpenIdConnectPrompt.Login,
+                ForceAuthentication = true,
+                Prompt = OpenIdConnectPrompt.SelectAccount,
                 RequiredAuthenticationContextId = "c1",
                 MaxAuthenticationAge = TimeSpan.FromMinutes(5),
             };
@@ -48,7 +49,7 @@ namespace EasyReasy.Auth.Microsoft.Tests
             StringAssert.StartsWith(authorizationUrl, $"{FakeMicrosoftIdentityProvider.Authority}/{FakeMicrosoftIdentityProvider.TenantId}/oauth2/v2.0/authorize?");
             Dictionary<string, StringValues> query = ReadQuery(authorizationUrl);
             Assert.AreEqual(MicrosoftAuthHarness.SignInRedirectUri, query["redirect_uri"].ToString());
-            Assert.AreEqual("login", query["prompt"].ToString());
+            Assert.AreEqual("login select_account", query["prompt"].ToString());
             Assert.AreEqual("ada@contoso.example", query["login_hint"].ToString());
             Assert.AreEqual("300", query["max_age"].ToString());
             StringAssert.Contains(query["claims"].ToString(), "\"c1\"");

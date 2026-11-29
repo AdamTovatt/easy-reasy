@@ -19,12 +19,14 @@ namespace EasyReasy.Auth.OpenIdConnect
             OpenIdConnectUserInfo? userInfo,
             string? idToken,
             string? idTokenSigningKey,
+            DateTimeOffset? beganAt,
             OpenIdConnectAuthFailureReason? failureReason,
             OpenIdConnectIdentity? attemptedIdentity)
         {
             UserInfo = userInfo;
             IdToken = idToken;
             IdTokenSigningKey = idTokenSigningKey;
+            BeganAt = beganAt;
             FailureReason = failureReason;
             AttemptedIdentity = attemptedIdentity;
         }
@@ -32,7 +34,7 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <summary>
         /// Whether every check passed.
         /// </summary>
-        [MemberNotNullWhen(true, nameof(UserInfo), nameof(IdToken), nameof(IdTokenSigningKey), nameof(AttemptedIdentity))]
+        [MemberNotNullWhen(true, nameof(UserInfo), nameof(IdToken), nameof(IdTokenSigningKey), nameof(BeganAt), nameof(AttemptedIdentity))]
         [MemberNotNullWhen(false, nameof(FailureReason))]
         public bool Success => FailureReason == null;
 
@@ -71,6 +73,18 @@ namespace EasyReasy.Auth.OpenIdConnect
         public string? IdTokenSigningKey { get; }
 
         /// <summary>
+        /// When the flow's Begin ran, in whole seconds, as this server sealed it in the <c>state</c>. Only populated when
+        /// <see cref="Success"/> is true.
+        /// </summary>
+        /// <remarks>
+        /// Evidence beside <see cref="IdToken"/>: a flow begun with
+        /// <see cref="OpenIdConnectAuthBeginRequest.ForceAuthentication"/> was checked to have the token's <c>auth_time</c>
+        /// no earlier than this, less <see cref="ExternalSignInClockSkew.Allowance"/>. The token does not carry
+        /// this time, so seal it with the token and the record, and an auditor can repeat the check later.
+        /// </remarks>
+        public DateTimeOffset? BeganAt { get; }
+
+        /// <summary>
         /// Why the flow was refused. Only populated when <see cref="Success"/> is false.
         /// </summary>
         public OpenIdConnectAuthFailureReason? FailureReason { get; }
@@ -82,19 +96,19 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// </summary>
         public OpenIdConnectIdentity? AttemptedIdentity { get; }
 
-        internal static OpenIdConnectAuthCompletionResult Succeeded(OpenIdConnectUserInfo userInfo, string idToken, string idTokenSigningKey)
+        internal static OpenIdConnectAuthCompletionResult Succeeded(OpenIdConnectUserInfo userInfo, string idToken, string idTokenSigningKey, DateTimeOffset beganAt)
         {
-            return new OpenIdConnectAuthCompletionResult(userInfo, idToken, idTokenSigningKey, null, userInfo.Identity);
+            return new OpenIdConnectAuthCompletionResult(userInfo, idToken, idTokenSigningKey, beganAt, null, userInfo.Identity);
         }
 
         internal static OpenIdConnectAuthCompletionResult Refused(OpenIdConnectAuthFailureReason reason, OpenIdConnectIdentity attemptedIdentity)
         {
-            return new OpenIdConnectAuthCompletionResult(null, null, null, reason, attemptedIdentity);
+            return new OpenIdConnectAuthCompletionResult(null, null, null, null, reason, attemptedIdentity);
         }
 
         internal static OpenIdConnectAuthCompletionResult Failed(OpenIdConnectAuthFailureReason reason)
         {
-            return new OpenIdConnectAuthCompletionResult(null, null, null, reason, null);
+            return new OpenIdConnectAuthCompletionResult(null, null, null, null, reason, null);
         }
 
         /// <summary>
@@ -105,7 +119,7 @@ namespace EasyReasy.Auth.OpenIdConnect
         {
             if (result.Success)
             {
-                return Succeeded(result.UserInfo, result.IdToken, result.IdTokenSigningKey);
+                return Succeeded(result.UserInfo, result.IdToken, result.IdTokenSigningKey, result.BeganAt.Value);
             }
 
             return result.UserInfo != null

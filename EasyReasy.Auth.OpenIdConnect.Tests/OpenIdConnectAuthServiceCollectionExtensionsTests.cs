@@ -20,6 +20,40 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
+        public void AddEasyReasyOpenIdConnectAuth_TheProviderHttpClientsHandler_DoesNotFollowRedirects()
+        {
+            ServiceCollection services = new ServiceCollection();
+            services.AddEasyReasyOpenIdConnectAuth(OpenIdConnectAuthHarness.CreateOptions());
+            using ServiceProvider provider = services.BuildServiceProvider();
+
+            Assert.IsFalse(PrimaryHttpHandler.AllowsAutoRedirect(provider, OpenIdConnectCodeFlow.HttpClientName));
+        }
+
+        [TestMethod]
+        public void AddOpenIdConnectProviderHttpClient_ApplicationsOwnPrimaryHandlerRegisteredFirst_IsSetNotToFollowRedirects()
+        {
+            ServiceCollection services = new ServiceCollection();
+            services.AddHttpClient(OpenIdConnectCodeFlow.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = true });
+            services.AddOpenIdConnectProviderHttpClient();
+            using ServiceProvider provider = services.BuildServiceProvider();
+
+            Assert.IsFalse(PrimaryHttpHandler.AllowsAutoRedirect(provider, OpenIdConnectCodeFlow.HttpClientName));
+        }
+
+        [TestMethod]
+        public void AddEasyReasyOpenIdConnectAuth_ApplicationsOwnPrimaryHandlerRegisteredAfter_IsSetNotToFollowRedirects()
+        {
+            // An application setting a proxy after registering the package replaces the handler; redirects stay off.
+            ServiceCollection services = new ServiceCollection();
+            services.AddEasyReasyOpenIdConnectAuth(OpenIdConnectAuthHarness.CreateOptions());
+            services.AddHttpClient(OpenIdConnectCodeFlow.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = true });
+            using ServiceProvider provider = services.BuildServiceProvider();
+
+            Assert.IsInstanceOfType<HttpClientHandler>(PrimaryHttpHandler.Of(provider, OpenIdConnectCodeFlow.HttpClientName));
+            Assert.IsFalse(PrimaryHttpHandler.AllowsAutoRedirect(provider, OpenIdConnectCodeFlow.HttpClientName));
+        }
+
+        [TestMethod]
         public void AddEasyReasyOpenIdConnectAuth_NoResolverRegistered_ResolvingTheServiceSaysHowToRegisterOne()
         {
             ServiceCollection services = new ServiceCollection();

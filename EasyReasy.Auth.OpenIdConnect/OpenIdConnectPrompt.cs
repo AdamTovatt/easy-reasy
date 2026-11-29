@@ -4,14 +4,12 @@ namespace EasyReasy.Auth.OpenIdConnect
     /// The OpenID Connect <c>prompt</c> sent to the provider, which decides what the person is asked to do at sign-in.
     /// Whether a provider honours each value is the provider's property, so check its documentation.
     /// </summary>
+    /// <remarks>
+    /// <c>prompt=login</c> is not a member: a request's <c>ForceAuthentication</c> sends it, and completion verifies it,
+    /// so it is never sent unchecked.
+    /// </remarks>
     public enum OpenIdConnectPrompt
     {
-        /// <summary>
-        /// <c>prompt=login</c>: the person enters their credentials even with a session at the provider. It does not by
-        /// itself prove a second factor ran at this sign-in.
-        /// </summary>
-        Login,
-
         /// <summary>
         /// <c>prompt=none</c>: no interaction. The provider answers with an error instead of a code when the person would
         /// have to do anything.

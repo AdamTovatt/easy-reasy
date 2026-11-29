@@ -8,13 +8,20 @@ namespace EasyReasy.Auth.OpenIdConnect
     public sealed class OpenIdConnectSignInSettings
     {
         /// <summary>
-        /// The provider's sign-in page redirect URI. Must be one of its <see cref="OpenIdConnectProvider.RedirectUris"/>.
+        /// The provider's sign-in page redirect URI. Must be one of its <see cref="OpenIdConnectProvider.RedirectUris"/>, and
+        /// have the provider key as one of its path segments, so no two providers share it; see
+        /// <see cref="IOpenIdConnectAuthHandler.GetSignInSettingsAsync"/>.
         /// </summary>
         public required string RedirectUri { get; init; }
 
         /// <summary>
-        /// The <c>prompt</c> to send, or null to send none. <see cref="OpenIdConnectPrompt.Login"/> is checked at
-        /// completion; see <see cref="OpenIdConnectAuthBeginRequest.Prompt"/>.
+        /// Whether the person must enter their credentials for this sign-in, checked at completion. See
+        /// <see cref="OpenIdConnectAuthBeginRequest.ForceAuthentication"/>.
+        /// </summary>
+        public bool ForceAuthentication { get; init; }
+
+        /// <summary>
+        /// The <c>prompt</c> to send beside a <see cref="ForceAuthentication"/>, or null to send none.
         /// </summary>
         public OpenIdConnectPrompt? Prompt { get; init; }
 

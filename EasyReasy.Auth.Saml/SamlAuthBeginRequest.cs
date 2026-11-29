@@ -54,8 +54,9 @@ namespace EasyReasy.Auth.Saml
         /// The longest time since the person authenticated at the identity provider (the assertion's
         /// <c>AuthnInstant</c>) that the sign-in accepts, or null for no limit. Completion refuses an older one as
         /// <see cref="SamlAuthFailureReason.StaleAuthentication"/>. Measured on the registered
-        /// <see cref="TimeProvider"/> with no clock skew allowance; an <c>AuthnInstant</c> ahead of the server clock
-        /// counts as no age.
+        /// <see cref="TimeProvider"/> with no clock skew allowance; an <c>AuthnInstant</c> up to two minutes ahead of the
+        /// server clock counts as no age, and one further ahead is refused for any sign-in, as
+        /// <see cref="SamlAuthFailureReason.InvalidResponse"/>.
         /// </summary>
         public TimeSpan? MaxAuthenticationAge { get; init; }
 
