@@ -3,8 +3,9 @@ namespace EasyReasy.Auth
     /// <summary>
     /// The rule for when a browser-redirect sign-in's authentication happened, as its flow was begun with: how old it may
     /// be, and whether credentials must have been entered after the flow began. Completion checks the time the provider
-    /// signed (an OpenID Connect <c>auth_time</c>, a SAML <c>AuthnInstant</c>) with <see cref="Check"/>, the one home of
-    /// this rule for every sign-in package, with <see cref="ExternalSignInClockSkew.Allowance"/>.
+    /// signed (an OpenID Connect <c>auth_time</c>, a SAML <c>AuthnInstant</c>) first with <see cref="IsAheadOfClock"/>,
+    /// whatever the flow's rule, then with <see cref="Check"/>: the one home of both checks for every sign-in package,
+    /// with <see cref="ExternalSignInClockSkew.Allowance"/>.
     /// </summary>
     /// <remarks>
     /// A request to re-authenticate (<c>prompt=login</c>, <c>ForceAuthn</c>) travels in the browser's address bar, where it
@@ -31,21 +32,42 @@ namespace EasyReasy.Auth
         public required TimeSpan? MaxAge { get; init; }
 
         /// <summary>
-        /// Checks the authentication time the provider stated, the first broken rule reported: ahead of the clock, then
-        /// the max age, then a forced authentication.
+        /// Whether the authentication time the provider stated is ahead of the clock by more than
+        /// <see cref="ExternalSignInClockSkew.Allowance"/>: no authentication that happened, so the token or assertion
+        /// stating it is malformed. Checked for every sign-in, whether or not its flow has a rule, and before
+        /// <see cref="Check"/>, which would count such a time as no age against a max age. Within the allowance it is the
+        /// clocks' drift.
+        /// </summary>
+        /// <param name="authenticatedAt">The authentication time, or null when the provider stated none, which is never
+        /// ahead.</param>
+        /// <param name="clock">The clock completion runs on.</param>
+        /// <returns>Whether the time is ahead of the clock.</returns>
+        public static bool IsAheadOfClock(DateTimeOffset? authenticatedAt, TimeProvider clock)
+        {
+            ArgumentNullException.ThrowIfNull(clock);
+            return IsAheadOf(authenticatedAt, clock.GetUtcNow());
+        }
+
+        /// <summary>
+        /// Checks the authentication time the provider stated against the flow's rule, the first broken one reported: the
+        /// max age, then a forced authentication. The time must have passed <see cref="IsAheadOfClock"/> first: one ahead
+        /// of the clock throws, so a caller that skips that check fails closed rather than counting it as no age.
         /// </summary>
         /// <param name="authenticatedAt">The authentication time, or null when the provider stated none.</param>
         /// <param name="clock">The clock completion runs on.</param>
         /// <returns>Null when the time meets the rule, otherwise why it does not.</returns>
+        /// <exception cref="ArgumentException"><paramref name="authenticatedAt"/> is ahead of the clock, as
+        /// <see cref="IsAheadOfClock"/> reports.</exception>
         public ExternalSignInFreshnessFailure? Check(DateTimeOffset? authenticatedAt, TimeProvider clock)
         {
             ArgumentNullException.ThrowIfNull(clock);
             DateTimeOffset now = clock.GetUtcNow();
 
-            // Ahead of the clock it would count as no age against a max age; within the skew it is the clocks' drift.
-            if (authenticatedAt > now + ExternalSignInClockSkew.Allowance)
+            if (IsAheadOf(authenticatedAt, now))
             {
-                return ExternalSignInFreshnessFailure.AheadOfClock;
+                throw new ArgumentException(
+                    $"The authentication time {authenticatedAt:O} is ahead of the clock by more than the allowed skew; refuse it as malformed after {nameof(IsAheadOfClock)}, before {nameof(Check)}.",
+                    nameof(authenticatedAt));
             }
 
             if (MaxAge is TimeSpan maxAge)
@@ -75,6 +97,11 @@ namespace EasyReasy.Auth
             }
 
             return null;
+        }
+
+        private static bool IsAheadOf(DateTimeOffset? authenticatedAt, DateTimeOffset now)
+        {
+            return authenticatedAt > now + ExternalSignInClockSkew.Allowance;
         }
     }
 }

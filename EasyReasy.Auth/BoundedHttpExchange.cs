@@ -42,7 +42,7 @@ namespace EasyReasy.Auth
                 }
 
                 await using Stream body = await response.Content.ReadAsStreamAsync(deadline.Token);
-                ReadOnlyMemory<byte>? bytes = await OAuthJson.ReadLimitedAsync(body, maxBodyBytes, deadline.Token);
+                ReadOnlyMemory<byte>? bytes = await LimitedStreamReader.ReadToEndAsync(body, maxBodyBytes, deadline.Token);
                 return new BoundedHttpResponse(response.StatusCode, bytes);
             }
             catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)

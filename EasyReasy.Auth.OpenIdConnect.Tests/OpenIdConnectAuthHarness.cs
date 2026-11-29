@@ -129,13 +129,14 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             string? clientId = null,
             string? clientSecret = null,
             IReadOnlyList<string>? signingAlgorithms = null,
-            string? scope = null)
+            string? scope = null,
+            IReadOnlyList<string>? redirectUris = null)
         {
             return new OpenIdConnectProvider(
                 issuer ?? provider.Issuer,
                 clientId ?? provider.ClientId,
                 clientSecret ?? provider.ClientSecret,
-                provider.RedirectUris,
+                redirectUris ?? provider.RedirectUris,
                 provider.ClientAuthentication,
                 signingAlgorithms ?? provider.SigningAlgorithms,
                 scope ?? provider.Scope,

@@ -190,9 +190,8 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             const string providerKey = "tenant one";
             const string redirectUri = "https://app.example/auth/tenant%20one/callback";
             await using OpenIdConnectAuthEndpointHost host = await OpenIdConnectAuthEndpointHost.StartAsync();
-            OpenIdConnectProvider primary = host.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey];
-            host.Resolver.Providers[providerKey] = new OpenIdConnectProvider(
-                primary.Issuer, primary.ClientId, primary.ClientSecret, [redirectUri], primary.ClientAuthentication, primary.SigningAlgorithms, primary.Scope, primary.AllowsLoopbackHttp);
+            host.Resolver.Providers[providerKey] = OpenIdConnectAuthHarness.CopyProvider(
+                host.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey], redirectUris: [redirectUri]);
             host.Handler.Settings[providerKey] = new OpenIdConnectSignInSettings { RedirectUri = redirectUri };
 
             HttpResponseMessage response = await host.PostBeginAsync(host.CreateBrowser(), new { providerKey });
@@ -508,15 +507,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         private static void AllowRedirectUri(OpenIdConnectAuthEndpointHost host, string redirectUri)
         {
             OpenIdConnectProvider provider = host.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey];
-            host.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey] = new OpenIdConnectProvider(
-                provider.Issuer,
-                provider.ClientId,
-                provider.ClientSecret,
-                [.. provider.RedirectUris, redirectUri],
-                provider.ClientAuthentication,
-                provider.SigningAlgorithms,
-                provider.Scope,
-                provider.AllowsLoopbackHttp);
+            host.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey] = OpenIdConnectAuthHarness.CopyProvider(provider, redirectUris: [.. provider.RedirectUris, redirectUri]);
         }
 
         private static WebApplicationBuilder CreateBuilder(string environment)

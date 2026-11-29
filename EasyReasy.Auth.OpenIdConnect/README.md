@@ -21,7 +21,7 @@ dotnet add package EasyReasy.Auth.OpenIdConnect
 For each provider, register a confidential web client (the provider may call it a *web application* or *server-side* client):
 
 1. Enable the **authorization code** grant only. Leave the implicit and password grants off.
-2. Add each redirect URI your application uses for this provider: one page per flow, for example `https://app.example/auth/okta/callback` for sign-in and `https://app.example/sign/okta/callback` for a re-check at signing. Give every provider redirect URIs of its own, never shared with another provider, with the provider key as a path segment, which the sign-in endpoint requires (see "Mix-up" below).
+2. Add each redirect URI your application uses for this provider: one page per flow, for example `https://app.example/auth/okta/callback` for sign-in and `https://app.example/sign/okta/callback` for a re-check at signing. Give every provider redirect URIs of its own, never shared with another provider, with the provider key as a path segment, which every begin requires (see "Mix-up" below).
 3. Create a client secret and store it as a server secret. The secret is sent as `client_secret_basic` by default or `client_secret_post`; private key JWT and mutual TLS are not supported.
 4. Require PKCE with S256 if the provider lets you; the package always sends it.
 
@@ -205,13 +205,13 @@ The flow keeps no record of begun or used flows. A code can be redeemed once bec
 | `scope` | no | Space-separated, holding `openid`. Defaults to `openid profile email`. |
 | `allowLoopbackHttp` | no | Allows a plain-http issuer on a loopback host, for a test or local development provider such as a Keycloak on `http://127.0.0.1:8080`. Off by default, so the constructor refuses such an issuer; never set it for an issuer from runtime data. |
 
-`OpenIdConnectProvider.FindProblems(...)` takes the constructor's arguments and returns the same problems the constructor throws for, for an application that checks its stored providers ahead of time. Build the issuer for it with `OpenIdConnectIssuer.Fixed`, which throws for an issuer that is no absolute URL.
+`OpenIdConnectProvider.FindIssuerProblems(issuer, allowLoopbackHttp)` and `OpenIdConnectProvider.FindClientProblems(clientId, clientSecret, redirectUris, ...)` together return the same problems the constructor throws for, for an application that checks its stored providers ahead of time: the first for the issuer, the second for the client registered there, which needs no issuer. Build the issuer with `OpenIdConnectIssuer.Fixed`, which throws for an issuer that is no absolute URL.
 
 `OpenIdConnectIssuer.TenantTemplate(template, tenantClaim, metadataAddress)` is the other form of issuer: a multi-tenant template such as Microsoft Entra ID's `organizations` endpoint, where each token's `iss` is the template with the token's own tenant claim in place of `{tenantid}`. It is for provider packages (EasyReasy.Auth.Microsoft builds one); a provider your application configures is a fixed issuer.
 
 ### Mix-up
 
-A provider must not be able to pass off its response as another's. Completion refuses a response that arrived at another redirect URI than the flow named (`RedirectUriMismatch`) before anything is sent to a provider, and that only stops a mix-up while no two providers share a redirect URI: give each its own, such as `/auth/{key}/callback`. The sign-in endpoint checks for the key: a sign-in redirect URI with no path segment equal to the provider key (a whole segment, so `a` never matches `/ab/`) fails the begin request with an `ArgumentException`. That catches a redirect URI copied from another provider, but not one written with two providers' keys, which passes for both, so put each provider's own key alone in its URIs. Your own flows through `IOpenIdConnectAuthService` are not checked, so keep the same rule there. When the response carries the `iss` parameter (RFC 9207), it must be the flow's provider's issuer (`IssuerParameterMismatch`), and when the provider's discovery document says it sends one, a response without it is refused (`IssuerParameterMissing`).
+A provider must not be able to pass off its response as another's. Completion refuses a response that arrived at another redirect URI than the flow named (`RedirectUriMismatch`) before anything is sent to a provider, and that only stops a mix-up while no two providers share a redirect URI: give each its own, such as `/auth/{key}/callback`. `IOpenIdConnectAuthService.BeginAsync` checks for the key, for the sign-in endpoint and your own flows alike: a redirect URI with no path segment equal to the provider key (a whole segment, percent-decoded, so `a` never matches `/ab/`) fails the begin request with an `ArgumentException`, among the request's other problems. That catches a redirect URI copied from another provider, but not one written with two providers' keys, which passes for both, so put each provider's own key alone in its URIs. When the response carries the `iss` parameter (RFC 9207), it must be the flow's provider's issuer (`IssuerParameterMismatch`), and when the provider's discovery document says it sends one, a response without it is refused (`IssuerParameterMissing`).
 
 A flow's provider is resolved again at completion, and a provider whose issuer or client id changed since the flow began is refused as `ProviderChanged`; a key that no longer resolves is `UnknownProvider`.
 
@@ -382,7 +382,7 @@ A readonly struct of `Issuer` and `Subject`, compared ordinally. `ToString()` is
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `RedirectUri` | `string` (required) | The sign-in page's redirect URI, one of the provider's. |
+| `RedirectUri` | `string` (required) | The sign-in page's redirect URI, one of the provider's, with the provider key as one of its path segments. |
 | `ForceAuthentication` | `bool` | Sends `prompt=login` and checks `auth_time` against the begin at completion; see "Re-checking a sign-in". |
 | `Prompt` | `OpenIdConnectPrompt?` | `None`, `Consent` or `SelectAccount`, or null to send none. |
 | `MaxAuthenticationAge` | `TimeSpan?` | See "Re-checking a sign-in". |
@@ -397,7 +397,7 @@ The input to `IOpenIdConnectAuthService.BeginAsync` for your own flows, which re
 | Property | Type | Description |
 |----------|------|-------------|
 | `ProviderKey` | `string` (required) | The provider's key. One no provider has makes `BeginAsync` return null. |
-| `RedirectUri` | `string` (required) | One of the provider's redirect URIs, compared exactly. |
+| `RedirectUri` | `string` (required) | One of the provider's redirect URIs, compared exactly, with `ProviderKey` as one of its path segments. |
 | `CallerBinding` | `string` (required) | What the flow is for; your completing endpoint passes the value it expects to `CompleteAsync`. Must not be null; it travels in the encrypted state, so keep it short. |
 | `ForceAuthentication` | `bool` | As in the settings. Not with `Prompt` `None`. |
 | `Prompt` | `OpenIdConnectPrompt?` | As in the settings. Must be a defined member. |

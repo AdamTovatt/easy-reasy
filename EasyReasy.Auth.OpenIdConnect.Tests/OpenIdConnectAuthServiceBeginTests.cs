@@ -312,6 +312,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
             FakeBrowser browser = harness.CreateBrowser();
 
+            // A redirect URI without the key on purpose: the key rule is checked only once a provider resolves.
             OpenIdConnectAuthBeginResult? result = await harness.TryBeginAsync(
                 OpenIdConnectAuthHarness.CreateRequest(providerKey: providerKey, redirectUri: "https://app.example/x"),
                 browser);
@@ -342,6 +343,25 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
                 browser));
 
             Assert.AreEqual(0, browser.Cookies.Count);
+        }
+
+        [TestMethod]
+        public async Task Begin_RedirectUriWithoutTheProviderKeyThatTheProviderRegisters_ThrowsAndSetsNoCookie()
+        {
+            // An application's own flow, past the sign-in endpoint, with a redirect URI two providers could share.
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            const string sharedRedirectUri = "https://app.example/callback";
+            harness.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey] = OpenIdConnectAuthHarness.CopyProvider(
+                harness.Resolver.Providers[OpenIdConnectAuthHarness.PrimaryKey], redirectUris: [sharedRedirectUri]);
+            FakeBrowser browser = harness.CreateBrowser();
+
+            ArgumentException exception = await Assert.ThrowsExceptionAsync<ArgumentException>(() => harness.BeginAsync(
+                OpenIdConnectAuthHarness.CreateRequest(redirectUri: sharedRedirectUri),
+                browser));
+
+            StringAssert.Contains(exception.Message, $"no path segment equal to the provider key '{OpenIdConnectAuthHarness.PrimaryKey}'");
+            Assert.AreEqual(0, browser.Cookies.Count);
+            Assert.AreEqual(0, harness.Network.RequestCount);
         }
 
         [TestMethod]
@@ -429,7 +449,8 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
 
             ArgumentException exception = await Assert.ThrowsExceptionAsync<ArgumentException>(() => harness.BeginAsync(request, harness.CreateBrowser()));
 
-            StringAssert.Contains(exception.Message, "elsewhere.example");
+            StringAssert.Contains(exception.Message, nameof(OpenIdConnectProvider.RedirectUris));
+            StringAssert.Contains(exception.Message, $"no path segment equal to the provider key '{OpenIdConnectAuthHarness.PrimaryKey}'");
             StringAssert.Contains(exception.Message, nameof(OpenIdConnectAuthBeginRequest.CallerBinding));
             StringAssert.Contains(exception.Message, nameof(OpenIdConnectAuthBeginRequest.Prompt));
             StringAssert.Contains(exception.Message, nameof(OpenIdConnectAuthBeginRequest.Nonce));

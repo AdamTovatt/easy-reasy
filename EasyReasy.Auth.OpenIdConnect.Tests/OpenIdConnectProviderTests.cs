@@ -85,6 +85,23 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
+        public void FindIssuerProblemsAndFindClientProblems_ABadIssuerAndBadClientValues_ReportExactlyWhatTheConstructorThrowsFor()
+        {
+            OpenIdConnectIssuer issuer = OpenIdConnectIssuer.Fixed("http://127.0.0.1:8080/realms/test");
+
+            IReadOnlyList<string> issuerProblems = OpenIdConnectProvider.FindIssuerProblems(issuer);
+            // The client's values are checked without an issuer.
+            IReadOnlyList<string> clientProblems = OpenIdConnectProvider.FindClientProblems(" ", "", [], scope: "profile");
+            ArgumentException exception = Assert.ThrowsException<ArgumentException>(() => new OpenIdConnectProvider(issuer, " ", "", [], scope: "profile"));
+
+            Assert.AreEqual(1, issuerProblems.Count);
+            Assert.AreEqual(4, clientProblems.Count, string.Join("\n", clientProblems));
+            CollectionAssert.AreEqual(
+                issuerProblems.Concat(clientProblems).ToList(),
+                exception.Message.Split('\n').Skip(1).ToList());
+        }
+
+        [TestMethod]
         public void Constructor_SeveralProblems_ReportsEveryOneInOneException()
         {
             ArgumentException exception = Assert.ThrowsException<ArgumentException>(() => new OpenIdConnectProvider(
@@ -118,10 +135,10 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         [TestMethod]
         [DataRow(false, 1, DisplayName = "without the opt-in")]
         [DataRow(true, 0, DisplayName = "with the opt-in")]
-        public void FindProblems_PlainHttpLoopbackIssuer_ReportsWhatTheConstructorThrowsFor(bool allowLoopbackHttp, int expectedProblems)
+        public void FindIssuerProblems_PlainHttpLoopbackIssuer_ReportsWhatTheConstructorThrowsFor(bool allowLoopbackHttp, int expectedProblems)
         {
-            IReadOnlyList<string> problems = OpenIdConnectProvider.FindProblems(
-                OpenIdConnectIssuer.Fixed("http://127.0.0.1:8080/realms/test"), "client", "secret", ["https://app.example/callback"], allowLoopbackHttp: allowLoopbackHttp);
+            IReadOnlyList<string> problems = OpenIdConnectProvider.FindIssuerProblems(
+                OpenIdConnectIssuer.Fixed("http://127.0.0.1:8080/realms/test"), allowLoopbackHttp);
 
             Assert.AreEqual(expectedProblems, problems.Count, string.Join("\n", problems));
         }

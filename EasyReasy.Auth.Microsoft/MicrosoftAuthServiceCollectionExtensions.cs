@@ -83,10 +83,7 @@ namespace EasyReasy.Auth.Microsoft
                 errors.Add($"{nameof(MicrosoftAuthOptions.AuthorityBaseUrl)} '{options.AuthorityBaseUrl}' must be an absolute https URL (or http on a loopback host) without a query or fragment.");
             }
 
-            // The app registration's values are checked even with an unusable authority, against the default one, so
-            // every problem is reported at once: with loopback http allowed, the authority adds no provider problem.
-            errors.AddRange(MicrosoftProviderResolver.FindProblems(
-                authority ?? new MicrosoftAuthority(MicrosoftAuthOptions.DefaultAuthorityBaseUrl), options.ClientId, options.ClientSecret, options.RedirectUris));
+            errors.AddRange(MicrosoftProviderResolver.FindClientProblems(options.ClientId, options.ClientSecret, options.RedirectUris));
 
             if (options.AllowedTenantIds?.Contains(MicrosoftAuthority.PersonalAccountsTenantId) == true)
             {

@@ -186,7 +186,7 @@ namespace EasyReasy.Auth
 
             // No body is no approval body; a body that is not JSON is the consent page's mistake, told as such.
             JsonElement? approvalBody = null;
-            ReadOnlyMemory<byte>? bodyBytes = await OAuthJson.ReadLimitedAsync(httpContext.Request.Body, OAuthJson.MaxRequestBodyBytes, cancellationToken);
+            ReadOnlyMemory<byte>? bodyBytes = await LimitedStreamReader.ReadToEndAsync(httpContext.Request.Body, OAuthJson.MaxRequestBodyBytes, cancellationToken);
             if (bodyBytes == null || bodyBytes.Value.Length > 0)
             {
                 using JsonDocument? document = bodyBytes == null ? null : OAuthJson.TryParse(bodyBytes.Value);
