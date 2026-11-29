@@ -147,7 +147,8 @@ namespace EasyReasy.Auth.Microsoft
                     or MicrosoftAuthFailureReason.TenantNotAllowed
                     or MicrosoftAuthFailureReason.MissingAuthenticationContext
                     or MicrosoftAuthFailureReason.MissingAuthTime
-                    or MicrosoftAuthFailureReason.StaleAuthTime => ExternalAuthFailureReason.Rejected,
+                    or MicrosoftAuthFailureReason.StaleAuthTime
+                    or MicrosoftAuthFailureReason.AuthTimeBeforeForcedLogin => ExternalAuthFailureReason.Rejected,
                 _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "The refusal reason has no category."),
             };
         }

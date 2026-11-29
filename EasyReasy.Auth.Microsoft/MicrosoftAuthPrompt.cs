@@ -6,8 +6,12 @@ namespace EasyReasy.Auth.Microsoft
     public enum MicrosoftAuthPrompt
     {
         /// <summary>
-        /// <c>prompt=login</c>: the user enters their credentials even with a session at Microsoft. It does not by
-        /// itself prove a second factor ran at this sign-in; require an authentication context for that.
+        /// <c>prompt=login</c>: the user enters their credentials even with a session at Microsoft. Begin asks for
+        /// <c>auth_time</c> as an essential claim, and Complete refuses a token without it, or with one earlier than
+        /// the flow's Begin less a two minute clock skew allowance, so the credentials are proven entered no earlier
+        /// than two minutes before this flow began. The app registration should include <c>auth_time</c> as an
+        /// optional ID token claim. It does not by itself prove a second factor ran at this sign-in; require an
+        /// authentication context for that.
         /// </summary>
         Login,
 

@@ -98,8 +98,9 @@ namespace EasyReasy.Auth.Microsoft
         MissingAuthenticationContext,
 
         /// <summary>
-        /// The flow set a max authentication age, and the token carries no <c>auth_time</c>. The app registration
-        /// must include <c>auth_time</c> as an optional ID token claim.
+        /// The flow set a max authentication age or forced a login (<see cref="MicrosoftAuthPrompt.Login"/>), and the
+        /// token carries no <c>auth_time</c>. The app registration must include <c>auth_time</c> as an optional ID
+        /// token claim.
         /// </summary>
         MissingAuthTime,
 
@@ -113,5 +114,12 @@ namespace EasyReasy.Auth.Microsoft
         /// signing) and posted to the sign-in endpoint. Returned by the sign-in endpoint only.
         /// </summary>
         CallerBindingMismatch,
+
+        /// <summary>
+        /// The flow forced a login (<see cref="MicrosoftAuthPrompt.Login"/>), and the token's <c>auth_time</c> is
+        /// earlier than the flow's Begin, less a two minute clock skew allowance: the credentials were not entered
+        /// for this flow.
+        /// </summary>
+        AuthTimeBeforeForcedLogin,
     }
 }

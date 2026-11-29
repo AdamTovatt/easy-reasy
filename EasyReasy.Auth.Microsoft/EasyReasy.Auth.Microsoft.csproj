@@ -17,9 +17,11 @@
     <IncludeSymbols>True</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <GenerateDocumentationFile>True</GenerateDocumentationFile>
-    <VersionPrefix>1.0.1</VersionPrefix>
+    <!-- A patch, though it appends a MicrosoftAuthFailureReason member: the security fix is a drop-in for 1.0.x consumers,
+         and a switch over the reasons must already handle members it does not know, as the enum's remarks promise new members. -->
+    <VersionPrefix>1.0.2</VersionPrefix>
     <PackageIcon>BaseIcon.png</PackageIcon>
-    <PackageReleaseNotes>Documentation only: the IMicrosoftAuthHandler sample starts the session with EasyReasy.Auth's IRefreshTokenService.StartSessionAsync, which issues the first access token the way a refresh does, instead of creating the token and the refresh token by hand. The package's behaviour is unchanged. Requires EasyReasy.Auth 5.16.0. See https://github.com/AdamTovatt/easy-reasy/blob/auth-microsoft-v$(VersionPrefix)/EasyReasy.Auth.Microsoft/README.md#3-implement-imicrosoftauthhandler</PackageReleaseNotes>
+    <PackageReleaseNotes>Security fix: a flow begun with Prompt.Login now verifies that the credentials were entered for it. Begin seals the time it began into the state and asks for auth_time as an essential claim in the claims parameter (merged with the acrs request when an authentication context is required), and Complete refuses a token whose auth_time is earlier than that time less two minutes of clock skew, as the new AuthTimeBeforeForcedLogin (Rejected), or that has no auth_time, as MissingAuthTime. This holds with or without a max authentication age. A forced login now requires auth_time in the ID token; as a precaution, add it as an optional ID token claim on the app registration if Prompt.Login is used. Existing MicrosoftAuthFailureReason values keep their numbers; nothing else changes. Requires EasyReasy.Auth 5.16.0. See https://github.com/AdamTovatt/easy-reasy/blob/auth-microsoft-v$(VersionPrefix)/EasyReasy.Auth.Microsoft/README.md#second-factor-and-sign-in-freshness</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>
