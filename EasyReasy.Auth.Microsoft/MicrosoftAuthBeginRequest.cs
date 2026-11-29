@@ -31,7 +31,9 @@ namespace EasyReasy.Auth.Microsoft
         public Guid? TenantId { get; init; }
 
         /// <summary>
-        /// The <c>prompt</c> to send, or null to send none.
+        /// The <c>prompt</c> to send, or null to send none. <see cref="MicrosoftAuthPrompt.Login"/> also makes Complete
+        /// refuse a token without <c>auth_time</c>, or with one from before the flow began, so include
+        /// <c>auth_time</c> as an optional ID token claim on the app registration.
         /// </summary>
         public MicrosoftAuthPrompt? Prompt { get; init; }
 

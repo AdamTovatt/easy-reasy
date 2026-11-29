@@ -21,7 +21,7 @@ In the Microsoft Entra admin center, under **App registrations**:
 1. **New registration.** For supported account types, choose *Accounts in any organizational directory* to let any work or school tenant sign in (and narrow it with `AllowedTenantIds` or a per-request tenant), or *Accounts in this organizational directory only* for one tenant. Never include personal Microsoft accounts: the package refuses them.
 2. **Authentication → Add a platform → Web**, and add each redirect URI your application uses: one page per flow (for example `https://app.example/auth/microsoft/callback` for sign-in and `https://app.example/sign/microsoft/callback` for a re-check at signing). Do not use the *Single-page application* platform: the code is redeemed by the server with a client secret, which only the Web platform allows. Leave the implicit grant options off.
 3. **Certificates & secrets → New client secret.** Store the value as a server secret; it is `ClientSecret` below. Certificate credentials are not supported.
-4. **Token configuration → Add optional claim → ID**, and add `auth_time` (needed for a max authentication age) and `acrs` (needed for a required authentication context). Without them, a flow that asks for either is refused as `MissingAuthTime` or `MissingAuthenticationContext`.
+4. **Token configuration → Add optional claim → ID**, and add `auth_time` (needed for a max authentication age or `Prompt.Login`) and `acrs` (needed for a required authentication context). Without them, a flow that asks for either is refused as `MissingAuthTime` or `MissingAuthenticationContext`.
 
 The scopes are `openid profile`, which need no admin consent.
 
@@ -170,9 +170,10 @@ The package calls Microsoft through a named `HttpClient`, `MicrosoftAuthServiceC
 
 ## Second factor and sign-in freshness
 
-`MicrosoftSignInSettings` (and `MicrosoftAuthBeginRequest` for your own flows) carry two optional checks:
+`MicrosoftSignInSettings` (and `MicrosoftAuthBeginRequest` for your own flows) carry three optional checks:
 
 - **`MaxAuthenticationAge`**: Begin sends `max_age` in whole seconds, and Complete refuses a token without `auth_time` (`MissingAuthTime`) or with one older than the age (`StaleAuthTime`). The age is measured on the server's clock with no skew allowance, so keep it synchronized (or allow for its drift in the age you choose); an `auth_time` ahead of the server clock counts as no age. This proves the user entered their credentials within that time. It does not prove a second factor ran: Microsoft can satisfy an MFA requirement from an earlier MFA in the session, and `prompt=login` only forces the credentials to be entered again.
+- **`Prompt = MicrosoftAuthPrompt.Login`**: Begin sends `prompt=login`, asks for `auth_time` as an essential claim through the `claims` parameter (in the same request as `acrs` when an authentication context is required), and seals the time it began into the state. A forced login requires `auth_time` in the ID token; as a precaution, also add it as an optional claim on the app registration (above), so it is in the token whether or not the `claims` request is honoured. Complete refuses a token without `auth_time` (`MissingAuthTime`) or with one earlier than that time less two minutes of clock skew (`AuthTimeBeforeForcedLogin`). This proves the credentials were entered no earlier than two minutes before this flow began, whatever reaches Microsoft and whether or not it honours the prompt. With a max age as well, a token outside it is refused as `StaleAuthTime` first.
 - **`RequiredAuthenticationContextId`**: Begin asks for a Conditional Access authentication context (for example `c1`) through the `claims` parameter, and Complete refuses a token whose `acrs` does not contain it (`MissingAuthenticationContext`). Conditional Access puts the id in `acrs` only when every policy assigned to it is satisfied. This is how a sign-in proves a second factor ran, and it rests on tenant setup the package cannot see from the token.
 
 The tenant setup a required authentication context relies on:
@@ -227,7 +228,7 @@ app.MapPost("/api/sign/{recordId}/microsoft", async (string recordId, MicrosoftS
 
 `MicrosoftAuthBeginRequest.Nonce` lets a flow tie the sign-in to something of yours (for example a hash of the record being signed); it comes back as `MicrosoftUserInfo.Nonce`.
 
-**Signing evidence.** On success, `MicrosoftAuthCompletionResult.IdToken` is the raw ID token the identity was read from, after every check passed. It carries Microsoft's own signature over the account, the sign-in time, the authentication contexts and your nonce, so a record signed through a re-check can later be shown to rest on a token Microsoft signed, not only on your server's word. Seal it with the record (encrypted, access audited) and never log it or send it to a browser: until it expires it is a bearer credential for your client id. To verify it later, keep a copy of Microsoft's public key it names (its `kid`), since Microsoft rotates and retires keys: it is the key with that `kid` at the `jwks_uri` of the OpenID configuration described under "Signing keys and key rotation". The result's `ToString()` shows the token as `[REDACTED]` and its JSON leaves it out (both also leave out `CallerBinding` and `UserInfo`), and the sign-in endpoints never pass it on: your `IMicrosoftAuthHandler` and the audit record do not see it.
+**Signing evidence.** On success, `MicrosoftAuthCompletionResult.IdToken` is the raw ID token the identity was read from, after every check passed. It carries Microsoft's own signature over the account, the sign-in time, the authentication contexts and your nonce, so a record signed through a re-check can later be shown to rest on a token Microsoft signed, not only on your server's word. Seal it with the record (encrypted, access audited) and never log it or send it to a browser: until it expires it is a bearer credential for your client id. To verify it later, keep a copy of Microsoft's public key it names (its `kid`), since Microsoft rotates and retires keys: it is the key with that `kid` at the `jwks_uri` of the OpenID configuration described under "Signing keys and key rotation". The time the flow began is not in the token: for a re-check with `Prompt.Login`, the evidence of a fresh login is the token's `auth_time` against the time your record was signed, which places the login within `StateLifetime` plus two minutes before the signature. The result's `ToString()` shows the token as `[REDACTED]` and its JSON leaves it out (both also leave out `CallerBinding` and `UserInfo`), and the sign-in endpoints never pass it on: your `IMicrosoftAuthHandler` and the audit record do not see it.
 
 `CompleteAsync` returns a `MicrosoftAuthFailureReason` on refusal and throws only when Microsoft's token endpoint cannot be reached or answers with a status other than 400 or 401, such as a server error or a 429 (`HttpRequestException`), or its signing keys cannot be retrieved (`InvalidOperationException`).
 
@@ -281,8 +282,9 @@ As with the other result types, log the metadata, never the whole result: on suc
 | `TenantMismatch` | `Rejected` | The flow named a tenant and the token is from another. |
 | `TenantNotAllowed` | `Rejected` | The tenant is not in `AllowedTenantIds`. |
 | `MissingAuthenticationContext` | `Rejected` | The flow required an authentication context and `acrs` lacks it. |
-| `MissingAuthTime` | `Rejected` | The flow set a max age and the token has no `auth_time`. |
+| `MissingAuthTime` | `Rejected` | The flow set a max age or `Prompt.Login` and the token has no `auth_time`. |
 | `StaleAuthTime` | `Rejected` | The flow set a max age and `auth_time` is older. |
+| `AuthTimeBeforeForcedLogin` | `Rejected` | The flow set `Prompt.Login` and `auth_time` is earlier than the flow's Begin, less two minutes. |
 
 ## Models
 

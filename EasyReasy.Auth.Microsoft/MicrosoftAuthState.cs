@@ -52,6 +52,14 @@ namespace EasyReasy.Auth.Microsoft
         public long? MaxAuthenticationAgeSeconds { get; init; }
 
         /// <summary>
+        /// When Begin ran, in Unix seconds, if the flow forces a login (<see cref="MicrosoftAuthPrompt.Login"/>), or
+        /// null if it does not. Complete refuses an <c>auth_time</c> earlier than this, less
+        /// <see cref="MicrosoftAuthService.ForcedLoginClockSkew"/>.
+        /// </summary>
+        [JsonPropertyName("l")]
+        public long? ForcedLoginBeganAtUnixSeconds { get; init; }
+
+        /// <summary>
         /// The redirect URI the flow named, which the code is redeemed with.
         /// </summary>
         [JsonPropertyName("r")]

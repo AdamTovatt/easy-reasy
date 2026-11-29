@@ -48,7 +48,9 @@ namespace EasyReasy.Auth.Microsoft.Tests
             Assert.AreEqual("login", query["prompt"].ToString());
             Assert.AreEqual("ada@contoso.example", query["login_hint"].ToString());
             Assert.AreEqual("300", query["max_age"].ToString());
-            StringAssert.Contains(query["claims"].ToString(), "\"c1\"");
+            JsonAssert.AreEqual(
+                "{\"id_token\":{\"auth_time\":{\"essential\":true},\"acrs\":{\"essential\":true,\"value\":\"c1\"}}}",
+                query["claims"].ToString());
             Assert.AreEqual(1, BindingCookieCount(browser));
             CollectionAssert.AreEqual(new[] { "/api/auth/microsoft/begin" }, host.Handler.ReceivedRequestPaths);
         }
@@ -290,6 +292,24 @@ namespace EasyReasy.Auth.Microsoft.Tests
 
             Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
             AssertAudited(auditLogger, ExternalAuthFailureReason.Rejected, MicrosoftAuthFailureReason.MissingAuthenticationContext, expectSubject: true);
+        }
+
+        [TestMethod]
+        public async Task SignIn_PromptLoginAndAnAuthTimeFromBeforeBegin_IsRejectedAndAudited()
+        {
+            RecordingAuditLogger auditLogger = new RecordingAuditLogger();
+            await using MicrosoftAuthEndpointHost host = await MicrosoftAuthEndpointHost.StartAsync(auditLogger);
+            host.Handler.Settings = new MicrosoftSignInSettings
+            {
+                RedirectUri = MicrosoftAuthHarness.SignInRedirectUri,
+                Prompt = MicrosoftAuthPrompt.Login,
+            };
+            long beforeBegin = MicrosoftAuthHarness.StartTime.AddMinutes(-4).ToUnixTimeSeconds();
+
+            HttpResponseMessage response = await host.SignInAsync(host.CreateBrowser(), token => token.Claims["auth_time"] = beforeBegin);
+
+            Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+            AssertAudited(auditLogger, ExternalAuthFailureReason.Rejected, MicrosoftAuthFailureReason.AuthTimeBeforeForcedLogin, expectSubject: true);
         }
 
         [TestMethod]

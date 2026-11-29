@@ -790,6 +790,123 @@ namespace EasyReasy.Auth.Microsoft.Tests
         }
 
         [TestMethod]
+        public async Task Complete_PromptLoginAndAnAuthTimeBeforeTheFlowBeganWithinTheMaxAge_IsRefusedAsAuthTimeBeforeForcedLogin()
+        {
+            // The README's re-check at signing: prompt=login and a five minute max age. An authentication from four
+            // minutes before Begin is inside the max age, but its credentials were not entered for this flow.
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+            long beforeTheFlowBegan = harness.Clock.GetUtcNow().AddMinutes(-4).ToUnixTimeSeconds();
+
+            MicrosoftAuthCompletionResult result = await harness.SignInAsync(
+                MicrosoftAuthHarness.CreateRequest(prompt: MicrosoftAuthPrompt.Login, maxAuthenticationAge: TimeSpan.FromMinutes(5)),
+                token => token.Claims["auth_time"] = beforeTheFlowBegan);
+
+            Assert.AreEqual(MicrosoftAuthFailureReason.AuthTimeBeforeForcedLogin, result.FailureReason);
+            Assert.AreEqual(Subject, result.AttemptedSubject);
+        }
+
+        [TestMethod]
+        public async Task Complete_PromptLoginWithNoMaxAgeAndAnAuthTimeBeforeTheFlowBegan_IsRefusedAsAuthTimeBeforeForcedLogin()
+        {
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+            long now = harness.Clock.GetUtcNow().ToUnixTimeSeconds();
+
+            MicrosoftAuthCompletionResult result = await harness.SignInAsync(
+                MicrosoftAuthHarness.CreateRequest(prompt: MicrosoftAuthPrompt.Login), token => token.Claims["auth_time"] = now - 86400);
+
+            Assert.AreEqual(MicrosoftAuthFailureReason.AuthTimeBeforeForcedLogin, result.FailureReason);
+        }
+
+        [TestMethod]
+        public async Task Complete_PromptLoginAndNoAuthTime_IsRefusedAsMissingAuthTime()
+        {
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+
+            MicrosoftAuthCompletionResult result = await harness.SignInAsync(
+                MicrosoftAuthHarness.CreateRequest(prompt: MicrosoftAuthPrompt.Login), token => token.Claims.Remove("auth_time"));
+
+            Assert.AreEqual(MicrosoftAuthFailureReason.MissingAuthTime, result.FailureReason);
+        }
+
+        [TestMethod]
+        public async Task Complete_PromptLoginCompletedLaterAndAnAuthTimeJustAfterBegin_Completes()
+        {
+            // Complete runs three minutes after Begin, so a cutoff taken from Complete's clock would refuse this.
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+            long beganAt = harness.Clock.GetUtcNow().ToUnixTimeSeconds();
+
+            MicrosoftAuthCompletionResult result = await SignInCompletedThreeMinutesAfterBeginAsync(harness, beganAt + 30);
+
+            Assert.IsTrue(result.Success, result.FailureReason?.ToString());
+        }
+
+        [TestMethod]
+        public async Task Complete_PromptLoginCompletedLaterAndAnAuthTimePastTheSkewBeforeBegin_IsRefusedAsAuthTimeBeforeForcedLogin()
+        {
+            // Inside the skew of Complete's clock, but outside the skew of the time Begin sealed.
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+            long beganAt = harness.Clock.GetUtcNow().ToUnixTimeSeconds();
+            long skewSeconds = (long)MicrosoftAuthService.ForcedLoginClockSkew.TotalSeconds;
+
+            MicrosoftAuthCompletionResult result = await SignInCompletedThreeMinutesAfterBeginAsync(harness, beganAt - skewSeconds - 1);
+
+            Assert.AreEqual(MicrosoftAuthFailureReason.AuthTimeBeforeForcedLogin, result.FailureReason);
+        }
+
+        private static async Task<MicrosoftAuthCompletionResult> SignInCompletedThreeMinutesAfterBeginAsync(MicrosoftAuthHarness harness, long authTime)
+        {
+            FakeBrowser browser = harness.CreateBrowser();
+            MicrosoftAuthBeginResult begun = harness.Begin(MicrosoftAuthHarness.CreateRequest(prompt: MicrosoftAuthPrompt.Login), browser);
+            harness.Clock.Advance(TimeSpan.FromMinutes(3));
+
+            string code = harness.IdentityProvider.IssueCode(begun.AuthorizationUrl, token => token.Claims["auth_time"] = authTime);
+            return await harness.CompleteAsync(code, begun.State, browser);
+        }
+
+        [TestMethod]
+        public async Task Complete_PromptLoginAndAnAuthTimeTheSkewBeforeBegin_CompletesAndOneSecondMoreIsRefused()
+        {
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+            long now = harness.Clock.GetUtcNow().ToUnixTimeSeconds();
+            long skewSeconds = (long)MicrosoftAuthService.ForcedLoginClockSkew.TotalSeconds;
+            MicrosoftAuthBeginRequest request = MicrosoftAuthHarness.CreateRequest(prompt: MicrosoftAuthPrompt.Login);
+
+            MicrosoftAuthCompletionResult atTheSkew = await harness.SignInAsync(request, token => token.Claims["auth_time"] = now - skewSeconds);
+            MicrosoftAuthCompletionResult pastTheSkew = await harness.SignInAsync(request, token => token.Claims["auth_time"] = now - skewSeconds - 1);
+
+            Assert.IsTrue(atTheSkew.Success, atTheSkew.FailureReason?.ToString());
+            Assert.AreEqual(MicrosoftAuthFailureReason.AuthTimeBeforeForcedLogin, pastTheSkew.FailureReason);
+        }
+
+        [TestMethod]
+        public async Task Complete_PromptLoginMaxAgeAndAnAuthTimeOlderThanBoth_IsRefusedAsStaleAuthTime()
+        {
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+            long now = harness.Clock.GetUtcNow().ToUnixTimeSeconds();
+
+            MicrosoftAuthCompletionResult result = await harness.SignInAsync(
+                MicrosoftAuthHarness.CreateRequest(prompt: MicrosoftAuthPrompt.Login, maxAuthenticationAge: TimeSpan.FromMinutes(5)),
+                token => token.Claims["auth_time"] = now - 301);
+
+            Assert.AreEqual(MicrosoftAuthFailureReason.StaleAuthTime, result.FailureReason);
+        }
+
+        [TestMethod]
+        [DataRow(MicrosoftAuthPrompt.None)]
+        [DataRow(MicrosoftAuthPrompt.Consent)]
+        [DataRow(MicrosoftAuthPrompt.SelectAccount)]
+        public async Task Complete_PromptOtherThanLoginAndAnAuthTimeBeforeTheFlowBegan_Completes(MicrosoftAuthPrompt prompt)
+        {
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+            long now = harness.Clock.GetUtcNow().ToUnixTimeSeconds();
+
+            MicrosoftAuthCompletionResult result = await harness.SignInAsync(
+                MicrosoftAuthHarness.CreateRequest(prompt: prompt), token => token.Claims["auth_time"] = now - 86400);
+
+            Assert.IsTrue(result.Success, result.FailureReason?.ToString());
+        }
+
+        [TestMethod]
         public async Task Complete_SeveralFlows_FetchTheSigningKeysOnce()
         {
             using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
