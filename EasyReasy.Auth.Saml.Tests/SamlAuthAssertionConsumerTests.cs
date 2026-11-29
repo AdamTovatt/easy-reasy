@@ -427,8 +427,10 @@ namespace EasyReasy.Auth.Saml.Tests
         }
 
         [TestMethod]
-        public async Task Complete_ForceAuthenticationAndAnAuthenticationFromBeforeTheRequestOfAnotherClass_IsRefusedForTheForcedAuthenticationFirst()
+        public async Task Complete_ForceAuthenticationAndAnAuthenticationFromBeforeTheRequestOfAnotherClass_IsRefusedForTheClassFirst()
         {
+            // Freshness is checked last, as the OpenID Connect flow checks it, so a response of the wrong kind is reported
+            // for its kind.
             await using SamlFlowHost host = await SamlFlowHost.StartAsync();
 
             SamlAuthCompletionResult result = await host.SignInThroughServiceAsync(
@@ -439,7 +441,61 @@ namespace EasyReasy.Auth.Saml.Tests
                 },
                 response => response.AuthenticationInstant = host.Clock.GetUtcNow().AddHours(-1));
 
-            AssertRefused(result, SamlAuthFailureReason.ForcedAuthenticationBeforeBegin, SamlFlowHost.DefaultIdentity);
+            AssertRefused(result, SamlAuthFailureReason.AuthnContextClassNotAccepted, SamlFlowHost.DefaultIdentity);
+        }
+
+        [TestMethod]
+        public async Task Complete_AuthenticationOlderThanTheMaxAgeOfAnotherClass_IsRefusedForTheClassFirst()
+        {
+            await using SamlFlowHost host = await SamlFlowHost.StartAsync();
+
+            SamlAuthCompletionResult result = await host.SignInThroughServiceAsync(
+                request =>
+                {
+                    request.MaxAuthenticationAge = MaxAge;
+                    request.AcceptedAuthnContextClassRefs = [MfaClass];
+                },
+                response => response.AuthenticationInstant = host.Clock.GetUtcNow() - MaxAge - TimeSpan.FromMinutes(1));
+
+            AssertRefused(result, SamlAuthFailureReason.AuthnContextClassNotAccepted, SamlFlowHost.DefaultIdentity);
+        }
+
+        [TestMethod]
+        public async Task Complete_AuthnInstantTheClockSkewAheadOfTheClock_IsAccepted()
+        {
+            await using SamlFlowHost host = await SamlFlowHost.StartAsync();
+            host.AlignClockToWholeSecond();
+
+            SamlAuthCompletionResult result = await host.SignInThroughServiceAsync(
+                customizeResponse: response => response.AuthenticationInstant = host.Clock.GetUtcNow() + ExternalSignInClockSkew.Allowance);
+
+            Assert.IsTrue(result.Success, result.ToString());
+        }
+
+        [TestMethod]
+        public async Task Complete_AuthnInstantASecondBeyondTheClockSkewAhead_IsRefusedAsInvalidResponseWithNoIdentity()
+        {
+            // Refused for any sign-in, with no rule: an AuthnInstant in the future is no authentication that happened.
+            await using SamlFlowHost host = await SamlFlowHost.StartAsync();
+            host.AlignClockToWholeSecond();
+
+            SamlAuthCompletionResult result = await host.SignInThroughServiceAsync(
+                customizeResponse: response => response.AuthenticationInstant = host.Clock.GetUtcNow() + ExternalSignInClockSkew.Allowance + TimeSpan.FromSeconds(1));
+
+            AssertRefused(result, SamlAuthFailureReason.InvalidResponse, attemptedIdentity: null);
+        }
+
+        [TestMethod]
+        public async Task Complete_AuthnInstantBeyondTheSkewAheadOfAnotherClass_IsRefusedAsInvalidResponseFirst()
+        {
+            // A malformed response is reported as one before any rule of the sign-in's.
+            await using SamlFlowHost host = await SamlFlowHost.StartAsync();
+
+            SamlAuthCompletionResult result = await host.SignInThroughServiceAsync(
+                request => request.AcceptedAuthnContextClassRefs = [MfaClass],
+                response => response.AuthenticationInstant = host.Clock.GetUtcNow().AddHours(1));
+
+            AssertRefused(result, SamlAuthFailureReason.InvalidResponse, attemptedIdentity: null);
         }
 
         [TestMethod]
@@ -458,6 +514,8 @@ namespace EasyReasy.Auth.Saml.Tests
             SamlAuthCompletionResult result = await host.ServiceCompleteAsync(browser, code, request.CallerBinding);
 
             Assert.IsTrue(result.Success, result.ToString());
+            // The sealed begin time, for an auditor to repeat the check from the record.
+            Assert.AreEqual(beganAt, result.BeganAt);
         }
 
         [TestMethod]

@@ -45,8 +45,8 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <param name="httpContext">The begin request, which the binding cookie is set on.</param>
         /// <returns>Where to send the browser, or null when the provider key is blank, not offered for sign-in by the
         /// handler, or resolves to no provider.</returns>
-        /// <exception cref="ArgumentException">The handler's settings are refused by
-        /// <see cref="IOpenIdConnectAuthService.BeginAsync"/>.</exception>
+        /// <exception cref="ArgumentException">The handler's redirect URI has no path segment equal to the provider key, or
+        /// its settings are refused by <see cref="IOpenIdConnectAuthService.BeginAsync"/>.</exception>
         public async Task<OpenIdConnectSignInBeginResponse?> BeginAsync(string? providerKey, string? loginHint, HttpContext httpContext)
         {
             if (string.IsNullOrWhiteSpace(providerKey))
@@ -60,11 +60,14 @@ namespace EasyReasy.Auth.OpenIdConnect
                 return null;
             }
 
+            RequireProviderKeySegment(settings.RedirectUri, providerKey);
+
             OpenIdConnectAuthBeginResult? begun = await _authService.BeginAsync(new OpenIdConnectAuthBeginRequest
             {
                 ProviderKey = providerKey,
                 RedirectUri = settings.RedirectUri,
                 CallerBinding = SignInCallerBinding,
+                ForceAuthentication = settings.ForceAuthentication,
                 Prompt = settings.Prompt,
                 LoginHint = OpenIdConnectLoginHint.FromBrowser(loginHint),
                 MaxAuthenticationAge = settings.MaxAuthenticationAge,
@@ -113,6 +116,36 @@ namespace EasyReasy.Auth.OpenIdConnect
             }
 
             return ExternalAuthResult.Succeeded(ProviderName, authResponse, completion.AttemptedIdentity.Value.ToString());
+        }
+
+        /// <summary>
+        /// Refuses a sign-in redirect URI whose path has no segment equal to the provider key. The browser chooses the
+        /// provider here, so every provider must answer at a redirect URI of its own: completion's redirect URI check is
+        /// then what tells a response from one provider apart from another's (the mix-up defence). A whole segment, so
+        /// key <c>a</c> never matches <c>/ab/</c>.
+        /// </summary>
+        /// <remarks>
+        /// Any segment, as the settled rule is: it catches a redirect URI copied from another provider, the mistake it is
+        /// for. A URI written with two providers' keys passes for both; the endpoint cannot list the application's
+        /// providers to refuse that, so the documentation asks for each provider's own key alone.
+        /// </remarks>
+        /// <exception cref="ArgumentException">The redirect URI is not an absolute https URL (or http on a loopback host),
+        /// or no path segment of it is the provider key.</exception>
+        private static void RequireProviderKeySegment(string redirectUri, string providerKey)
+        {
+            // The rule a provider's redirect URIs follow; a bare Uri.TryCreate would take a rooted path for a file URI on
+            // Linux and match its segments.
+            if (!SecureBrowserAddress.TryParse(redirectUri, out Uri? uri))
+            {
+                throw new ArgumentException($"The sign-in redirect URI '{redirectUri}' is not an absolute https URL (or http on a loopback host).", nameof(redirectUri));
+            }
+
+            if (!uri.AbsolutePath.Split('/').Any(segment => string.Equals(Uri.UnescapeDataString(segment), providerKey, StringComparison.Ordinal)))
+            {
+                throw new ArgumentException(
+                    $"The sign-in redirect URI '{redirectUri}' has no path segment equal to the provider key '{providerKey}'. Give every provider redirect URIs of its own, with its key as a path segment, so a response from one provider cannot be taken for another's.",
+                    nameof(redirectUri));
+            }
         }
 
         private static ExternalAuthResult Refuse(OpenIdConnectAuthFailureReason reason, string? attemptedSubject)

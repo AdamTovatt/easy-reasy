@@ -47,27 +47,21 @@ namespace EasyReasy.Auth
         /// <returns>The bytes, possibly none, or null when the stream holds more than the limit.</returns>
         public static async Task<ReadOnlyMemory<byte>?> ReadLimitedAsync(Stream body, int maxBytes, CancellationToken cancellationToken)
         {
-            byte[] buffer = new byte[maxBytes + 1];
-            int total = 0;
-            while (total < buffer.Length)
+            // Grown as the body arrives, so a large limit costs only what a body uses.
+            using MemoryStream copy = new MemoryStream();
+            byte[] buffer = new byte[Math.Min(maxBytes + 1, 16 * 1024)];
+            int read;
+            while ((read = await body.ReadAsync(buffer, cancellationToken)) > 0)
             {
-                int read = await body.ReadAsync(buffer.AsMemory(total, buffer.Length - total), cancellationToken);
-                if (read == 0)
+                if (copy.Length + read > maxBytes)
                 {
-                    break;
+                    return null;
                 }
 
-                total += read;
+                copy.Write(buffer, 0, read);
             }
 
-            // Two statements, not a conditional: in "total > maxBytes ? null : buffer.AsMemory(...)" the null converts to
-            // an empty Memory<byte> through the array conversion, and an oversized body would read as no body.
-            if (total > maxBytes)
-            {
-                return null;
-            }
-
-            return new ReadOnlyMemory<byte>(buffer, 0, total);
+            return new ReadOnlyMemory<byte>(copy.GetBuffer(), 0, (int)copy.Length);
         }
 
         /// <summary>

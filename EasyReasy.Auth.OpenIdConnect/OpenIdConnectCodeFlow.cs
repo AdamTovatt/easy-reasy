@@ -16,14 +16,19 @@ namespace EasyReasy.Auth.OpenIdConnect
     /// <remarks>
     /// Stateless: Begin seals everything completion needs (the PKCE verifier, the nonce, the provider, the rules) in an
     /// encrypted <c>state</c> and binds it to the browser with a cookie that completion clears, and the provider refuses
-    /// a code redeemed before. Build one per state key and keep it for the application's lifetime: it caches each
+    /// a code redeemed before. So a code completes once, but a Begin is not single-use: while its state lives, a browser
+    /// that keeps the cookie can complete it again with a fresh code from the provider, with the same nonce and caller
+    /// binding. A caller that counts each completion as an act makes the act single-use itself, keyed by either. Build
+    /// one per state key and keep it for the application's lifetime: it caches each
     /// provider's discovery document and keys.
     /// </remarks>
     public sealed class OpenIdConnectCodeFlow
     {
         /// <summary>
         /// The name of the <see cref="HttpClient"/> the flow calls providers with (discovery documents, key sets and token
-        /// endpoints). Configure it with <c>services.AddHttpClient(name)</c> to add a proxy or a timeout.
+        /// endpoints), registered by
+        /// <see cref="OpenIdConnectAuthServiceCollectionExtensions.AddOpenIdConnectProviderHttpClient"/> not to follow
+        /// redirects. Configure it with <c>services.AddHttpClient(name)</c> to add a proxy or a timeout.
         /// </summary>
         public const string HttpClientName = "EasyReasy.Auth.OpenIdConnect";
 
@@ -128,9 +133,6 @@ namespace EasyReasy.Auth.OpenIdConnect
             string nonce = request.Nonce ?? SecureToken.Generate();
             // max_age is whole seconds, so a fraction is dropped: the provider and completion then apply the same limit.
             long? maxAgeSeconds = request.MaxAuthenticationAge is TimeSpan maxAge ? (long)maxAge.TotalSeconds : null;
-            // Decided once: completion checks a forced login's auth_time, so Begin must ask for it whenever it seals one.
-            bool forcesLogin = request.Prompt == OpenIdConnectPrompt.Login;
-
             FlowBinding binding = BindingCookie.Issue(httpContext, _stateLifetime);
             DateTimeOffset now = _timeProvider.GetUtcNow();
 
@@ -147,7 +149,7 @@ namespace EasyReasy.Auth.OpenIdConnect
                 CallerBinding = request.CallerBinding,
                 ExpiresAtUnixSeconds = (now + _stateLifetime).ToUnixTimeSeconds(),
                 BeganAtUnixSeconds = now.ToUnixTimeSeconds(),
-                ForcesLogin = forcesLogin,
+                ForcesAuthentication = request.ForceAuthentication,
                 MaxAuthenticationAgeSeconds = maxAgeSeconds,
                 AcceptedAcrValues = request.AcceptedAcrValues?.ToList(),
                 AcceptedAmrValues = request.AcceptedAmrValues?.ToList(),
@@ -170,9 +172,9 @@ namespace EasyReasy.Auth.OpenIdConnect
                 ["code_challenge_method"] = "S256",
             };
 
-            if (request.Prompt is OpenIdConnectPrompt prompt)
+            if (CreatePrompt(request) is string prompt)
             {
-                parameters["prompt"] = ToParameterValue(prompt);
+                parameters["prompt"] = prompt;
             }
 
             if (request.LoginHint != null)
@@ -185,7 +187,8 @@ namespace EasyReasy.Auth.OpenIdConnect
                 parameters["max_age"] = seconds.ToString(CultureInfo.InvariantCulture);
             }
 
-            if (CreateClaimsRequest(request, asksForAuthTime: maxAgeSeconds != null || forcesLogin) is string claims)
+            // Completion checks auth_time against a max age and a forced authentication, so Begin asks for it with either.
+            if (CreateClaimsRequest(request, asksForAuthTime: maxAgeSeconds != null || request.ForceAuthentication) is string claims)
             {
                 parameters["claims"] = claims;
             }
@@ -212,8 +215,11 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// unsuccessful status other than 400 or 401 (a server error, or a 429 throttle). An outage is not a refusal, so it
         /// is not reported as one.</exception>
         /// <exception cref="InvalidOperationException">The provider's discovery document or keys could not be retrieved
-        /// or are not ones it may use, or its token endpoint refused the client itself (an error
-        /// other than <c>invalid_grant</c> or <c>invalid_request</c>, such as <c>invalid_client</c>).</exception>
+        /// or are not ones it may use, its token endpoint refused the client itself (an error other than
+        /// <c>invalid_grant</c> or <c>invalid_request</c>, such as <c>invalid_client</c>), or its token response was
+        /// longer than 1 MiB.</exception>
+        /// <exception cref="TaskCanceledException">The token endpoint did not answer in full within the
+        /// <see cref="HttpClientName"/> client's timeout.</exception>
         public async Task<OpenIdConnectCodeFlowResult> CompleteAsync(
             OpenIdConnectAuthorizationResponse response,
             string expectedCallerBinding,
@@ -233,7 +239,8 @@ namespace EasyReasy.Auth.OpenIdConnect
             }
 
             // Read the binding before clearing it, and clear it whatever happens next: the code is single-use, so a flow
-            // that reached completion cannot be completed again.
+            // that reached completion has nothing more to complete with. A browser that keeps the cookie can still fetch a
+            // fresh code under the same state; a completion is not single-use (see the remarks).
             FlowBinding binding = new FlowBinding(flow.FlowId, flow.BindingCookieHash);
             FlowBindingCookieCheck bindingCheck = BindingCookie.Check(httpContext, binding);
             BindingCookie.Clear(httpContext, binding);
@@ -308,27 +315,36 @@ namespace EasyReasy.Auth.OpenIdConnect
                 return OpenIdConnectCodeFlowResult.Failed(validation.FailureReason.Value);
             }
 
+            OpenIdConnectAuthFailureReason? freshnessRefusal = ToRefusal(ReadFreshness(flow).Check(validation.UserInfo.AuthenticationTime, _timeProvider));
+            // An auth_time ahead of the clock is no sign-in that happened: a malformed token, filed with its other
+            // malformed times, with no account.
+            if (freshnessRefusal == OpenIdConnectAuthFailureReason.InvalidToken)
+            {
+                return OpenIdConnectCodeFlowResult.Failed(OpenIdConnectAuthFailureReason.InvalidToken);
+            }
+
             if (response.Issuer != null && isTemplate && !string.Equals(response.Issuer, validation.UserInfo.Identity.Issuer, StringComparison.Ordinal))
             {
                 return OpenIdConnectCodeFlowResult.Failed(OpenIdConnectAuthFailureReason.IssuerParameterMismatch);
             }
 
-            OpenIdConnectAuthFailureReason? refusal = CheckFlowRules(validation.UserInfo, flow);
+            // Freshness last, so a token that is both stale and of the wrong kind is reported for its kind, as Microsoft's
+            // authentication context always was.
+            OpenIdConnectAuthFailureReason? refusal = CheckFlowRules(validation.UserInfo, flow) ?? freshnessRefusal;
             if (refusal is OpenIdConnectAuthFailureReason refusalReason)
             {
                 return OpenIdConnectCodeFlowResult.Refused(refusalReason, validation.UserInfo);
             }
 
-            return OpenIdConnectCodeFlowResult.Succeeded(validation.UserInfo, idToken, validation.SigningKey);
+            return OpenIdConnectCodeFlowResult.Succeeded(validation.UserInfo, idToken, validation.SigningKey, DateTimeOffset.FromUnixTimeSeconds(flow.BeganAtUnixSeconds));
         }
 
         /// <summary>
-        /// The rules a genuine token must also meet, the first broken one reported: the flow's expected identity, its
-        /// accepted <c>acr</c> and <c>amr</c> values, its required claim values, and last its max authentication age and
-        /// its forced login, so a token that is both stale and of the wrong kind is reported for its kind, as Microsoft's
-        /// authentication context always was.
+        /// The account and claim rules a genuine token must also meet, the first broken one reported: the flow's expected
+        /// identity, its accepted <c>acr</c> and <c>amr</c> values, and its required claim values. Its freshness is
+        /// <see cref="ExternalSignInFreshness"/>'s.
         /// </summary>
-        private OpenIdConnectAuthFailureReason? CheckFlowRules(OpenIdConnectUserInfo userInfo, OpenIdConnectState flow)
+        private static OpenIdConnectAuthFailureReason? CheckFlowRules(OpenIdConnectUserInfo userInfo, OpenIdConnectState flow)
         {
             // The whole identity: with a multi-tenant provider the issuer names the tenant, so it is part of the account.
             if (flow.ExpectedIdentity is OpenIdConnectIdentity expected && userInfo.Identity != expected)
@@ -377,36 +393,37 @@ namespace EasyReasy.Auth.OpenIdConnect
                 }
             }
 
-            if (flow.MaxAuthenticationAgeSeconds is long maxAgeSeconds)
-            {
-                if (userInfo.AuthenticationTime is not DateTimeOffset authenticationTime)
-                {
-                    return OpenIdConnectAuthFailureReason.MissingAuthTime;
-                }
-
-                if (_timeProvider.GetUtcNow() - authenticationTime > TimeSpan.FromSeconds(maxAgeSeconds))
-                {
-                    return OpenIdConnectAuthFailureReason.StaleAuthTime;
-                }
-            }
-
-            // prompt=login travels in the browser's address bar, where it can be removed, and a provider may not honour
-            // it. The authentication time is the provider's signed word, so only it shows credentials were entered after
-            // this flow began.
-            if (flow.ForcesLogin)
-            {
-                if (userInfo.AuthenticationTime is not DateTimeOffset authenticationTime)
-                {
-                    return OpenIdConnectAuthFailureReason.ForcedLoginMissingAuthTime;
-                }
-
-                if (authenticationTime < DateTimeOffset.FromUnixTimeSeconds(flow.BeganAtUnixSeconds) - OpenIdConnectClockSkew.Allowance)
-                {
-                    return OpenIdConnectAuthFailureReason.ForcedLoginBeforeBegin;
-                }
-            }
-
             return null;
+        }
+
+        /// <summary>
+        /// The refusal for a freshness failure, or null for none.
+        /// </summary>
+        private static OpenIdConnectAuthFailureReason? ToRefusal(ExternalSignInFreshnessFailure? freshness)
+        {
+            return freshness switch
+            {
+                null => null,
+                ExternalSignInFreshnessFailure.AheadOfClock => OpenIdConnectAuthFailureReason.InvalidToken,
+                ExternalSignInFreshnessFailure.MissingForMaxAge => OpenIdConnectAuthFailureReason.MissingAuthTime,
+                ExternalSignInFreshnessFailure.Stale => OpenIdConnectAuthFailureReason.StaleAuthTime,
+                ExternalSignInFreshnessFailure.MissingForForcedAuthentication => OpenIdConnectAuthFailureReason.ForcedAuthenticationMissingAuthTime,
+                ExternalSignInFreshnessFailure.BeforeBegin => OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin,
+                _ => throw new ArgumentOutOfRangeException(nameof(freshness), freshness, "The freshness failure has no refusal."),
+            };
+        }
+
+        /// <summary>
+        /// The freshness rule the flow was begun with.
+        /// </summary>
+        private static ExternalSignInFreshness ReadFreshness(OpenIdConnectState flow)
+        {
+            return new ExternalSignInFreshness
+            {
+                BeganAt = DateTimeOffset.FromUnixTimeSeconds(flow.BeganAtUnixSeconds),
+                ForcesAuthentication = flow.ForcesAuthentication,
+                MaxAge = flow.MaxAuthenticationAgeSeconds is long maxAgeSeconds ? TimeSpan.FromSeconds(maxAgeSeconds) : null,
+            };
         }
 
         private static void ValidateBegin(OpenIdConnectProvider provider, OpenIdConnectAuthBeginRequest request)
@@ -426,6 +443,12 @@ namespace EasyReasy.Auth.OpenIdConnect
             if (request.Prompt is OpenIdConnectPrompt prompt && !Enum.IsDefined(prompt))
             {
                 errors.Add($"{nameof(OpenIdConnectAuthBeginRequest.Prompt)} {(int)prompt} is not an {nameof(OpenIdConnectPrompt)} member.");
+            }
+
+            // prompt=none allows no interaction, so it cannot carry login (OpenID Connect Core 3.1.2.1).
+            if (request.ForceAuthentication && request.Prompt == OpenIdConnectPrompt.None)
+            {
+                errors.Add($"{nameof(OpenIdConnectAuthBeginRequest.ForceAuthentication)} cannot be combined with {nameof(OpenIdConnectAuthBeginRequest.Prompt)} {nameof(OpenIdConnectPrompt.None)}, which allows no sign-in.");
             }
 
             if (request.Nonce != null && string.IsNullOrWhiteSpace(request.Nonce))
@@ -470,7 +493,7 @@ namespace EasyReasy.Auth.OpenIdConnect
 
         /// <summary>
         /// The OIDC <c>claims</c> request for the flow's rules: <c>auth_time</c> when a rule reads it (a max age or a
-        /// forced login), <c>acr</c> with the accepted values, <c>amr</c>, and each required claim with its value. Null
+        /// forced authentication), <c>acr</c> with the accepted values, <c>amr</c>, and each required claim with its value. Null
         /// when there is nothing to ask for.
         /// </summary>
         private static string? CreateClaimsRequest(OpenIdConnectAuthBeginRequest request, bool asksForAuthTime)
@@ -504,11 +527,30 @@ namespace EasyReasy.Auth.OpenIdConnect
             return idTokenClaims.Count == 0 ? null : new JsonObject { ["id_token"] = idTokenClaims }.ToJsonString();
         }
 
+        /// <summary>
+        /// The <c>prompt</c> to send: <c>login</c> for a forced authentication, then the request's prompt, space-separated
+        /// as OpenID Connect Core 3.1.2.1 allows. Null when there is neither.
+        /// </summary>
+        private static string? CreatePrompt(OpenIdConnectAuthBeginRequest request)
+        {
+            List<string> values = new List<string>();
+            if (request.ForceAuthentication)
+            {
+                values.Add("login");
+            }
+
+            if (request.Prompt is OpenIdConnectPrompt prompt)
+            {
+                values.Add(ToParameterValue(prompt));
+            }
+
+            return values.Count == 0 ? null : string.Join(' ', values);
+        }
+
         private static string ToParameterValue(OpenIdConnectPrompt prompt)
         {
             return prompt switch
             {
-                OpenIdConnectPrompt.Login => "login",
                 OpenIdConnectPrompt.None => "none",
                 OpenIdConnectPrompt.Consent => "consent",
                 OpenIdConnectPrompt.SelectAccount => "select_account",

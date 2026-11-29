@@ -222,6 +222,27 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
+        public async Task Complete_BrowserKeepingItsCookieWithAFreshCodeForTheSameState_CompletesAgainWithTheSameNonce()
+        {
+            // The documented property: a completion is not single-use. The flow keeps no record of completed states, so a
+            // browser that keeps its binding cookie and fetches a second code completes the same Begin again, and an
+            // application counting each completion as an act keys the act by the nonce or caller binding itself.
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            FakeBrowser browser = harness.CreateBrowser();
+            OpenIdConnectAuthBeginResult begun = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), browser);
+            FakeBrowser keptCookie = browser.Clone();
+
+            OpenIdConnectAuthCompletionResult first = await harness.CompleteAsync(
+                OpenIdConnectAuthHarness.CreateResponse(harness.Primary.IssueCode(begun.AuthorizationUrl), begun.State, SigningRedirectUri), browser);
+            OpenIdConnectAuthCompletionResult second = await harness.CompleteAsync(
+                OpenIdConnectAuthHarness.CreateResponse(harness.Primary.IssueCode(begun.AuthorizationUrl), begun.State, SigningRedirectUri), keptCookie);
+
+            Assert.IsTrue(first.Success, first.FailureReason?.ToString());
+            Assert.IsTrue(second.Success, second.FailureReason?.ToString());
+            Assert.AreEqual(first.UserInfo.Nonce, second.UserInfo.Nonce);
+        }
+
+        [TestMethod]
         public async Task Complete_TwoFlowsBegunInOneBrowser_BothComplete()
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
@@ -524,6 +545,57 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
+        public async Task Complete_TokenEndpointResponseAtTheSizeLimit_IsRead()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            // An object with no ID token, padded with whitespace to exactly the limit: read, and refused for its content.
+            harness.Primary.TokenEndpointSuccessBodyOverride = "{}" + new string(' ', OpenIdConnectResponseBody.MaxLength - 2);
+
+            OpenIdConnectAuthCompletionResult result = await harness.SignInAsync(OpenIdConnectAuthHarness.CreateRequest());
+
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.CodeRedemptionFailed, result.FailureReason);
+        }
+
+        [TestMethod]
+        public async Task Complete_TokenEndpointResponseOverTheSizeLimit_ThrowsInvalidOperation()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            harness.Primary.TokenEndpointSuccessBodyOverride = "{}" + new string(' ', OpenIdConnectResponseBody.MaxLength - 1);
+
+            InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => harness.SignInAsync(OpenIdConnectAuthHarness.CreateRequest()));
+
+            StringAssert.Contains(exception.Message, "longer than");
+        }
+
+        [TestMethod]
+        public async Task Complete_TokenEndpointErrorResponseOverTheSizeLimit_ThrowsInvalidOperation()
+        {
+            // The 400 a refused code gets is read for its error too, under the same limit.
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            harness.Primary.TokenEndpointStatusOverride = HttpStatusCode.BadRequest;
+            harness.Primary.TokenEndpointErrorOverride = new string('x', OpenIdConnectResponseBody.MaxLength);
+
+            InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => harness.SignInAsync(OpenIdConnectAuthHarness.CreateRequest()));
+
+            StringAssert.Contains(exception.Message, "longer than");
+        }
+
+        [TestMethod]
+        [DataRow(HttpStatusCode.Found)]
+        [DataRow(HttpStatusCode.TemporaryRedirect)]
+        [DataRow(HttpStatusCode.PermanentRedirect)]
+        public async Task Complete_TokenEndpointAnsweringWithARedirect_ThrowsHttpRequestException(HttpStatusCode status)
+        {
+            // Not followed: the code and the client secret go to the token endpoint the discovery document named, or nowhere.
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            harness.Primary.TokenEndpointStatusOverride = status;
+
+            HttpRequestException exception = await Assert.ThrowsExceptionAsync<HttpRequestException>(() => harness.SignInAsync(OpenIdConnectAuthHarness.CreateRequest()));
+
+            Assert.AreEqual(status, exception.StatusCode);
+        }
+
+        [TestMethod]
         public async Task Complete_TokenFromAnotherIssuer_IsRefusedAsInvalidIssuer()
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
@@ -695,6 +767,34 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
+        [DataRow(120, true, DisplayName = "the clock skew ahead")]
+        [DataRow(121, false, DisplayName = "a second beyond the clock skew ahead")]
+        public async Task Complete_AuthTimeAheadOfTheClock_IsRefusedAsInvalidTokenBeyondTheSkew(int secondsAhead, bool completes)
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            long ahead = harness.Clock.GetUtcNow().ToUnixTimeSeconds() + secondsAhead;
+
+            OpenIdConnectAuthCompletionResult result = await harness.SignInAsync(OpenIdConnectAuthHarness.CreateRequest(), token => token.Claims["auth_time"] = ahead);
+
+            Assert.AreEqual(completes ? null : OpenIdConnectAuthFailureReason.InvalidToken, result.FailureReason);
+            // A malformed token names no account.
+            Assert.AreEqual(completes, result.AttemptedIdentity != null);
+        }
+
+        [TestMethod]
+        public async Task Complete_AuthTimeBeyondTheSkewAheadAndAnAcrNotAccepted_IsRefusedAsInvalidTokenFirst()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            long ahead = (harness.Clock.GetUtcNow() + ExternalSignInClockSkew.Allowance + TimeSpan.FromSeconds(1)).ToUnixTimeSeconds();
+
+            OpenIdConnectAuthCompletionResult result = await harness.SignInAsync(
+                OpenIdConnectAuthHarness.CreateRequest(acceptedAcrValues: ["urn:not-the-token's"]),
+                token => token.Claims["auth_time"] = ahead);
+
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.InvalidToken, result.FailureReason);
+        }
+
+        [TestMethod]
         public async Task Complete_DiscoveryNamingAnHttpKeySet_RefusesToFetchItAndThrows()
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
@@ -845,73 +945,75 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
-        public async Task Complete_PromptLoginAndAnAuthTimeFromBeforeTheFlowBeganWithinTheMaxAge_IsRefusedAsForcedLoginBeforeBegin()
+        public async Task Complete_ForcedAuthenticationAndAnAuthTimeFromBeforeTheFlowBeganWithinTheMaxAge_IsRefusedAsBeforeBegin()
         {
-            // The re-check prompt=login with a five minute max age, answered from an authentication four minutes old: the
-            // max age holds, and only the time the flow began shows no credentials were entered for it.
+            // The re-check, a forced authentication with a five minute max age, answered from an authentication four
+            // minutes old: the max age holds, and only the time the flow began shows no credentials were entered for it.
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
             long beforeTheFlowBegan = harness.Clock.GetUtcNow().AddMinutes(-4).ToUnixTimeSeconds();
 
             OpenIdConnectAuthCompletionResult result = await harness.SignInAsync(
-                OpenIdConnectAuthHarness.CreateRequest(prompt: OpenIdConnectPrompt.Login, maxAuthenticationAge: TimeSpan.FromMinutes(5)),
+                OpenIdConnectAuthHarness.CreateRequest(forceAuthentication: true, maxAuthenticationAge: TimeSpan.FromMinutes(5)),
                 token => token.Claims["auth_time"] = beforeTheFlowBegan);
 
-            Assert.AreEqual(OpenIdConnectAuthFailureReason.ForcedLoginBeforeBegin, result.FailureReason);
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin, result.FailureReason);
             Assert.AreEqual(new OpenIdConnectIdentity(harness.Primary.Issuer, FakeOpenIdConnectIssuer.Subject), result.AttemptedIdentity);
         }
 
         [TestMethod]
-        public async Task Complete_PromptLoginWithoutAMaxAgeAndAnAuthTimeFromBeforeTheFlowBegan_IsRefusedAsForcedLoginBeforeBegin()
+        public async Task Complete_ForcedAuthenticationWithoutAMaxAgeAndAnAuthTimeFromBeforeTheFlowBegan_IsRefusedAsBeforeBegin()
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
             long anHourAgo = harness.Clock.GetUtcNow().AddHours(-1).ToUnixTimeSeconds();
 
             OpenIdConnectAuthCompletionResult result = await harness.SignInAsync(
-                OpenIdConnectAuthHarness.CreateRequest(prompt: OpenIdConnectPrompt.Login), token => token.Claims["auth_time"] = anHourAgo);
+                OpenIdConnectAuthHarness.CreateRequest(forceAuthentication: true), token => token.Claims["auth_time"] = anHourAgo);
 
-            Assert.AreEqual(OpenIdConnectAuthFailureReason.ForcedLoginBeforeBegin, result.FailureReason);
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin, result.FailureReason);
         }
 
         [TestMethod]
-        public async Task Complete_PromptLoginAndNoAuthTime_IsRefusedAsForcedLoginMissingAuthTime()
+        public async Task Complete_ForcedAuthenticationAndNoAuthTime_IsRefusedAsMissingAuthTime()
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
 
             OpenIdConnectAuthCompletionResult result = await harness.SignInAsync(
-                OpenIdConnectAuthHarness.CreateRequest(prompt: OpenIdConnectPrompt.Login), token => token.Claims.Remove("auth_time"));
+                OpenIdConnectAuthHarness.CreateRequest(forceAuthentication: true), token => token.Claims.Remove("auth_time"));
 
-            Assert.AreEqual(OpenIdConnectAuthFailureReason.ForcedLoginMissingAuthTime, result.FailureReason);
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.ForcedAuthenticationMissingAuthTime, result.FailureReason);
         }
 
         [TestMethod]
         [DataRow(-120, true, DisplayName = "the clock skew before the flow began")]
         [DataRow(-121, false, DisplayName = "a second beyond the clock skew")]
-        public async Task Complete_PromptLoginAndAnAuthTimeAroundTheClockSkewBeforeBegin_AllowsTheSkewOnly(int secondsFromBegin, bool completes)
+        public async Task Complete_ForcedAuthenticationAndAnAuthTimeAroundTheClockSkewBeforeBegin_AllowsTheSkewOnly(int secondsFromBegin, bool completes)
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
             long authenticatedAt = harness.Clock.GetUtcNow().ToUnixTimeSeconds() + secondsFromBegin;
 
             OpenIdConnectAuthCompletionResult result = await harness.SignInAsync(
-                OpenIdConnectAuthHarness.CreateRequest(prompt: OpenIdConnectPrompt.Login), token => token.Claims["auth_time"] = authenticatedAt);
+                OpenIdConnectAuthHarness.CreateRequest(forceAuthentication: true), token => token.Claims["auth_time"] = authenticatedAt);
 
-            Assert.AreEqual(completes ? null : OpenIdConnectAuthFailureReason.ForcedLoginBeforeBegin, result.FailureReason);
+            Assert.AreEqual(completes ? null : OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin, result.FailureReason);
         }
 
         [TestMethod]
-        public async Task Complete_PromptLoginAndAnAuthTimeAfterBeginButMinutesBeforeCompletion_Completes()
+        public async Task Complete_ForcedAuthenticationAndAnAuthTimeAfterBeginButMinutesBeforeCompletion_Completes()
         {
             // Measured from the time the flow began, not from completion: a person who takes four minutes over the
             // provider's sign-in page passes.
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
             FakeBrowser browser = harness.CreateBrowser();
             long beganAt = harness.Clock.GetUtcNow().ToUnixTimeSeconds();
-            OpenIdConnectAuthBeginResult begun = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(prompt: OpenIdConnectPrompt.Login), browser);
+            OpenIdConnectAuthBeginResult begun = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(forceAuthentication: true), browser);
             harness.Clock.Advance(TimeSpan.FromMinutes(5));
 
             string code = harness.Primary.IssueCode(begun.AuthorizationUrl, token => token.Claims["auth_time"] = beganAt + 60);
             OpenIdConnectAuthCompletionResult result = await harness.CompleteAsync(OpenIdConnectAuthHarness.CreateResponse(code, begun.State, SigningRedirectUri), browser);
 
             Assert.IsTrue(result.Success, result.FailureReason?.ToString());
+            // The sealed begin time, for an auditor to repeat the check from the record.
+            Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(beganAt), result.BeganAt);
         }
 
         [TestMethod]
@@ -919,7 +1021,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         [DataRow(OpenIdConnectPrompt.None)]
         [DataRow(OpenIdConnectPrompt.Consent)]
         [DataRow(OpenIdConnectPrompt.SelectAccount)]
-        public async Task Complete_PromptOtherThanLoginAndAnAuthTimeFromBeforeTheFlowBegan_Completes(OpenIdConnectPrompt? prompt)
+        public async Task Complete_PromptWithoutForcedAuthenticationAndAnAuthTimeFromBeforeTheFlowBegan_Completes(OpenIdConnectPrompt? prompt)
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
             long anHourAgo = harness.Clock.GetUtcNow().AddHours(-1).ToUnixTimeSeconds();
@@ -931,25 +1033,25 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
-        public async Task Complete_PromptLoginAndAMaxAgeAndNoAuthTime_IsRefusedForTheMaxAgeFirst()
+        public async Task Complete_ForcedAuthenticationAndAMaxAgeAndNoAuthTime_IsRefusedForTheMaxAgeFirst()
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
 
             OpenIdConnectAuthCompletionResult result = await harness.SignInAsync(
-                OpenIdConnectAuthHarness.CreateRequest(prompt: OpenIdConnectPrompt.Login, maxAuthenticationAge: TimeSpan.FromMinutes(5)),
+                OpenIdConnectAuthHarness.CreateRequest(forceAuthentication: true, maxAuthenticationAge: TimeSpan.FromMinutes(5)),
                 token => token.Claims.Remove("auth_time"));
 
             Assert.AreEqual(OpenIdConnectAuthFailureReason.MissingAuthTime, result.FailureReason);
         }
 
         [TestMethod]
-        public async Task Complete_PromptLoginAndAnAuthTimeOlderThanTheMaxAge_IsRefusedForTheMaxAgeFirst()
+        public async Task Complete_ForcedAuthenticationAndAnAuthTimeOlderThanTheMaxAge_IsRefusedForTheMaxAgeFirst()
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
             long anHourAgo = harness.Clock.GetUtcNow().AddHours(-1).ToUnixTimeSeconds();
 
             OpenIdConnectAuthCompletionResult result = await harness.SignInAsync(
-                OpenIdConnectAuthHarness.CreateRequest(prompt: OpenIdConnectPrompt.Login, maxAuthenticationAge: TimeSpan.FromMinutes(5)),
+                OpenIdConnectAuthHarness.CreateRequest(forceAuthentication: true, maxAuthenticationAge: TimeSpan.FromMinutes(5)),
                 token => token.Claims["auth_time"] = anHourAgo);
 
             Assert.AreEqual(OpenIdConnectAuthFailureReason.StaleAuthTime, result.FailureReason);
@@ -1212,7 +1314,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
 
             Assert.AreEqual(
                 $"OpenIdConnectAuthCompletionResult {{ Success = true, AttemptedIdentity = {identity}, IdToken = [REDACTED] }}",
-                OpenIdConnectAuthCompletionResult.Succeeded(userInfo, "header.payload.signature", "{}").ToString());
+                OpenIdConnectAuthCompletionResult.Succeeded(userInfo, "header.payload.signature", "{}", DateTimeOffset.UnixEpoch).ToString());
             Assert.AreEqual(
                 $"OpenIdConnectAuthCompletionResult {{ Success = false, FailureReason = StaleAuthTime, AttemptedIdentity = {identity} }}",
                 OpenIdConnectAuthCompletionResult.Refused(OpenIdConnectAuthFailureReason.StaleAuthTime, identity).ToString());

@@ -68,7 +68,8 @@ namespace EasyReasy.Auth
                     UseProxy = false,
                     ConnectTimeout = MetadataDocumentFetchTimeout,
                     ConnectCallback = PublicNetworkAddress.ConnectAsync,
-                });
+                })
+                .FollowNoRedirects();
             services.AddSingleton<OAuthClientMetadataDocumentFetcher>();
 
             services.AddScoped<OAuthClientDirectory>();

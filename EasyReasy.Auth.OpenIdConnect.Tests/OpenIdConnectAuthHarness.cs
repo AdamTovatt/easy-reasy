@@ -138,7 +138,8 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
                 provider.RedirectUris,
                 provider.ClientAuthentication,
                 signingAlgorithms ?? provider.SigningAlgorithms,
-                scope ?? provider.Scope);
+                scope ?? provider.Scope,
+                provider.AllowsLoopbackHttp);
         }
 
         /// <summary>
@@ -165,6 +166,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         public static OpenIdConnectAuthBeginRequest CreateRequest(
             string providerKey = PrimaryKey,
             string? redirectUri = null,
+            bool forceAuthentication = false,
             OpenIdConnectPrompt? prompt = null,
             string? nonce = null,
             string? loginHint = null,
@@ -179,6 +181,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
                 ProviderKey = providerKey,
                 RedirectUri = redirectUri ?? SigningRedirectUri(providerKey),
                 CallerBinding = CallerBinding,
+                ForceAuthentication = forceAuthentication,
                 Prompt = prompt,
                 Nonce = nonce,
                 LoginHint = loginHint,

@@ -15,18 +15,20 @@ namespace EasyReasy.Auth.OpenIdConnect
             OpenIdConnectAuthFailureReason? failureReason,
             OpenIdConnectUserInfo? userInfo,
             string? idToken,
-            string? idTokenSigningKey)
+            string? idTokenSigningKey,
+            DateTimeOffset? beganAt)
         {
             FailureReason = failureReason;
             UserInfo = userInfo;
             IdToken = idToken;
             IdTokenSigningKey = idTokenSigningKey;
+            BeganAt = beganAt;
         }
 
         /// <summary>
         /// Whether every check passed.
         /// </summary>
-        [MemberNotNullWhen(true, nameof(UserInfo), nameof(IdToken), nameof(IdTokenSigningKey))]
+        [MemberNotNullWhen(true, nameof(UserInfo), nameof(IdToken), nameof(IdTokenSigningKey), nameof(BeganAt))]
         [MemberNotNullWhen(false, nameof(FailureReason))]
         public bool Success => FailureReason == null;
 
@@ -58,19 +60,25 @@ namespace EasyReasy.Auth.OpenIdConnect
         [JsonIgnore]
         public string? IdTokenSigningKey { get; }
 
-        internal static OpenIdConnectCodeFlowResult Succeeded(OpenIdConnectUserInfo userInfo, string idToken, string idTokenSigningKey)
+        /// <summary>
+        /// When the flow's Begin ran, as sealed in its state. Only populated when <see cref="Success"/> is true. See
+        /// <see cref="OpenIdConnectAuthCompletionResult.BeganAt"/>.
+        /// </summary>
+        public DateTimeOffset? BeganAt { get; }
+
+        internal static OpenIdConnectCodeFlowResult Succeeded(OpenIdConnectUserInfo userInfo, string idToken, string idTokenSigningKey, DateTimeOffset beganAt)
         {
-            return new OpenIdConnectCodeFlowResult(null, userInfo, idToken, idTokenSigningKey);
+            return new OpenIdConnectCodeFlowResult(null, userInfo, idToken, idTokenSigningKey, beganAt);
         }
 
         internal static OpenIdConnectCodeFlowResult Refused(OpenIdConnectAuthFailureReason reason, OpenIdConnectUserInfo userInfo)
         {
-            return new OpenIdConnectCodeFlowResult(reason, userInfo, null, null);
+            return new OpenIdConnectCodeFlowResult(reason, userInfo, null, null, null);
         }
 
         internal static OpenIdConnectCodeFlowResult Failed(OpenIdConnectAuthFailureReason reason)
         {
-            return new OpenIdConnectCodeFlowResult(reason, null, null, null);
+            return new OpenIdConnectCodeFlowResult(reason, null, null, null, null);
         }
 
         /// <summary>

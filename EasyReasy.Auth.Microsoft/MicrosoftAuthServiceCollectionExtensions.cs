@@ -52,7 +52,7 @@ namespace EasyReasy.Auth.Microsoft
             IReadOnlySet<Guid> allowedTenantIds = (options.AllowedTenantIds ?? []).ToHashSet();
 
             services.TryAddSingleton(TimeProvider.System);
-            services.AddHttpClient(OpenIdConnectCodeFlow.HttpClientName);
+            services.AddOpenIdConnectProviderHttpClient();
             services.AddKeyedSingleton(MicrosoftFlowKey, (serviceProvider, _) => new OpenIdConnectCodeFlow(
                 flowOptions,
                 serviceProvider.GetRequiredService<IHttpClientFactory>(),
@@ -72,12 +72,6 @@ namespace EasyReasy.Auth.Microsoft
         private static MicrosoftProviderResolver CreateValidatedResolver(MicrosoftAuthOptions options, OpenIdConnectAuthOptions flowOptions)
         {
             List<string> errors = flowOptions.FindProblems().ToList();
-            errors.AddRange(MicrosoftProviderResolver.FindProblems(options.ClientId, options.ClientSecret, options.RedirectUris));
-
-            if (options.AllowedTenantIds?.Contains(MicrosoftAuthority.PersonalAccountsTenantId) == true)
-            {
-                errors.Add($"{nameof(MicrosoftAuthOptions.AllowedTenantIds)} holds the personal Microsoft accounts tenant, whose accounts are always refused.");
-            }
 
             MicrosoftAuthority? authority = null;
             try
@@ -87,6 +81,16 @@ namespace EasyReasy.Auth.Microsoft
             catch (ArgumentException)
             {
                 errors.Add($"{nameof(MicrosoftAuthOptions.AuthorityBaseUrl)} '{options.AuthorityBaseUrl}' must be an absolute https URL (or http on a loopback host) without a query or fragment.");
+            }
+
+            // The app registration's values are checked even with an unusable authority, against the default one, so
+            // every problem is reported at once: with loopback http allowed, the authority adds no provider problem.
+            errors.AddRange(MicrosoftProviderResolver.FindProblems(
+                authority ?? new MicrosoftAuthority(MicrosoftAuthOptions.DefaultAuthorityBaseUrl), options.ClientId, options.ClientSecret, options.RedirectUris));
+
+            if (options.AllowedTenantIds?.Contains(MicrosoftAuthority.PersonalAccountsTenantId) == true)
+            {
+                errors.Add($"{nameof(MicrosoftAuthOptions.AllowedTenantIds)} holds the personal Microsoft accounts tenant, whose accounts are always refused.");
             }
 
             if (errors.Count > 0 || authority == null)

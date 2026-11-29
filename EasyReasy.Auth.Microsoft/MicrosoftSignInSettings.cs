@@ -21,8 +21,13 @@ namespace EasyReasy.Auth.Microsoft
         public Guid? TenantId { get; init; }
 
         /// <summary>
-        /// The <c>prompt</c> to send, or null to send none. <see cref="OpenIdConnectPrompt.Login"/> is checked at
-        /// completion; see <see cref="MicrosoftAuthBeginRequest.Prompt"/>.
+        /// Whether the person must enter their credentials for this sign-in, checked at completion. See
+        /// <see cref="MicrosoftAuthBeginRequest.ForceAuthentication"/>.
+        /// </summary>
+        public bool ForceAuthentication { get; init; }
+
+        /// <summary>
+        /// The <c>prompt</c> to send beside a <see cref="ForceAuthentication"/>, or null to send none.
         /// </summary>
         public OpenIdConnectPrompt? Prompt { get; init; }
 
