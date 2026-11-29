@@ -53,7 +53,7 @@ namespace EasyReasy.Auth.OpenIdConnect
             IReadOnlyList<string> signingAlgorithmCopy = signingAlgorithms?.ToList() ?? [SecurityAlgorithms.RsaSha256];
 
             ArgumentProblems.ThrowIfAny(
-                FindProblems(issuer, clientId, clientSecret, redirectUriCopy, clientAuthentication, signingAlgorithmCopy, scope, allowLoopbackHttp),
+                [.. FindIssuerProblems(issuer, allowLoopbackHttp), .. FindClientProblems(clientId, clientSecret, redirectUriCopy, clientAuthentication, signingAlgorithmCopy, scope)],
                 nameof(OpenIdConnectProvider));
 
             Issuer = issuer;
@@ -116,42 +116,53 @@ namespace EasyReasy.Auth.OpenIdConnect
         public string Scope { get; }
 
         /// <summary>
-        /// Every rule the values break, one line each: exactly what the constructor throws for, so an application can
-        /// check its stored providers ahead of time, and a package that builds providers from its own options can report
-        /// these with its other problems at startup.
+        /// Every rule the issuer breaks for a provider, one line each: what the constructor throws for about its
+        /// <c>issuer</c> and <c>allowLoopbackHttp</c>. With <see cref="FindClientProblems"/>, exactly what the constructor
+        /// throws for.
         /// </summary>
         /// <param name="issuer">The issuer, usually <see cref="OpenIdConnectIssuer.Fixed"/>.</param>
-        /// <param name="clientId">The client id.</param>
-        /// <param name="clientSecret">The client secret.</param>
-        /// <param name="redirectUris">The redirect URIs.</param>
-        /// <param name="clientAuthentication">How the client secret is sent.</param>
-        /// <param name="signingAlgorithms">The signing algorithms, or null for RS256 alone.</param>
-        /// <param name="scope">The scopes.</param>
         /// <param name="allowLoopbackHttp">Whether the issuer may be plain http on a loopback host.</param>
         /// <returns>The problems, empty when there are none.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="issuer"/> is null.</exception>
-        public static IReadOnlyList<string> FindProblems(
-            OpenIdConnectIssuer issuer,
-            string clientId,
-            string clientSecret,
-            IReadOnlyList<string> redirectUris,
-            OpenIdConnectClientAuthentication clientAuthentication = OpenIdConnectClientAuthentication.ClientSecretBasic,
-            IReadOnlyList<string>? signingAlgorithms = null,
-            string scope = DefaultScope,
-            bool allowLoopbackHttp = false)
+        public static IReadOnlyList<string> FindIssuerProblems(OpenIdConnectIssuer issuer, bool allowLoopbackHttp = false)
         {
             ArgumentNullException.ThrowIfNull(issuer);
-            redirectUris ??= [];
-            signingAlgorithms ??= [SecurityAlgorithms.RsaSha256];
-            List<string> problems = new List<string>();
 
             // The issuer's own rule lets a loopback host speak plain http, so a test provider can be built; a provider
             // allows it only when told to, so an issuer taken from runtime data never points the server at this
             // machine's own plain-http services.
             if (!allowLoopbackHttp && new Uri(issuer.MetadataAddress).Scheme == Uri.UriSchemeHttp)
             {
-                problems.Add($"The issuer's discovery address '{issuer.MetadataAddress}' is plain http, which a provider allows only with {nameof(allowLoopbackHttp)} set, for a test or local development provider.");
+                return [$"The issuer's discovery address '{issuer.MetadataAddress}' is plain http, which a provider allows only with {nameof(allowLoopbackHttp)} set, for a test or local development provider."];
             }
+
+            return [];
+        }
+
+        /// <summary>
+        /// Every rule the client registered at the provider breaks, one line each: what the constructor throws for about
+        /// the values other than the issuer. With <see cref="FindIssuerProblems"/>, exactly what the constructor throws
+        /// for, so an application can check its stored providers ahead of time, and a package that builds providers from
+        /// its own options can report these with its other problems at startup, whether or not it has a usable issuer.
+        /// </summary>
+        /// <param name="clientId">The client id.</param>
+        /// <param name="clientSecret">The client secret.</param>
+        /// <param name="redirectUris">The redirect URIs.</param>
+        /// <param name="clientAuthentication">How the client secret is sent.</param>
+        /// <param name="signingAlgorithms">The signing algorithms, or null for RS256 alone.</param>
+        /// <param name="scope">The scopes.</param>
+        /// <returns>The problems, empty when there are none.</returns>
+        public static IReadOnlyList<string> FindClientProblems(
+            string clientId,
+            string clientSecret,
+            IReadOnlyList<string> redirectUris,
+            OpenIdConnectClientAuthentication clientAuthentication = OpenIdConnectClientAuthentication.ClientSecretBasic,
+            IReadOnlyList<string>? signingAlgorithms = null,
+            string scope = DefaultScope)
+        {
+            redirectUris ??= [];
+            signingAlgorithms ??= [SecurityAlgorithms.RsaSha256];
+            List<string> problems = new List<string>();
 
             if (string.IsNullOrWhiteSpace(clientId))
             {

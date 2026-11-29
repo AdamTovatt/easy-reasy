@@ -21,9 +21,11 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <param name="cancellationToken">Cancels resolving the provider and fetching its discovery document.</param>
         /// <returns>The authorize URL to send the browser to, and the <c>state</c>; or null when the provider key is blank
         /// or resolves to no provider (no cookie is set), so a key the browser chose cannot fail the request.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="request"/> is null.</exception>
         /// <exception cref="ArgumentException">
-        /// The request is invalid for the provider: a redirect URI that is not the provider's, a null caller binding, an
-        /// undefined prompt, a forced authentication with prompt none, a max authentication age under one second, a blank
+        /// The request is invalid for the provider: a redirect URI that is not the provider's, or that has no path segment
+        /// equal to the provider key (a whole segment, percent-decoded, so a redirect URI copied from another provider is
+        /// refused), a null caller binding, an undefined prompt, a forced authentication with prompt none, a max authentication age under one second, a blank
         /// nonce, an empty or blank accepted value, a required claim that is blank or reserved, or an expected identity at
         /// another issuer. Every problem is reported in one exception, and no cookie is set.
         /// </exception>

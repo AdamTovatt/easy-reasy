@@ -9,7 +9,7 @@ namespace EasyReasy.Auth.OpenIdConnect
     {
         /// <summary>
         /// The provider's sign-in page redirect URI. Must be one of its <see cref="OpenIdConnectProvider.RedirectUris"/>, and
-        /// have the provider key as one of its path segments, so no two providers share it; see
+        /// have the provider key as one of its path segments, so a redirect URI copied from another provider is refused; see
         /// <see cref="IOpenIdConnectAuthHandler.GetSignInSettingsAsync"/>.
         /// </summary>
         public required string RedirectUri { get; init; }

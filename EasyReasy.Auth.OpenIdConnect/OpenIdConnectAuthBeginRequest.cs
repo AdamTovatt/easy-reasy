@@ -26,7 +26,9 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <summary>
         /// The redirect URI the provider sends the browser back to. Must be one of the provider's
         /// <see cref="OpenIdConnectProvider.RedirectUris"/>; the code is redeemed with this same URI, and completion
-        /// refuses a response that arrived anywhere else.
+        /// refuses a response that arrived anywhere else. Begun through <see cref="IOpenIdConnectAuthService"/>, it must
+        /// also have <see cref="ProviderKey"/> as one of its path segments, so a redirect URI copied from another
+        /// provider is refused.
         /// </summary>
         public required string RedirectUri { get; init; }
 

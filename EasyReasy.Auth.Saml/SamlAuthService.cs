@@ -281,10 +281,9 @@ namespace EasyReasy.Auth.Saml
                 return Refuse(state, SamlAuthFailureReason.InvalidResponse, null);
             }
 
-            SamlAuthFailureReason? freshnessRefusal = ToRefusal(ReadFreshness(state).Check(assertion.AuthenticationInstant, _timeProvider));
             // An AuthnInstant ahead of the clock is no authentication that happened: a malformed response, refused and
             // logged as the validator's refusals are.
-            if (freshnessRefusal == SamlAuthFailureReason.InvalidResponse)
+            if (ExternalSignInFreshness.IsAheadOfClock(assertion.AuthenticationInstant, _timeProvider))
             {
                 _logger.LogWarning(
                     "A SAML response from '{IdentityProvider}' was refused: {Reason}",
@@ -300,7 +299,8 @@ namespace EasyReasy.Auth.Saml
 
             SamlIdentity identity = new SamlIdentity(state.IdentityProviderKey, assertion.IdentityProviderEntityId, subject);
             // Freshness last, as the OpenID Connect flow orders it, so a response of the wrong kind is reported for its kind.
-            SamlAuthFailureReason? ruleFailure = CheckRules(state, assertion, identity) ?? freshnessRefusal;
+            SamlAuthFailureReason? ruleFailure = CheckRules(state, assertion, identity)
+                ?? ToRefusal(ReadFreshness(state).Check(assertion.AuthenticationInstant, _timeProvider));
             if (ruleFailure is SamlAuthFailureReason reason)
             {
                 return Refuse(state, reason, identity);
@@ -348,15 +348,14 @@ namespace EasyReasy.Auth.Saml
         }
 
         /// <summary>
-        /// The refusal for a freshness failure, or null for none. A time ahead of the clock, or none at all, is a malformed
-        /// response (the validator requires an AuthnInstant, so none is never checked).
+        /// The refusal for a freshness failure, or null for none. No AuthnInstant at all is a malformed response (the
+        /// validator requires one, so none is never checked).
         /// </summary>
         private static SamlAuthFailureReason? ToRefusal(ExternalSignInFreshnessFailure? freshness)
         {
             return freshness switch
             {
                 null => null,
-                ExternalSignInFreshnessFailure.AheadOfClock => SamlAuthFailureReason.InvalidResponse,
                 ExternalSignInFreshnessFailure.MissingForMaxAge => SamlAuthFailureReason.InvalidResponse,
                 ExternalSignInFreshnessFailure.MissingForForcedAuthentication => SamlAuthFailureReason.InvalidResponse,
                 ExternalSignInFreshnessFailure.Stale => SamlAuthFailureReason.StaleAuthentication,

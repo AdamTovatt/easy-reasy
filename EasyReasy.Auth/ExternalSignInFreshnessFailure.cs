@@ -7,13 +7,6 @@ namespace EasyReasy.Auth
     public enum ExternalSignInFreshnessFailure
     {
         /// <summary>
-        /// The authentication time is ahead of this server's clock by more than <see cref="ExternalSignInClockSkew.Allowance"/>:
-        /// no authentication that happened, so the token or assertion stating it is malformed. Checked whether or not the
-        /// flow has a rule, before the rules.
-        /// </summary>
-        AheadOfClock,
-
-        /// <summary>
         /// The flow has a <see cref="ExternalSignInFreshness.MaxAge"/>, and the provider stated no authentication time.
         /// </summary>
         MissingForMaxAge,

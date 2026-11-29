@@ -1770,11 +1770,17 @@ ExternalSignInFreshness rule = new ExternalSignInFreshness
     MaxAge = state.MaxAge,
 };
 
-// Complete: null when the time meets the rule.
+// Complete: a time ahead of the clock is a malformed token or assertion, refused for every flow.
+if (ExternalSignInFreshness.IsAheadOfClock(authenticatedAt, timeProvider))
+{
+    // Refuse as malformed, with no account.
+}
+
+// Then the flow's rule: null when the time meets it.
 ExternalSignInFreshnessFailure? failure = rule.Check(authenticatedAt, timeProvider);
 ```
 
-`Check` reports the first broken rule: `AheadOfClock`, a time more than `ExternalSignInClockSkew.Allowance` (two minutes) ahead of the clock, checked for every flow, which no authentication that happened can be; `MissingForMaxAge` or `Stale`, against `MaxAge` with no skew; then `MissingForForcedAuthentication` or `BeforeBegin`, a time earlier than `BeganAt` less the allowance. Map each to a refusal of your own; a time ahead of the clock is a malformed token or assertion rather than a refused account.
+`IsAheadOfClock` is true for a time more than `ExternalSignInClockSkew.Allowance` (two minutes) ahead of the clock, which no authentication that happened can be: check it first, whatever the flow's rule, and refuse such a token or assertion as malformed rather than as a refused account. `Check` throws an `ArgumentException` for such a time, so a caller that skips the first check fails closed instead of counting it as no age. `Check` then reports the first broken rule: `MissingForMaxAge` or `Stale`, against `MaxAge` with no skew; then `MissingForForcedAuthentication` or `BeforeBegin`, a time earlier than `BeganAt` less the allowance. Map each to a refusal of your own.
 
 #### `ExternalSignInClockSkew`
 

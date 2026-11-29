@@ -1,9 +1,9 @@
 namespace EasyReasy.Auth.Tests
 {
     /// <summary>
-    /// <see cref="ExternalSignInFreshness.Check"/> refuses an authentication time ahead of the clock for any flow, then
-    /// applies the max age, then a forced authentication against the time the flow began, each within the two minute
-    /// clock skew only where it allows one.
+    /// <see cref="ExternalSignInFreshness.IsAheadOfClock"/> finds an authentication time ahead of the clock beyond the two
+    /// minute clock skew, and <see cref="ExternalSignInFreshness.Check"/> applies the max age, then a forced authentication
+    /// against the time the flow began, within the skew only where it allows one.
     /// </summary>
     [TestClass]
     public class ExternalSignInFreshnessTests
@@ -25,20 +25,28 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        [DataRow(120, null, DisplayName = "the clock skew ahead")]
-        [DataRow(121, ExternalSignInFreshnessFailure.AheadOfClock, DisplayName = "a second beyond the clock skew ahead")]
-        public void Check_NoRuleAndAnAuthenticationTimeAhead_RefusesBeyondTheSkew(int secondsAhead, ExternalSignInFreshnessFailure? expected)
+        [DataRow(120, false, DisplayName = "the clock skew ahead")]
+        [DataRow(121, true, DisplayName = "a second beyond the clock skew ahead")]
+        [DataRow(-3600, false, DisplayName = "an hour behind")]
+        public void IsAheadOfClock_AnAuthenticationTime_IsAheadOnlyBeyondTheSkew(int secondsFromNow, bool expected)
         {
-            Assert.AreEqual(expected, Rule(forcesAuthentication: false, maxAge: null).Check(Now.AddSeconds(secondsAhead), Clock()));
+            Assert.AreEqual(expected, ExternalSignInFreshness.IsAheadOfClock(Now.AddSeconds(secondsFromNow), Clock()));
         }
 
         [TestMethod]
-        public void Check_AheadOfTheClockWithEveryRuleBroken_IsReportedAsAheadOfClockFirst()
+        public void IsAheadOfClock_NoAuthenticationTime_IsNotAhead()
         {
-            // Ahead of the clock it would count as no age against the max age, and as after the begin.
-            Assert.AreEqual(
-                ExternalSignInFreshnessFailure.AheadOfClock,
-                Rule(forcesAuthentication: true, maxAge: MaxAge).Check(Now.AddHours(1), Clock()));
+            Assert.IsFalse(ExternalSignInFreshness.IsAheadOfClock(null, Clock()));
+        }
+
+        [TestMethod]
+        [DataRow(false, null, DisplayName = "no rule")]
+        [DataRow(true, 300, DisplayName = "every rule, which the time would otherwise pass")]
+        public void Check_AnAuthenticationTimeAheadOfTheClock_ThrowsRatherThanPassing(bool forcesAuthentication, int? maxAgeSeconds)
+        {
+            ExternalSignInFreshness rule = Rule(forcesAuthentication, maxAgeSeconds is int seconds ? TimeSpan.FromSeconds(seconds) : null);
+
+            Assert.ThrowsException<ArgumentException>(() => rule.Check(Now.AddSeconds(121), Clock()));
         }
 
         [TestMethod]

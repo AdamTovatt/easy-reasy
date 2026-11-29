@@ -31,11 +31,11 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <para>
         /// Every provider needs redirect URIs of its own, never shared with another provider: completion tells one
         /// provider's response from another's by the redirect URI it arrived at, so a shared one would let a provider
-        /// pass off a response as another's. The sign-in endpoint checks for the key: a redirect URI with no path segment
-        /// equal to <paramref name="providerKey"/> (a whole segment, so <c>a</c> never matches <c>ab</c>) fails the begin
-        /// request with an <see cref="ArgumentException"/>. That catches a URI copied from another provider, not one
-        /// written with two providers' keys, so put the provider's own key alone in its URIs. An application's own flows
-        /// through <see cref="IOpenIdConnectAuthService"/> are not checked, and must keep the same rule.
+        /// pass off a response as another's. <see cref="IOpenIdConnectAuthService.BeginAsync"/> checks for the key, for
+        /// the sign-in endpoint and an application's own flows alike: a redirect URI with no path segment equal to
+        /// <paramref name="providerKey"/> (a whole segment, so <c>a</c> never matches <c>ab</c>) fails the begin request
+        /// with an <see cref="ArgumentException"/>. That catches a URI copied from another provider, not one written with
+        /// two providers' keys, so put the provider's own key alone in its URIs.
         /// </para>
         /// </remarks>
         /// <param name="providerKey">The non-blank key of the provider the browser chose.</param>
