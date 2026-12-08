@@ -206,6 +206,36 @@ public static class EmbeddedResources
 }
 ```
 
+#### How embedded resources are named
+
+The build names each embedded resource after the project's `RootNamespace`: `config/default.json` in a project with root namespace `Contoso` is embedded as `Contoso.config.default.json`. `EmbeddedResourceProvider` looks resources up under `EmbeddedResourceNames.RootNamespaceOf(assembly)`, which reads the assembly's `[assembly: EmbeddedResourceRootNamespace("...")]` and falls back to the assembly's name without one.
+
+The package's build targets add that attribute with `$(RootNamespace)` to every project that compiles against EasyReasy, through a package or project reference, so the lookup matches the build's names even when a project's `AssemblyName` differs from its `RootNamespace`. A project that has EasyReasy in its graph without compiling against it gets no attribute. A project with `GenerateAssemblyInfo` set to `false` gets no generated attributes either, so if its `AssemblyName` differs from its `RootNamespace`, it writes the attribute by hand.
+
+To name another root yourself, turn the generated attribute off and write your own:
+
+```xml
+<PropertyGroup>
+  <GenerateEmbeddedResourceRootNamespaceAttribute>false</GenerateEmbeddedResourceRootNamespaceAttribute>
+</PropertyGroup>
+```
+
+```csharp
+[assembly: EasyReasy.EmbeddedResourceRootNamespace("Contoso.Content")]
+```
+
+With the generated attribute off and none written by hand, resources are looked up under the assembly's name.
+
+#### Opening an embedded file directly
+
+To read an embedded file without a `ResourceManager`, such as one handed to another library as a `Stream`, open it by its path relative to the root namespace. The same `RootNamespaceOf` rule names it:
+
+```csharp
+using Stream font = EmbeddedResourceFiles.OpenRead(typeof(Program).Assembly, "Fonts/Body.ttf");
+```
+
+The path uses `/` between folders. Unlike `EmbeddedResourceProvider`, it does not also try the path under `Resources/`, and it throws `FileNotFoundException` when the assembly has no file there.
+
 ### Custom Provider
 ```csharp
 public class DatabaseResourceProvider : IResourceProvider
@@ -219,5 +249,15 @@ public static class DatabaseResources
     public static readonly Resource UserProfile = new Resource("profiles/default.json");
 }
 ```
+
+## Migration from 1.x
+
+Version 2.0.0 looks embedded resources up under the project's root namespace, the prefix the build names them with, instead of the assembly's name.
+
+### Breaking: embedded resources are looked up under `RootNamespace`
+- **Unchanged** for a project whose `AssemblyName` equals its `RootNamespace`, which is the default when neither is set: it looks up the same names as before.
+- **Now found:** resources of a project whose `AssemblyName` differs from its `RootNamespace`, which 1.x missed. See [How embedded resources are named](#how-embedded-resources-are-named).
+- **Affected:** a project whose names differ and that worked around 1.x by naming its resources under the assembly's name, such as `<EmbeddedResource Include="config\default.json" LogicalName="MyAssembly.config.default.json" />`. Either remove the `LogicalName`, so the build's own name is found, or keep it and set `<GenerateEmbeddedResourceRootNamespaceAttribute>false</GenerateEmbeddedResourceRootNamespaceAttribute>` to look resources up under the assembly's name as 1.x did.
+- **New:** `EmbeddedResourceRootNamespaceAttribute`, `EmbeddedResourceNames.RootNamespaceOf`, `EmbeddedResourceFiles.OpenRead` and the `GenerateEmbeddedResourceRootNamespaceAttribute` property. Nothing is removed.
 
 EasyReasy makes resource management simple, safe, and predictable. Start using it today to eliminate runtime resource errors! 

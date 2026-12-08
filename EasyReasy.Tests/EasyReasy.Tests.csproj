@@ -18,6 +18,19 @@
 
   <ItemGroup>
     <ProjectReference Include="..\EasyReasy\EasyReasy.csproj" />
+    <ProjectReference Include="..\EasyReasy.Tests.Fixtures\RootNamespaceDefault\RootNamespaceDefault.csproj" />
+    <ProjectReference Include="..\EasyReasy.Tests.Fixtures\RootNamespaceOverride\RootNamespaceOverride.csproj" />
+    <ProjectReference Include="..\EasyReasy.Tests.Fixtures\RootNamespaceOptOut\RootNamespaceOptOut.csproj" />
+    <ProjectReference Include="..\EasyReasy.Tests.Fixtures\RootNamespaceEmpty\RootNamespaceEmpty.csproj" />
+    <ProjectReference Include="..\EasyReasy.Tests.Fixtures\RootNamespaceWithoutCompileReference\RootNamespaceWithoutCompileReference.csproj" />
+  </ItemGroup>
+
+  <!-- Where EasyReasyPackageTests finds the package EasyReasy packs on build, and the files it must carry. -->
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>EasyReasyProjectDirectory</_Parameter1>
+      <_Parameter2>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../EasyReasy/'))</_Parameter2>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <ItemGroup>

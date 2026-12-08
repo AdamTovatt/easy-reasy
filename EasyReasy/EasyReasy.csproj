@@ -17,7 +17,8 @@
     <IncludeSymbols>True</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <VersionPrefix>1.0.2</VersionPrefix>
+    <VersionPrefix>2.0.0</VersionPrefix>
+    <PackageReleaseNotes>Breaking: EmbeddedResourceProvider now looks resources up under the project's RootNamespace, which the build names them after, instead of the assembly's name, so an assembly whose name differs from its root namespace finds its resources. The package's buildTransitive targets stamp $(RootNamespace) on every assembly that compiles against EasyReasy, through a package or project reference, as the new EmbeddedResourceRootNamespaceAttribute, and the new EmbeddedResourceNames.RootNamespaceOf reads it, falling back to the assembly's name without it. The new EmbeddedResourceFiles.OpenRead opens an embedded file as a Stream by its path relative to that root, without a ResourceManager. An assembly whose name equals its root namespace, the default, looks up the same names as before. Set GenerateEmbeddedResourceRootNamespaceAttribute to false to keep 1.x lookups (such as a LogicalName under the assembly's name) or to write the attribute by hand. See https://github.com/AdamTovatt/easy-reasy/blob/core-v$(VersionPrefix)/EasyReasy/README.md#migration-from-1x</PackageReleaseNotes>
     <PackageIcon>BaseIcon.png</PackageIcon>
   </PropertyGroup>
 
@@ -30,6 +31,13 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="9.0.7" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="buildTransitive\EasyReasy.targets">
+      <Pack>True</Pack>
+      <PackagePath>buildTransitive\EasyReasy.targets</PackagePath>
+    </None>
   </ItemGroup>
 
   <ItemGroup>

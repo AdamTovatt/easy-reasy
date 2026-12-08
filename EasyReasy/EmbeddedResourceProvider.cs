@@ -13,11 +13,11 @@ namespace EasyReasy
         /// <summary>
         /// Initializes a new instance of the <see cref="EmbeddedResourceProvider"/> class.
         /// </summary>
-        /// <param name="assembly">The assembly containing the embedded resources.</param>
+        /// <param name="assembly">The assembly containing the embedded resources, which are looked up under <see cref="EmbeddedResourceNames.RootNamespaceOf(Assembly)"/>.</param>
         public EmbeddedResourceProvider(Assembly assembly)
         {
             ArgumentNullException.ThrowIfNull(assembly);
-            fileProvider = new EmbeddedFileProvider(assembly);
+            fileProvider = EmbeddedResourceFiles.CreateFileProvider(assembly);
         }
 
         /// <summary>

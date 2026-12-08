@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Gets the generated attribute, naming its root namespace. -->
+  <PropertyGroup>
+    <RootNamespace>DefaultRoot</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\EasyReasy\EasyReasy.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Texts\default.txt" />
+  </ItemGroup>
+
+</Project>
