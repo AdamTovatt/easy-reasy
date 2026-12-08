@@ -46,6 +46,18 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "EasyReasy.Auth.Saml", "Easy
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "EasyReasy.Auth.Saml.Tests", "EasyReasy.Auth.Saml.Tests\EasyReasy.Auth.Saml.Tests.csproj", "{8F48ED34-64BF-4932-8629-2EA8E90100C1}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "EasyReasy.Tests.Fixtures", "EasyReasy.Tests.Fixtures", "{882AA5FD-93DD-A8E8-8079-76656ED37F52}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "RootNamespaceDefault", "EasyReasy.Tests.Fixtures\RootNamespaceDefault\RootNamespaceDefault.csproj", "{55EF4EB8-B475-4F56-9B8E-03100098EE7A}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "RootNamespaceOverride", "EasyReasy.Tests.Fixtures\RootNamespaceOverride\RootNamespaceOverride.csproj", "{DBE0436A-A42D-4811-9038-65F414EB0B28}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "RootNamespaceOptOut", "EasyReasy.Tests.Fixtures\RootNamespaceOptOut\RootNamespaceOptOut.csproj", "{6D6A9B3C-9F55-40E1-8C1F-58A53AF0A62C}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "RootNamespaceEmpty", "EasyReasy.Tests.Fixtures\RootNamespaceEmpty\RootNamespaceEmpty.csproj", "{78821D46-904A-4E96-9F32-802AD1A18A03}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "RootNamespaceWithoutCompileReference", "EasyReasy.Tests.Fixtures\RootNamespaceWithoutCompileReference\RootNamespaceWithoutCompileReference.csproj", "{1CE48A63-4CC9-4B32-BD64-7D4B311432D6}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -140,9 +152,36 @@ Global
 		{8F48ED34-64BF-4932-8629-2EA8E90100C1}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{8F48ED34-64BF-4932-8629-2EA8E90100C1}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{8F48ED34-64BF-4932-8629-2EA8E90100C1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{55EF4EB8-B475-4F56-9B8E-03100098EE7A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{55EF4EB8-B475-4F56-9B8E-03100098EE7A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{55EF4EB8-B475-4F56-9B8E-03100098EE7A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{55EF4EB8-B475-4F56-9B8E-03100098EE7A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{DBE0436A-A42D-4811-9038-65F414EB0B28}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{DBE0436A-A42D-4811-9038-65F414EB0B28}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{DBE0436A-A42D-4811-9038-65F414EB0B28}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{DBE0436A-A42D-4811-9038-65F414EB0B28}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6D6A9B3C-9F55-40E1-8C1F-58A53AF0A62C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6D6A9B3C-9F55-40E1-8C1F-58A53AF0A62C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6D6A9B3C-9F55-40E1-8C1F-58A53AF0A62C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6D6A9B3C-9F55-40E1-8C1F-58A53AF0A62C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{78821D46-904A-4E96-9F32-802AD1A18A03}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{78821D46-904A-4E96-9F32-802AD1A18A03}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{78821D46-904A-4E96-9F32-802AD1A18A03}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{78821D46-904A-4E96-9F32-802AD1A18A03}.Release|Any CPU.Build.0 = Release|Any CPU
+		{1CE48A63-4CC9-4B32-BD64-7D4B311432D6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1CE48A63-4CC9-4B32-BD64-7D4B311432D6}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1CE48A63-4CC9-4B32-BD64-7D4B311432D6}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1CE48A63-4CC9-4B32-BD64-7D4B311432D6}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{55EF4EB8-B475-4F56-9B8E-03100098EE7A} = {882AA5FD-93DD-A8E8-8079-76656ED37F52}
+		{DBE0436A-A42D-4811-9038-65F414EB0B28} = {882AA5FD-93DD-A8E8-8079-76656ED37F52}
+		{6D6A9B3C-9F55-40E1-8C1F-58A53AF0A62C} = {882AA5FD-93DD-A8E8-8079-76656ED37F52}
+		{78821D46-904A-4E96-9F32-802AD1A18A03} = {882AA5FD-93DD-A8E8-8079-76656ED37F52}
+		{1CE48A63-4CC9-4B32-BD64-7D4B311432D6} = {882AA5FD-93DD-A8E8-8079-76656ED37F52}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {B9096596-9A5D-4C67-898A-C9D1A651881D}

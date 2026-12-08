@@ -1,0 +1,14 @@
+<Project>
+
+  <!--
+    Fixture assemblies for EasyReasy.Tests. Each is named EasyReasy.Tests.Fixtures.<project> and sets its own
+    RootNamespace, so its assembly name and root namespace differ.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AssemblyName>EasyReasy.Tests.Fixtures.$(MSBuildProjectName)</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>

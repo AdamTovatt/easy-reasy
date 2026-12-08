@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Turns EasyReasy's generated attribute off and keeps the EasyReasy 1.x workaround for an assembly whose name differs
+    from its root namespace: a LogicalName under the assembly's name.
+  -->
+  <PropertyGroup>
+    <RootNamespace>OptOutRoot</RootNamespace>
+    <GenerateEmbeddedResourceRootNamespaceAttribute>false</GenerateEmbeddedResourceRootNamespaceAttribute>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\EasyReasy\EasyReasy.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Texts\optout.txt" LogicalName="EasyReasy.Tests.Fixtures.RootNamespaceOptOut.Texts.optout.txt" />
+  </ItemGroup>
+
+</Project>

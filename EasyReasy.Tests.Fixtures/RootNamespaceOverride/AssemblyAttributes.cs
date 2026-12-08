@@ -1,0 +1,1 @@
+[assembly: EasyReasy.EmbeddedResourceRootNamespace("HandWrittenRoot")]

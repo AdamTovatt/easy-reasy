@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Has EasyReasy's targets but does not compile against EasyReasy.dll, as a project does when a package upstream
+    references EasyReasy with PrivateAssets="compile". It cannot name the attribute's type, so it must get no attribute,
+    or it would not compile (CS0246).
+  -->
+  <PropertyGroup>
+    <RootNamespace>WithoutCompileReferenceRoot</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\EasyReasy\EasyReasy.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,6 @@
+<Project>
+
+  <!-- EasyReasy's own buildTransitive targets, as a project referencing the package gets them. -->
+  <Import Project="..\EasyReasy\buildTransitive\EasyReasy.targets" />
+
+</Project>
