@@ -17,7 +17,7 @@ namespace EasyReasy
         public EmbeddedResourceProvider(Assembly assembly)
         {
             ArgumentNullException.ThrowIfNull(assembly);
-            fileProvider = new EmbeddedFileProvider(assembly, EmbeddedResourceNames.RootNamespaceOf(assembly));
+            fileProvider = EmbeddedResourceFiles.CreateFileProvider(assembly);
         }
 
         /// <summary>
