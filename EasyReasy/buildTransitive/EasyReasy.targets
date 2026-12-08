@@ -1,0 +1,25 @@
+<Project>
+
+  <!--
+    The build names each embedded resource after the project's RootNamespace, so EmbeddedResourceProvider looks resources
+    up under it: this stamps it on the assembly as an EmbeddedResourceRootNamespaceAttribute, which
+    EmbeddedResourceNames.RootNamespaceOf reads. Set GenerateEmbeddedResourceRootNamespaceAttribute to false to write the
+    attribute by hand instead, or to look resources up under the assembly's name as EasyReasy 1.x did.
+
+    The attribute is added only once references are resolved and EasyReasy.dll is among them: a project that has
+    EasyReasy in its graph without compiling against it (PrivateAssets="compile" upstream, or a project reference with
+    ReferenceOutputAssembly="false") cannot name the attribute's type, and gets no attribute.
+  -->
+  <Target Name="AddEmbeddedResourceRootNamespaceAttribute"
+          BeforeTargets="GetAssemblyAttributes"
+          DependsOnTargets="ResolveReferences"
+          Condition="'$(GenerateEmbeddedResourceRootNamespaceAttribute)' != 'false'">
+    <ItemGroup>
+      <_EasyReasyCompileReference Include="@(ReferencePath)" Condition="'%(Filename)%(Extension)' == 'EasyReasy.dll'" />
+      <AssemblyAttribute Include="EasyReasy.EmbeddedResourceRootNamespaceAttribute" Condition="'@(_EasyReasyCompileReference)' != ''">
+        <_Parameter1>$(RootNamespace)</_Parameter1>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
+
+</Project>

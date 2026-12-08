@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Turns EasyReasy's generated attribute off and writes its own in AssemblyAttributes.cs, naming the root its resource
+    is embedded under. Were the generated one still emitted, the two would not compile (CS0579).
+  -->
+  <PropertyGroup>
+    <RootNamespace>OverrideRoot</RootNamespace>
+    <GenerateEmbeddedResourceRootNamespaceAttribute>false</GenerateEmbeddedResourceRootNamespaceAttribute>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\EasyReasy\EasyReasy.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Texts\override.txt" LogicalName="HandWrittenRoot.Texts.override.txt" />
+  </ItemGroup>
+
+</Project>
