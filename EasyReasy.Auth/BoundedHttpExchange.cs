@@ -39,12 +39,12 @@ namespace EasyReasy.Auth
                 using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
                 if (response.Content.Headers.ContentLength > maxBodyBytes)
                 {
-                    return new BoundedHttpResponse(request.RequestUri, maxBodyBytes, response.StatusCode, null);
+                    return new BoundedHttpResponse(request.RequestUri, maxBodyBytes, response, null);
                 }
 
                 await using Stream body = await response.Content.ReadAsStreamAsync(deadline.Token);
                 ReadOnlyMemory<byte>? bytes = await LimitedStreamReader.ReadToEndAsync(body, maxBodyBytes, deadline.Token);
-                return new BoundedHttpResponse(request.RequestUri, maxBodyBytes, response.StatusCode, bytes);
+                return new BoundedHttpResponse(request.RequestUri, maxBodyBytes, response, bytes);
             }
             catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
             {

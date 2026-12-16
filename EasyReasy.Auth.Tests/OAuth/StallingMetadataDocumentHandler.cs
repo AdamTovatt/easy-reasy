@@ -1,50 +1,16 @@
 using System.Net;
-using System.Text;
 
 namespace EasyReasy.Auth.Tests
 {
     /// <summary>
-    /// Stands in for the internet when the server fetches a client ID metadata document: answers each URL with the status
-    /// and body a test set, or with headers and a body that never arrives, and records the requests.
+    /// A metadata document server that answers every URL with a 200 at once and a body whose bytes never arrive, for a
+    /// test of the fetch's timeout over the body.
     /// </summary>
-    internal sealed class FakeMetadataDocumentHandler : HttpMessageHandler
+    internal sealed class StallingMetadataDocumentHandler : HttpMessageHandler
     {
-        private readonly Dictionary<string, (HttpStatusCode Status, string Body)> _documents = new Dictionary<string, (HttpStatusCode, string)>(StringComparer.Ordinal);
-        private readonly HashSet<string> _stalling = new HashSet<string>(StringComparer.Ordinal);
-
-        public List<HttpRequestMessage> Requests { get; } = new List<HttpRequestMessage>();
-
-        public void Serve(string url, string body, HttpStatusCode status = HttpStatusCode.OK)
-        {
-            _documents[url] = (status, body);
-        }
-
-        /// <summary>
-        /// Answers the URL with a 200 at once and a body whose bytes never arrive.
-        /// </summary>
-        public void ServeStalling(string url)
-        {
-            _stalling.Add(url);
-        }
-
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Requests.Add(request);
-            string url = request.RequestUri!.OriginalString;
-            if (_stalling.Contains(url))
-            {
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
-            }
-
-            if (!_documents.TryGetValue(url, out (HttpStatusCode Status, string Body) document))
-            {
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
-            }
-
-            return Task.FromResult(new HttpResponseMessage(document.Status)
-            {
-                Content = new StringContent(document.Body, Encoding.UTF8, "application/json"),
-            });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
         }
 
         /// <summary>

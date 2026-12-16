@@ -11,6 +11,36 @@ namespace EasyReasy.Auth.Tests
     public class OAuthClientRegistrationTests
     {
         [TestMethod]
+        public async Task Connect_ClientRegisteredBeforeRegistrationWasTurnedOff_StillConnectsRefreshesAndRevokes()
+        {
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(HostedOAuthServer.DefaultOptions());
+            string secret = SecureToken.Generate();
+            await server.Store.StoreClientAsync(new OAuthClient
+            {
+                ClientId = "registered-before-the-upgrade",
+                ClientSecretHash = SecureToken.Hash(secret),
+                AuthenticationMethod = OAuthClientAuthenticationMethod.ClientSecretBasic,
+                RedirectUris = [HostedOAuthServer.DefaultRedirectUri],
+                CreatedAt = server.Clock.GetUtcNow().UtcDateTime,
+            });
+            OAuthTestRegisteredClient client = new OAuthTestRegisteredClient
+            {
+                ClientId = "registered-before-the-upgrade",
+                ClientSecret = secret,
+                AuthenticationMethod = OAuthClientAuthenticationMethod.ClientSecretBasic,
+                RedirectUri = HostedOAuthServer.DefaultRedirectUri,
+            };
+
+            OAuthTestTokens tokens = await server.OAuth.ConnectAsync(client, server.SignIn(), resource: HostedOAuthServer.Resource);
+            OAuthTestTokens refreshed = await server.OAuth.RefreshAsync(client, tokens.RefreshToken);
+            await server.OAuth.RevokeAsync(client, refreshed.RefreshToken);
+
+            Assert.AreEqual(HttpStatusCode.OK, (await server.GetMeAsync(refreshed.AccessToken)).StatusCode);
+            OAuthTestFlowException refused = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(() => server.OAuth.RefreshAsync(client, refreshed.RefreshToken));
+            Assert.AreEqual("invalid_grant", refused.Error);
+        }
+
+        [TestMethod]
         public async Task Register_PublicClient_IsRecordedWithoutASecret()
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();

@@ -81,10 +81,12 @@ namespace EasyReasy.Auth
         public TimeSpan? UnusedClientLifetime { get; init; }
 
         /// <summary>
-        /// Whether clients can register themselves at the registration endpoint (RFC 7591). Default true. When false,
+        /// Whether clients can register themselves at the registration endpoint (RFC 7591). Default false: the MCP
+        /// authorization spec deprecates dynamic client registration in favour of client ID metadata documents
+        /// (<see cref="AllowClientIdMetadataDocuments"/>). Turn it on for a client that can only register. When false,
         /// the endpoint is not mapped and the metadata lists no <c>registration_endpoint</c>.
         /// </summary>
-        public bool AllowDynamicClientRegistration { get; init; } = true;
+        public bool AllowDynamicClientRegistration { get; init; }
 
         /// <summary>
         /// Whether a client can identify itself by the https URL of a client ID metadata document, which the server

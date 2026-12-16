@@ -19,7 +19,7 @@ namespace EasyReasy.Auth.Tests
             HostedOAuthServer.ConnectedClient connected = await server.ConnectPublicClientAsync();
 
             Assert.AreEqual("Bearer", connected.Tokens.TokenType);
-            Assert.AreEqual((long)HostedOAuthServer.DefaultOptions().AccessTokenLifetime.TotalSeconds, connected.Tokens.ExpiresIn);
+            Assert.AreEqual((long)HostedOAuthServer.TestOptions().AccessTokenLifetime.TotalSeconds, connected.Tokens.ExpiresIn);
             JsonElement me = await ReadMeAsync(server, connected.Tokens.AccessToken);
             Assert.AreEqual("person-1", me.GetProperty("sub").GetString());
             Assert.AreEqual(connected.Client.ClientId, me.GetProperty("client_id").GetString());
@@ -284,7 +284,7 @@ namespace EasyReasy.Auth.Tests
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
             OAuthTestRegisteredClient client = await server.OAuth.RegisterAsync("https://client.example/callback");
             OAuthTestAuthorization authorization = await server.OAuth.AuthorizeAsync(client);
-            server.Clock.Advance(HostedOAuthServer.DefaultOptions().AuthorizationRequestLifetime);
+            server.Clock.Advance(HostedOAuthServer.TestOptions().AuthorizationRequestLifetime);
 
             OAuthTestFlowException expired = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(
                 () => server.OAuth.ApproveAsync(authorization, server.SignIn()));

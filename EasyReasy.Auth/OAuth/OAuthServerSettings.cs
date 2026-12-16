@@ -169,9 +169,9 @@ namespace EasyReasy.Auth
                 errors.Add($"{nameof(OAuthServerOptions.ConsentPageUrl)} '{options.ConsentPageUrl}' must be an absolute https URL (or http on a loopback host) or a path starting with '/', without a fragment.");
             }
 
-            if (options.ScopesSupported == null || options.ScopesSupported.Any(scope => string.IsNullOrEmpty(scope) || scope.Any(character => character <= ' ' || character == '"' || character == '\\' || character > '~')))
+            if (options.ScopesSupported == null || !options.ScopesSupported.All(OAuthScope.IsValidToken))
             {
-                errors.Add($"{nameof(OAuthServerOptions.ScopesSupported)} must hold only non-empty scope tokens of printable ASCII without spaces, quotes or backslashes (RFC 6749 section 3.3).");
+                errors.Add($"{nameof(OAuthServerOptions.ScopesSupported)} must hold only {OAuthScope.TokenRule}.");
             }
 
             AddIfNotPositive(errors, options.AccessTokenLifetime, nameof(OAuthServerOptions.AccessTokenLifetime));

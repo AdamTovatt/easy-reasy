@@ -64,7 +64,7 @@ namespace EasyReasy.Auth.Tests
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
             OAuthTestRegisteredClient client = await server.OAuth.RegisterAsync(RedirectUri);
             OAuthTestAuthorization authorization = await server.OAuth.AuthorizeAsync(client);
-            server.Clock.Advance(HostedOAuthServer.DefaultOptions().AuthorizationRequestLifetime);
+            server.Clock.Advance(HostedOAuthServer.TestOptions().AuthorizationRequestLifetime);
 
             OAuthTestFlowException expired = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(
                 () => server.OAuth.GetRequestAsync(authorization, server.SignIn()));
@@ -107,7 +107,7 @@ namespace EasyReasy.Auth.Tests
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
             OAuthTestRegisteredClient client = await server.OAuth.RegisterAsync(RedirectUri);
             OAuthTestAuthorization authorization = await server.OAuth.AuthorizeAsync(client);
-            server.Clock.Advance(HostedOAuthServer.DefaultOptions().AuthorizationRequestLifetime);
+            server.Clock.Advance(HostedOAuthServer.TestOptions().AuthorizationRequestLifetime);
 
             OAuthTestFlowException expired = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(
                 () => server.OAuth.DenyAsync(authorization, server.SignIn()));

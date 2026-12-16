@@ -59,7 +59,7 @@ namespace EasyReasy.Auth.Tests
         public void AddEasyReasyOAuthServer_MetadataDocumentHandler_GuardsEveryConnectionAndUsesNoProxy()
         {
             ServiceCollection services = new ServiceCollection();
-            services.AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(HostedOAuthServer.DefaultOptions());
+            services.AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(HostedOAuthServer.TestOptions());
             using ServiceProvider provider = services.BuildServiceProvider();
 
             HttpMessageHandler handler = provider.GetRequiredService<IHttpMessageHandlerFactory>()

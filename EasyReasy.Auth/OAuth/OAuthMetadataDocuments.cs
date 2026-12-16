@@ -54,22 +54,6 @@ namespace EasyReasy.Auth
             return Results.Json(document, OAuthJson.Options);
         }
 
-        /// <summary>
-        /// The JWT bearer's 401 challenge, pointing a client at the protected resource metadata (RFC 9728 section 5.1).
-        /// </summary>
-        /// <param name="settings">The server's settings.</param>
-        /// <returns>The challenge, to set as <c>JwtBearerOptions.Challenge</c>.</returns>
-        public static string BearerChallenge(OAuthServerSettings settings)
-        {
-            string challenge = $"Bearer resource_metadata=\"{settings.ProtectedResourceMetadataUrl}\"";
-            if (settings.ScopesSupported.Count > 0)
-            {
-                challenge += $", scope=\"{string.Join(' ', settings.ScopesSupported)}\"";
-            }
-
-            return challenge;
-        }
-
         // A server that names no scopes leaves scopes_supported out rather than writing an empty list.
         private static IReadOnlyList<string>? ScopesOrNull(OAuthServerSettings settings)
         {

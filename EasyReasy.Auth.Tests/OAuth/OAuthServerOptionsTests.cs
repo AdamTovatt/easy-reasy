@@ -60,7 +60,7 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public void AddEasyReasyOAuthServer_SweepIntervalAndUnusedClientLifetimeNotPositive_ReportsBoth()
         {
-            OAuthServerOptions options = HostedOAuthServer.DefaultOptions() with { SweepInterval = TimeSpan.Zero, UnusedClientLifetime = TimeSpan.FromDays(-1) };
+            OAuthServerOptions options = HostedOAuthServer.TestOptions() with { SweepInterval = TimeSpan.Zero, UnusedClientLifetime = TimeSpan.FromDays(-1) };
 
             ArgumentException exception = Assert.ThrowsException<ArgumentException>(
                 () => new ServiceCollection().AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(options));
@@ -72,7 +72,7 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public void AddEasyReasyOAuthServer_SweepIntervalOverAPeriodicTimersLongest_IsReportedAtRegistration()
         {
-            OAuthServerOptions options = HostedOAuthServer.DefaultOptions() with { SweepInterval = TimeSpan.FromDays(50) };
+            OAuthServerOptions options = HostedOAuthServer.TestOptions() with { SweepInterval = TimeSpan.FromDays(50) };
 
             ArgumentException exception = Assert.ThrowsException<ArgumentException>(
                 () => new ServiceCollection().AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(options));

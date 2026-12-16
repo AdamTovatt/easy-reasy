@@ -80,10 +80,26 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
+        public async Task AuthorizationServerMetadata_ByDefault_OffersMetadataDocumentsAndNoRegistration()
+        {
+            // One behaviour, how a default server lets clients on, so one test: "none" among the auth methods is part of
+            // what tells a client that a metadata document will work.
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(HostedOAuthServer.DefaultOptions());
+
+            JsonElement document = await GetJsonAsync(server, "/.well-known/oauth-authorization-server");
+            using HttpResponseMessage register = await server.Client.PostAsync(OAuthServerPaths.Register, new StringContent("{\"redirect_uris\":[\"https://client.example/cb\"]}"));
+
+            Assert.IsFalse(document.TryGetProperty("registration_endpoint", out _));
+            Assert.IsTrue(document.GetProperty("client_id_metadata_document_supported").GetBoolean());
+            CollectionAssert.Contains(Strings(document, "token_endpoint_auth_methods_supported"), "none");
+            Assert.AreEqual(HttpStatusCode.NotFound, register.StatusCode);
+        }
+
+        [TestMethod]
         public async Task AuthorizationServerMetadata_WithRegistrationAndDocumentsOff_SaysSo()
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(
-                HostedOAuthServer.DefaultOptions() with { AllowDynamicClientRegistration = false, AllowClientIdMetadataDocuments = false });
+                HostedOAuthServer.DefaultOptions() with { AllowClientIdMetadataDocuments = false });
 
             JsonElement document = await GetJsonAsync(server, "/.well-known/oauth-authorization-server");
             using HttpResponseMessage register = await server.Client.PostAsync(OAuthServerPaths.Register, new StringContent("{\"redirect_uris\":[\"https://client.example/cb\"]}"));
@@ -105,7 +121,7 @@ namespace EasyReasy.Auth.Tests
 
         private static OAuthServerOptions WithScopes()
         {
-            return HostedOAuthServer.DefaultOptions() with { ScopesSupported = ["files:read", "files:write"] };
+            return HostedOAuthServer.TestOptions() with { ScopesSupported = ["files:read", "files:write"] };
         }
 
         private static string[] Strings(JsonElement document, string property)

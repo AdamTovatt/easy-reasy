@@ -98,7 +98,7 @@ namespace EasyReasy.Auth.Tests
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
             (_, OAuthTestAuthorization authorization, string code) = await server.ApprovePublicClientAsync();
-            server.Clock.Advance(HostedOAuthServer.DefaultOptions().AuthorizationCodeLifetime);
+            server.Clock.Advance(HostedOAuthServer.TestOptions().AuthorizationCodeLifetime);
 
             OAuthTestFlowException refused = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(() => server.OAuth.RedeemCodeAsync(authorization, code));
 
@@ -209,7 +209,7 @@ namespace EasyReasy.Auth.Tests
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
             HostedOAuthServer.ConnectedClient connected = await server.ConnectPublicClientAsync();
-            server.Clock.Advance(HostedOAuthServer.DefaultOptions().RefreshTokenLifetime);
+            server.Clock.Advance(HostedOAuthServer.TestOptions().RefreshTokenLifetime);
 
             OAuthTestFlowException refused = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(
                 () => server.OAuth.RefreshAsync(connected.Client, connected.Tokens.RefreshToken));

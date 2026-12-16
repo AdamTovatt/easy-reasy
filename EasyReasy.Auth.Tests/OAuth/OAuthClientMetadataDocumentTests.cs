@@ -35,6 +35,20 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
+        [DataRow("http://localhost:3118/callback", DisplayName = "localhost")]
+        [DataRow("http://127.0.0.1:53682/callback", DisplayName = "127.0.0.1")]
+        public async Task Connect_NativeClientsDocumentWithDefaultOptions_WorksOnAnyLoopbackPort(string redirectUri)
+        {
+            // Shaped as Claude Code's: loopback redirect URIs without a port, the request naming the session's port.
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(HostedOAuthServer.DefaultOptions());
+            server.MetadataDocuments.Serve(ClientId, "{\"client_id\":\"" + ClientId + "\",\"client_name\":\"Native Agent\",\"redirect_uris\":[\"http://localhost/callback\",\"http://127.0.0.1/callback\"],\"token_endpoint_auth_method\":\"none\"}");
+
+            OAuthTestTokens tokens = await server.OAuth.ConnectAsync(Client() with { RedirectUri = redirectUri }, server.SignIn(), resource: HostedOAuthServer.Resource);
+
+            Assert.AreEqual(HttpStatusCode.OK, (await server.GetMeAsync(tokens.AccessToken)).StatusCode);
+        }
+
+        [TestMethod]
         public async Task GetRequest_InternationalizedHost_ShowsItInPunycode()
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
@@ -54,22 +68,78 @@ namespace EasyReasy.Auth.Tests
             server.MetadataDocuments.Serve(ClientId, Document());
 
             await server.OAuth.AuthorizeAsync(Client());
-            server.Clock.Advance(OAuthClientMetadataDocumentFetcher.CacheLifetime - TimeSpan.FromSeconds(1));
+            server.Clock.Advance(OAuthClientMetadataDocumentFetcher.DefaultCacheLifetime - TimeSpan.FromSeconds(1));
             await server.OAuth.AuthorizeAsync(Client());
 
             Assert.AreEqual(1, server.MetadataDocuments.Requests.Count);
         }
 
         [TestMethod]
-        public async Task Authorize_AfterTheCacheLifetime_FetchesTheDocumentAgain()
+        public async Task Authorize_AfterTheDefaultCacheLifetime_FetchesTheDocumentAgain()
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
             server.MetadataDocuments.Serve(ClientId, Document());
 
             await server.OAuth.AuthorizeAsync(Client());
-            server.Clock.Advance(OAuthClientMetadataDocumentFetcher.CacheLifetime);
+            server.Clock.Advance(OAuthClientMetadataDocumentFetcher.DefaultCacheLifetime);
             await server.OAuth.AuthorizeAsync(Client());
 
+            Assert.AreEqual(2, server.MetadataDocuments.Requests.Count);
+        }
+
+        [TestMethod]
+        [DataRow("Cache-Control: no-store", DisplayName = "no-store")]
+        [DataRow("Cache-Control: no-cache", DisplayName = "no-cache")]
+        [DataRow("Cache-Control: max-age=0", DisplayName = "max-age=0")]
+        [DataRow("Cache-Control: max-age=600, no-store", DisplayName = "max-age with no-store")]
+        [DataRow("Expires: 0", DisplayName = "an Expires that is not a date")]
+        public async Task Authorize_DocumentNotToBeKept_FetchesItEveryTime(string header)
+        {
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
+            server.MetadataDocuments.Serve(ClientId, Document(), HttpStatusCode.OK, header);
+
+            await server.OAuth.AuthorizeAsync(Client());
+            await server.OAuth.AuthorizeAsync(Client());
+
+            Assert.AreEqual(2, server.MetadataDocuments.Requests.Count);
+        }
+
+        [TestMethod]
+        [DataRow(600, new[] { "Cache-Control: max-age=600" }, DisplayName = "max-age")]
+        [DataRow(100, new[] { "Cache-Control: max-age=600", "Age: 500" }, DisplayName = "max-age less the Age it had")]
+        [DataRow(1200, new[] { "Date: Wed, 01 Jan 2025 00:00:00 GMT", "Expires: Wed, 01 Jan 2025 00:20:00 GMT" }, DisplayName = "Expires less Date")]
+        [DataRow(3600, new[] { "Cache-Control: max-age=86400" }, DisplayName = "a day, kept the hour MaxCacheLifetime allows")]
+        public async Task Authorize_DocumentWithALifetime_IsKeptForIt(int keptSeconds, string[] headers)
+        {
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
+            server.MetadataDocuments.Serve(ClientId, Document(), HttpStatusCode.OK, headers);
+
+            await AssertKeptForAsync(server, TimeSpan.FromSeconds(keptSeconds));
+        }
+
+        [TestMethod]
+        public async Task Authorize_DocumentWithExpiresAndNoDate_IsKeptUntilThenOnTheServersClock()
+        {
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
+            server.Clock.Advance(TimeSpan.FromDays(1));   // apart from the machine's clock, so reading that one shows
+            DateTimeOffset now = server.Clock.GetUtcNow();
+            string expires = now.AddMinutes(15).ToString("R");
+            server.MetadataDocuments.Serve(ClientId, Document(), HttpStatusCode.OK, "Expires: " + expires);
+
+            // An HTTP date drops the clock's fraction of a second, so the lifetime is a little under 15 minutes.
+            await AssertKeptForAsync(server, DateTimeOffset.Parse(expires) - now);
+        }
+
+        private static async Task AssertKeptForAsync(HostedOAuthServer server, TimeSpan lifetime)
+        {
+            await server.OAuth.AuthorizeAsync(Client());
+            server.Clock.Advance(lifetime - TimeSpan.FromSeconds(1));
+            await server.OAuth.AuthorizeAsync(Client());
+            int fetchesWithinTheLifetime = server.MetadataDocuments.Requests.Count;
+            server.Clock.Advance(TimeSpan.FromSeconds(1));
+            await server.OAuth.AuthorizeAsync(Client());
+
+            Assert.AreEqual(1, fetchesWithinTheLifetime);
             Assert.AreEqual(2, server.MetadataDocuments.Requests.Count);
         }
 
@@ -152,8 +222,11 @@ namespace EasyReasy.Auth.Tests
         public async Task Authorize_DocumentBodyThatNeverArrives_Is400WithinTheClientsTimeout()
         {
             // The headers arrive at once: the client's timeout alone would no longer apply to the body.
-            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(setup: new HostedOAuthServerSetup { MetadataDocumentTimeout = TimeSpan.FromMilliseconds(300) });
-            server.MetadataDocuments.ServeStalling(ClientId);
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(setup: new HostedOAuthServerSetup
+            {
+                MetadataDocumentTimeout = TimeSpan.FromMilliseconds(300),
+                StallingMetadataDocuments = true,
+            });
 
             OAuthTestFlowException refused = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(() => server.OAuth.AuthorizeAsync(Client()));
 
@@ -168,7 +241,7 @@ namespace EasyReasy.Auth.Tests
         public void AddEasyReasyOAuthServer_AppReplacesTheMetadataDocumentHandler_StillFollowsNoRedirects(bool httpClientHandler)
         {
             ServiceCollection services = new ServiceCollection();
-            services.AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(HostedOAuthServer.DefaultOptions());
+            services.AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(HostedOAuthServer.TestOptions());
             services.AddHttpClient(OAuthServerServiceCollectionExtensions.MetadataDocumentHttpClientName)
                 .ConfigurePrimaryHttpMessageHandler(() => httpClientHandler ? new HttpClientHandler() : new SocketsHttpHandler());
             using ServiceProvider provider = services.BuildServiceProvider();
@@ -179,7 +252,7 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public async Task Authorize_DocumentsOff_IsRefusedWithoutFetching()
         {
-            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(HostedOAuthServer.DefaultOptions() with { AllowClientIdMetadataDocuments = false });
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(HostedOAuthServer.TestOptions() with { AllowClientIdMetadataDocuments = false });
             server.MetadataDocuments.Serve(ClientId, Document());
 
             OAuthTestFlowException refused = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(() => server.OAuth.AuthorizeAsync(Client()));

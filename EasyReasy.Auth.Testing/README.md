@@ -3,11 +3,11 @@
 Test helpers for apps built on EasyReasy.Auth:
 
 - **A WebAuthn authenticator in software**, for testing passkey and security-key endpoints against the real `WebAuthnVerifier`. It reads the options your endpoint returned, holds a real key pair, and answers with the body the browser's `PublicKeyCredential.toJSON()` posts, so a test drives your endpoints the way a browser and an authenticator would.
-- **An OAuth test client and an in-memory store**, for driving your app's OAuth 2.1 authorization server end to end the way an MCP client and your consent page do ([below](#the-oauth-authorization-server)).
+- **An OAuth test client, an in-memory store and a metadata document server**, for driving your app's OAuth 2.1 authorization server end to end the way an MCP client and your consent page do ([below](#the-oauth-authorization-server)).
 
 > **For test projects only.** The authenticator signs ceremonies with a private key it holds in memory, and the store keeps nothing past the process. Never reference this package from production code.
 
-EasyReasy.Auth's own test suite uses both as its fakes, so the helpers your tests use are the ones the library's suite proves.
+EasyReasy.Auth's own test suite uses them as its fakes, so the helpers your tests use are the ones the library's suite proves.
 
 ## Install
 
@@ -109,18 +109,20 @@ Only the `none` attestation format is written.
 
 ## The OAuth authorization server
 
-`OAuthTestClient` drives your app's OAuth authorization server (EasyReasy.Auth section 17) the way an MCP client and your consent page do, over your test host's `HttpClient`. `InMemoryOAuthServerStore` stands in for your `IOAuthServerStore`. Your grant handler is the real one, so a test shows what it decides.
+`OAuthTestClient` drives your app's OAuth authorization server (EasyReasy.Auth section 17) the way an MCP client and your consent page do, over your test host's `HttpClient`. `InMemoryOAuthServerStore` stands in for your `IOAuthServerStore`, and `OAuthTestMetadataDocuments` for the internet the server fetches a client's metadata document from. Your grant handler is the real one, so a test shows what it decides.
 
 ```csharp
 [TestMethod]
 public async Task Connect_AgentForAPerson_CarriesTheOrganization()
 {
     // Program.cs registered AddEasyReasyOAuthServer<MyOAuthStore, MyGrantHandler> and opened /api/projects to
-    // connections with .AllowOAuthClients(); the test host replaces the store:
+    // connections with .AllowOAuthClients(); the test host replaces the store and serves metadata documents:
     //   services.AddSingleton<IOAuthServerStore>(new InMemoryOAuthServerStore());
+    //   services.AddOAuthTestMetadataDocuments(documents);
     OAuthTestClient oauth = new OAuthTestClient(client);     // a TestServer client: it does not follow redirects
 
-    OAuthTestRegisteredClient agent = await oauth.RegisterAsync("https://claude.ai/api/mcp/auth_callback", clientName: "Claude");
+    // A client that registers by metadata document, as MCP clients do by default: the server fetches it at its id.
+    OAuthTestRegisteredClient agent = documents.ServeClient("https://agent.example/client.json", "https://agent.example/callback", clientName: "Agent");
     string personToken = await SignInAsync("ada@lab.example");   // your app's own sign-in
 
     OAuthTestTokens tokens = await oauth.ConnectAsync(agent, personToken, new { organizationId = 7 }, resource: "https://app.example/mcp");
@@ -138,7 +140,7 @@ public async Task Connect_AgentForAPerson_CarriesTheOrganization()
 
 | Step | Does | Returns |
 |------|------|---------|
-| `RegisterAsync(redirectUri, method, name)` | `POST /oauth/register`; public by default, as MCP clients register | `OAuthTestRegisteredClient` |
+| `RegisterAsync(redirectUri, method, name)` | `POST /oauth/register`; public by default, as MCP clients register. Needs `AllowDynamicClientRegistration = true` in the server's options: dynamic registration is off by default | `OAuthTestRegisteredClient` |
 | `AuthorizeAsync(client, resource, scope, redirectUri)` | `GET /oauth/authorize` with a fresh PKCE verifier and state; reads the redirect to your consent page | `OAuthTestAuthorization` with the request id and the redirect URI it named |
 | `GetRequestAsync(authorization, accessToken)` | what your consent page reads | `OAuthAuthorizationRequestDetails` |
 | `ApproveAsync(authorization, accessToken, body)` | approves as the signed-in person with your approval body; checks the redirect's `state` and `iss` | the code |
@@ -147,7 +149,9 @@ public async Task Connect_AgentForAPerson_CarriesTheOrganization()
 | `RefreshAsync(client, refreshToken)` | `POST /oauth/token` with `refresh_token` | `OAuthTestTokens` |
 | `RevokeAsync(client, token)` | `POST /oauth/revoke` | |
 
-A client authenticates the way it registered: by `client_id` alone, a Basic header or the form body. For a client identified by a metadata document, or one your test stored directly, build the `OAuthTestRegisteredClient` yourself.
+A client authenticates the way it registered: by `client_id` alone, a Basic header or the form body. For a client your test stored directly, build the `OAuthTestRegisteredClient` yourself.
+
+**Metadata document clients.** `services.AddOAuthTestMetadataDocuments(documents)` in the test host, after your app's own registrations, makes the server fetch every client ID metadata document from `documents` instead of the network. `ServeClient(clientId, redirectUri, clientName)` serves a public client's document at its id and returns the client to drive. `Serve(url, body, status, headers)` serves a body of your own, to test what the server refuses or how it caches (headers written `Name: value`, such as `Cache-Control: max-age=600`); any other URL answers 404. `Requests` lists the fetches, so a test can count them. It replaces the server's real fetch, so the check that refuses a document on a loopback or private address does not run.
 
 **Refusals.** Any answer other than a successful step's throws `OAuthTestFlowException` with the `StatusCode`, the OAuth `Error` (`invalid_grant`, `invalid_client`, `access_denied`...) and the `ErrorDescription`, which for a 403 from your handler's `Refuse(detail)` is that detail:
 

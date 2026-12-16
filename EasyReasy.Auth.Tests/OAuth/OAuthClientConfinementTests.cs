@@ -34,7 +34,7 @@ namespace EasyReasy.Auth.Tests
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
             HostedOAuthServer.ConnectedClient connected = await server.ConnectPublicClientAsync();
-            server.Clock.Advance(HostedOAuthServer.DefaultOptions().AccessTokenLifetime + TimeSpan.FromMinutes(5));
+            server.Clock.Advance(HostedOAuthServer.TestOptions().AccessTokenLifetime + TimeSpan.FromMinutes(5));
 
             using HttpResponseMessage response = await server.GetMeAsync(connected.Tokens.AccessToken);
 
