@@ -1651,7 +1651,7 @@ oauth.Authorization.RequireRateLimiting("oauth-anonymous");
 app.MapGroup("/mcp").RequireAuthorization().AllowOAuthClients();   // what connections may call
 ```
 
-`AddEasyReasyOAuthServer` validates the options and throws one `ArgumentException` listing every problem. `AddOAuthServerEndpoints` throws at startup if the server or `AddEasyReasyAuth` is not registered. It returns `OAuthServerEndpoints`, one builder per endpoint (`Registration` is null when registration is off), so you can add a rate limiting policy, a filter or a marker your middleware reads to one endpoint without matching its path. The store and handler are registered as scoped. `OAuthServerOptions` is a record, so a variant (another environment, a test) is `options with { ... }`.
+`AddEasyReasyOAuthServer` validates the options and throws one `ArgumentException` listing every problem. `options.FindProblems()` runs the same check and returns the problems as a list, empty when the options are valid, so you can check options (in a health check or a test) without registering a server. `AddOAuthServerEndpoints` throws at startup if the server or `AddEasyReasyAuth` is not registered. It returns `OAuthServerEndpoints`, one builder per endpoint (`Registration` is null when registration is off), so you can add a rate limiting policy, a filter or a marker your middleware reads to one endpoint without matching its path. The store and handler are registered as scoped. `OAuthServerOptions` is a record, so a variant (another environment, a test) is `options with { ... }`.
 
 | Option | Default | Description |
 |---|---|---|
@@ -1797,7 +1797,7 @@ Every refresh token under the grant stops working at once, and every code of it 
 
 #### Calling with a client's token
 
-A client's access token has `Resource` as its audience (`aud`), as RFC 8707 and the MCP spec ask, carries your issuer when you set one, and is signed with a separate key derived from your JWT secret by HKDF, never with the secret itself. `AddEasyReasyAuth` registers a JWT bearer scheme of its own for these, which checks that signature, `Resource` as the audience, and your issuer when you set one; without the server it has no resource and refuses every token. An opened endpoint authenticates with exactly two schemes, your app's JWT bearer and this one, so your tokens keep working there and a connection's works too. Another sign-in scheme of yours (a cookie scheme, say) is not run there unless the endpoint's own authorization names it, as `[Authorize(AuthenticationSchemes = "...")]` does; the schemes combine. Nowhere else does that scheme run, and your bearer cannot validate a connection's token whatever its audience or other settings, so this holds however your pipeline is wired and whether or not you call `UseEasyReasyAuth`.
+A client's access token has `Resource` as its audience (`aud`), as RFC 8707 and the MCP spec ask, carries your issuer when you set one, and is signed with a separate key derived from your JWT secret by HKDF, never with the secret itself. `AddEasyReasyAuth` registers a JWT bearer scheme of its own for these, which checks that signature, `Resource` as the audience, and your issuer when you set one; without the server it has no resource and refuses every token. An opened endpoint authenticates with exactly two schemes, your app's JWT bearer and this one, so your tokens keep working there and a connection's works too. Another sign-in scheme of yours (a cookie scheme, say) is not run there unless the endpoint's own authorization names it, as `[Authorize(AuthenticationSchemes = "...")]` does; the schemes combine. Nowhere else does that scheme run unless code of yours names it (below), and your bearer cannot validate a connection's token whatever its audience or other settings, so this holds however your pipeline is wired and whether or not you call `UseEasyReasyAuth`.
 
 ```csharp
 app.MapGet("/api/projects", ListProjects).RequireAuthorization().AllowOAuthClients();
@@ -1809,6 +1809,25 @@ public class ProjectsController : ControllerBase { ... }
 Everywhere else the token is invalid: a protected endpoint answers 401 with `WWW-Authenticate: Bearer error="invalid_token"`, and an anonymous one runs as for an anonymous caller. `[AllowOAuthClients]` is authorization data, as `[Authorize]` is, naming only the schemes: the endpoint's own authorization still applies, so a connection that lacks a role an opened endpoint requires gets 403, and on an endpoint with no authorization of its own it requires a signed-in caller, as a bare `[Authorize]` does. The consent endpoints are never open to connections. `HttpContext.GetOAuthClientId()` (or `GetClaimValue(EasyReasyClaim.ClientId)`) returns its `client_id`, and null for a first-party token, so an endpoint can tell a connection from a browser session. `GetRefreshFamilyId()` returns the connection's family id, which names a family in `IOAuthServerStore`, not in `IRefreshTokenStore`: `RetireFamilyAsync` with it does nothing.
 
 The connection's scheme is named `OAuthConnectionDefaults.AuthenticationScheme`, as `JwtBearerDefaults.AuthenticationScheme` names your bearer's. Name it to authenticate a connection's token from code of your own that is not an opened endpoint, such as a handler that runs before routing: `await httpContext.AuthenticateAsync(OAuthConnectionDefaults.AuthenticationScheme)`.
+
+To route a request between a scheme of your own (an API key, say) and the connection's, ask `IOAuthConnectionTokenCheck`, which `AddEasyReasyAuth` registers, rather than reading the token unvalidated. `IsConnectionToken(bearerToken)` answers true when the token's signature holds under the key connection tokens are signed with, and false for your own tokens and anything that is not a JWT:
+
+```csharp
+builder.Services.AddAuthentication().AddPolicyScheme("ApiKeyOrConnection", null, options =>
+{
+    options.ForwardDefaultSelector = httpContext =>
+    {
+        string? bearerToken = ReadBearerToken(httpContext);   // your own: the header, without "Bearer "
+        IOAuthConnectionTokenCheck check = httpContext.RequestServices.GetRequiredService<IOAuthConnectionTokenCheck>();
+        return check.IsConnectionToken(bearerToken) ? OAuthConnectionDefaults.AuthenticationScheme : "ApiKey";
+    };
+});
+
+app.MapGet("/api/files", ListFiles)
+    .RequireAuthorization(policy => policy.AddAuthenticationSchemes("ApiKeyOrConnection").RequireAuthenticatedUser());
+```
+
+Naming the policy scheme on an endpoint opens it to connections, as `AllowOAuthClients` does, so name it only on endpoints meant for them, and never make it a default scheme: wherever it runs, a connection's token is accepted. The check reads the signature only, not the lifetime, issuer or audience: an expired connection token still routes to the connection scheme, which refuses it with its reason. It picks a scheme; the scheme it picks authenticates.
 
 **The 403 for a missing scope.** The server puts no granted scope on a token: your handler decides what an approval grants and puts it in the claims, and your endpoints decide what each operation needs. When a connection's token lacks a scope, answer with `OAuthResults.InsufficientScope`, naming every scope the operation needs, not only the missing ones:
 
@@ -2165,6 +2184,12 @@ Version 5.22.0 brings the OAuth 2.1 authorization server in line with the MCP au
 
 ### New: `OAuthConnectionDefaults.AuthenticationScheme`
 - **The connection token's scheme name, now public**, to authenticate a connection's token from code of your own: `httpContext.AuthenticateAsync(OAuthConnectionDefaults.AuthenticationScheme)`. The scheme itself is unchanged.
+
+### New: `IOAuthConnectionTokenCheck`
+- **Tells a connection's access token from any other bearer token** by its signature, so a handler of your own can route a request to `OAuthConnectionDefaults.AuthenticationScheme` or to its own scheme without reading the token unvalidated. `AddEasyReasyAuth` registers it. See [Calling with a client's token](#calling-with-a-clients-token).
+
+### New: `OAuthServerOptions.FindProblems`
+- **The options' validation as a list of problems**, the same check `AddEasyReasyOAuthServer` runs before it throws, so you can check options without registering a server. Its messages are unchanged.
 
 ### Changed: a client metadata document is cached by its HTTP cache headers
 - **The document is kept as its response's cache headers say**, where every usable one was kept 5 minutes: not at all for `no-store`, `no-cache`, `max-age=0` or an `Expires` already past, for its stated lifetime up to one hour, and 5 minutes still when it has no cache headers. A client whose document says not to keep it is fetched on each authorization.

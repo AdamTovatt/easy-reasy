@@ -35,6 +35,43 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
+        public void FindProblems_ValidOptions_IsEmpty()
+        {
+            Assert.AreEqual(0, HostedOAuthServer.TestOptions().FindProblems().Count);
+        }
+
+        [TestMethod]
+        public void FindProblems_InvalidOptions_ListsEachProblemOnce()
+        {
+            OAuthServerOptions options = new OAuthServerOptions
+            {
+                IssuerUrl = "https://app.example/tenant",
+                Resource = "https://app.example/mcp?x=1",
+                ConsentPageUrl = "//evil.example/consent",
+                SweepInterval = TimeSpan.FromDays(50),
+            };
+
+            IReadOnlyList<string> problems = options.FindProblems();
+
+            CollectionAssert.AreEquivalent(
+                new[] { nameof(OAuthServerOptions.IssuerUrl), nameof(OAuthServerOptions.Resource), nameof(OAuthServerOptions.ConsentPageUrl), nameof(OAuthServerOptions.SweepInterval) },
+                problems.Select(problem => problem.Split(' ')[0]).ToArray(),
+                string.Join("\n", problems));
+        }
+
+        [TestMethod]
+        public void AddEasyReasyOAuthServer_InvalidOptions_ThrowsWhatFindProblemsFinds()
+        {
+            OAuthServerOptions options = HostedOAuthServer.TestOptions() with { ConsentPageUrl = "consent", RefreshTokenLifetime = TimeSpan.Zero };
+            Assert.AreEqual(2, options.FindProblems().Count);
+
+            ArgumentException exception = Assert.ThrowsException<ArgumentException>(
+                () => new ServiceCollection().AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(options));
+
+            Assert.AreEqual(ArgumentProblems.CreateException(options.FindProblems(), nameof(OAuthServerOptions), "options").Message, exception.Message);
+        }
+
+        [TestMethod]
         [DataRow("http://app.example", DisplayName = "http off loopback")]
         [DataRow("https://app.example?x=1", DisplayName = "query")]
         [DataRow("https://app.example#x", DisplayName = "fragment")]

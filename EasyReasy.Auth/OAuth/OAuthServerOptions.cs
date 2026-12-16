@@ -2,7 +2,8 @@ namespace EasyReasy.Auth
 {
     /// <summary>
     /// Options for the OAuth 2.1 authorization server, passed to
-    /// <see cref="OAuthServerServiceCollectionExtensions.AddEasyReasyOAuthServer{TStore, THandler}"/> and validated there.
+    /// <see cref="OAuthServerServiceCollectionExtensions.AddEasyReasyOAuthServer{TStore, THandler}"/> and validated there
+    /// by <see cref="FindProblems"/>.
     /// A record, so a variant (per environment, or in a test) is written as a copy <c>with</c> what differs.
     /// </summary>
     public sealed record OAuthServerOptions
@@ -94,5 +95,101 @@ namespace EasyReasy.Auth
         /// <c>client_id_metadata_document_supported: false</c>.
         /// </summary>
         public bool AllowClientIdMetadataDocuments { get; init; } = true;
+
+        /// <summary>
+        /// Every problem with these options, the same check
+        /// <see cref="OAuthServerServiceCollectionExtensions.AddEasyReasyOAuthServer{TStore, THandler}"/> runs before it
+        /// registers anything, so an application can check its options without registering a server.
+        /// </summary>
+        /// <returns>One message per problem; empty when the options are valid.</returns>
+        public IReadOnlyList<string> FindProblems()
+        {
+            return FindProblems(out _, out _);
+        }
+
+        /// <summary>
+        /// Every problem with these options, and the issuer and resource as parsed, for
+        /// <see cref="OAuthServerSettings.Create"/> to build its settings from.
+        /// </summary>
+        /// <param name="issuer">The parsed <see cref="IssuerUrl"/>, or null when it is invalid.</param>
+        /// <param name="resource">The parsed <see cref="Resource"/>, or null when it is invalid.</param>
+        /// <returns>One message per problem; empty when the options are valid.</returns>
+        internal IReadOnlyList<string> FindProblems(out Uri? issuer, out Uri? resource)
+        {
+            List<string> problems = new List<string>();
+
+            if (!OAuthUrl.TryParseSecureContextUrl(IssuerUrl, out issuer)
+                || OAuthUrl.PathWithoutTrailingSlash(issuer).Length > 0
+                || !string.IsNullOrEmpty(issuer.Query)
+                || OAuthUrl.HasFragment(IssuerUrl))
+            {
+                problems.Add($"{nameof(IssuerUrl)} '{IssuerUrl}' must be an absolute https URL (or http on a loopback host) with no path, query or fragment.");
+                issuer = null;
+            }
+
+            if (!OAuthUrl.TryParseSecureContextUrl(Resource, out resource)
+                || !string.IsNullOrEmpty(resource.Query)
+                || OAuthUrl.HasFragment(Resource))
+            {
+                problems.Add($"{nameof(Resource)} '{Resource}' must be an absolute https URL (or http on a loopback host) with no query or fragment.");
+                resource = null;
+            }
+            else if (issuer != null && OAuthUrl.Origin(resource) != OAuthUrl.Origin(issuer))
+            {
+                problems.Add($"{nameof(Resource)} '{Resource}' must be on the same origin as {nameof(IssuerUrl)} '{IssuerUrl}': the tokens this server issues are only accepted by this server.");
+                resource = null;
+            }
+
+            if (!IsAllowedConsentPageUrl(ConsentPageUrl))
+            {
+                problems.Add($"{nameof(ConsentPageUrl)} '{ConsentPageUrl}' must be an absolute https URL (or http on a loopback host) or a path starting with '/', without a fragment.");
+            }
+
+            if (ScopesSupported == null || !ScopesSupported.All(OAuthScope.IsValidToken))
+            {
+                problems.Add($"{nameof(ScopesSupported)} must hold only {OAuthScope.TokenRule}.");
+            }
+
+            AddIfNotPositive(problems, AccessTokenLifetime, nameof(AccessTokenLifetime));
+            AddIfNotPositive(problems, RefreshTokenLifetime, nameof(RefreshTokenLifetime));
+            AddIfNotPositive(problems, AuthorizationCodeLifetime, nameof(AuthorizationCodeLifetime));
+            AddIfNotPositive(problems, AuthorizationRequestLifetime, nameof(AuthorizationRequestLifetime));
+            AddIfNotPositive(problems, SweepInterval, nameof(SweepInterval));
+            if (SweepInterval > StoreSweep.MaxInterval)
+            {
+                problems.Add($"{nameof(SweepInterval)} must be at most {StoreSweep.MaxInterval.TotalDays} days, a timer's longest period; got {SweepInterval}.");
+            }
+
+            if (UnusedClientLifetime != null)
+            {
+                AddIfNotPositive(problems, UnusedClientLifetime.Value, nameof(UnusedClientLifetime));
+            }
+
+            return problems;
+        }
+
+        private static bool IsAllowedConsentPageUrl(string? consentPageUrl)
+        {
+            if (string.IsNullOrEmpty(consentPageUrl) || OAuthUrl.HasFragment(consentPageUrl))
+            {
+                return false;
+            }
+
+            // "//host/path" is a scheme-relative URL to another host, not a path.
+            if (consentPageUrl.StartsWith('/'))
+            {
+                return !consentPageUrl.StartsWith("//", StringComparison.Ordinal) && !consentPageUrl.StartsWith("/\\", StringComparison.Ordinal);
+            }
+
+            return OAuthUrl.TryParseSecureContextUrl(consentPageUrl, out _);
+        }
+
+        private static void AddIfNotPositive(List<string> problems, TimeSpan value, string name)
+        {
+            if (value <= TimeSpan.Zero)
+            {
+                problems.Add($"{name} must be positive; got {value}.");
+            }
+        }
     }
 }

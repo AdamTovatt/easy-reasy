@@ -131,94 +131,21 @@ namespace EasyReasy.Auth
         }
 
         /// <summary>
-        /// Validates the options, reporting every problem in one exception.
+        /// Validates the options with <see cref="OAuthServerOptions.FindProblems"/>, reporting every problem in one
+        /// exception.
         /// </summary>
         /// <param name="options">The options.</param>
         /// <returns>The settings.</returns>
         /// <exception cref="ArgumentException">The options are invalid.</exception>
         public static OAuthServerSettings Create(OAuthServerOptions options)
         {
-            List<string> errors = new List<string>();
-
-            Uri? issuer = null;
-            if (!OAuthUrl.TryParseSecureContextUrl(options.IssuerUrl, out issuer)
-                || OAuthUrl.PathWithoutTrailingSlash(issuer).Length > 0
-                || !string.IsNullOrEmpty(issuer.Query)
-                || OAuthUrl.HasFragment(options.IssuerUrl))
+            IReadOnlyList<string> problems = options.FindProblems(out Uri? issuer, out Uri? resource);
+            if (problems.Count > 0 || issuer == null || resource == null)
             {
-                errors.Add($"{nameof(OAuthServerOptions.IssuerUrl)} '{options.IssuerUrl}' must be an absolute https URL (or http on a loopback host) with no path, query or fragment.");
-                issuer = null;
-            }
-
-            Uri? resource = null;
-            if (!OAuthUrl.TryParseSecureContextUrl(options.Resource, out resource)
-                || !string.IsNullOrEmpty(resource.Query)
-                || OAuthUrl.HasFragment(options.Resource))
-            {
-                errors.Add($"{nameof(OAuthServerOptions.Resource)} '{options.Resource}' must be an absolute https URL (or http on a loopback host) with no query or fragment.");
-                resource = null;
-            }
-            else if (issuer != null && OAuthUrl.Origin(resource) != OAuthUrl.Origin(issuer))
-            {
-                errors.Add($"{nameof(OAuthServerOptions.Resource)} '{options.Resource}' must be on the same origin as {nameof(OAuthServerOptions.IssuerUrl)} '{options.IssuerUrl}': the tokens this server issues are only accepted by this server.");
-                resource = null;
-            }
-
-            if (!IsAllowedConsentPageUrl(options.ConsentPageUrl))
-            {
-                errors.Add($"{nameof(OAuthServerOptions.ConsentPageUrl)} '{options.ConsentPageUrl}' must be an absolute https URL (or http on a loopback host) or a path starting with '/', without a fragment.");
-            }
-
-            if (options.ScopesSupported == null || !options.ScopesSupported.All(OAuthScope.IsValidToken))
-            {
-                errors.Add($"{nameof(OAuthServerOptions.ScopesSupported)} must hold only {OAuthScope.TokenRule}.");
-            }
-
-            AddIfNotPositive(errors, options.AccessTokenLifetime, nameof(OAuthServerOptions.AccessTokenLifetime));
-            AddIfNotPositive(errors, options.RefreshTokenLifetime, nameof(OAuthServerOptions.RefreshTokenLifetime));
-            AddIfNotPositive(errors, options.AuthorizationCodeLifetime, nameof(OAuthServerOptions.AuthorizationCodeLifetime));
-            AddIfNotPositive(errors, options.AuthorizationRequestLifetime, nameof(OAuthServerOptions.AuthorizationRequestLifetime));
-            AddIfNotPositive(errors, options.SweepInterval, nameof(OAuthServerOptions.SweepInterval));
-            if (options.SweepInterval > StoreSweep.MaxInterval)
-            {
-                errors.Add($"{nameof(OAuthServerOptions.SweepInterval)} must be at most {StoreSweep.MaxInterval.TotalDays} days, a timer's longest period; got {options.SweepInterval}.");
-            }
-
-            if (options.UnusedClientLifetime != null)
-            {
-                AddIfNotPositive(errors, options.UnusedClientLifetime.Value, nameof(OAuthServerOptions.UnusedClientLifetime));
-            }
-
-            if (errors.Count > 0 || issuer == null || resource == null)
-            {
-                throw new ArgumentException($"Invalid {nameof(OAuthServerOptions)}:\n{string.Join("\n", errors)}", nameof(options));
+                throw ArgumentProblems.CreateException(problems, nameof(OAuthServerOptions), nameof(options));
             }
 
             return new OAuthServerSettings(options, issuer, resource);
-        }
-
-        private static bool IsAllowedConsentPageUrl(string? consentPageUrl)
-        {
-            if (string.IsNullOrEmpty(consentPageUrl) || OAuthUrl.HasFragment(consentPageUrl))
-            {
-                return false;
-            }
-
-            // "//host/path" is a scheme-relative URL to another host, not a path.
-            if (consentPageUrl.StartsWith('/'))
-            {
-                return !consentPageUrl.StartsWith("//", StringComparison.Ordinal) && !consentPageUrl.StartsWith("/\\", StringComparison.Ordinal);
-            }
-
-            return OAuthUrl.TryParseSecureContextUrl(consentPageUrl, out _);
-        }
-
-        private static void AddIfNotPositive(List<string> errors, TimeSpan value, string name)
-        {
-            if (value <= TimeSpan.Zero)
-            {
-                errors.Add($"{name} must be positive; got {value}.");
-            }
         }
     }
 }

@@ -1,4 +1,5 @@
 using Microsoft.IdentityModel.Tokens;
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -6,9 +7,10 @@ namespace EasyReasy.Auth
 {
     /// <summary>
     /// The signing key, issuer and clock skew <see cref="AuthServiceCollectionExtensions.AddEasyReasyAuth(Microsoft.Extensions.DependencyInjection.IServiceCollection, string, Action{EasyReasyAuthOptions}?)"/>
-    /// registered: the one place a token issuer or a bearer's validation is made from them. The app's own tokens are
-    /// signed with the secret. An OAuth connection's tokens are signed with a separate key derived from the secret, so
-    /// the app's bearer cannot validate a connection's token, and the connection bearer cannot validate the app's.
+    /// registered: the one place a token issuer, a bearer's validation or the connection token check is made from them.
+    /// The app's own tokens are signed with the secret. An OAuth connection's tokens are signed with a separate key
+    /// derived from the secret, so the app's bearer cannot validate a connection's token, and the connection bearer
+    /// cannot validate the app's.
     /// </summary>
     internal sealed class JwtSigningSettings
     {
@@ -94,6 +96,35 @@ namespace EasyReasy.Auth
             parameters.ValidateAudience = true;
             parameters.ValidAudiences = resource == null ? [] : [resource];
             return parameters;
+        }
+
+        /// <summary>
+        /// Whether a token is a JWT signed with HMAC-SHA256 under the connection key, as every connection access token
+        /// is. Only the signature is checked: not the lifetime, issuer or audience, and not the header's <c>alg</c>, since
+        /// whatever it names, only an HMAC-SHA256 under the connection key matches.
+        /// </summary>
+        /// <param name="token">The raw token.</param>
+        /// <returns>Whether the connection key signed it.</returns>
+        public bool IsSignedWithConnectionKey(string token)
+        {
+            string[] parts = token.Split('.');
+            if (parts.Length != 3)
+            {
+                return false;
+            }
+
+            if (!Base64Url.IsValid(parts[2], out int signatureLength) || signatureLength != HMACSHA256.HashSizeInBytes)
+            {
+                return false;
+            }
+
+            byte[] signature = Base64Url.DecodeFromChars(parts[2]);
+
+            // The signing input is the token's text up to the signature (RFC 7515 section 5.2), exactly as it came. The
+            // algorithm is written here and in JwtTokenService rather than shared: a test checks a token the server issued,
+            // so the two cannot drift apart unnoticed.
+            byte[] signingInput = Encoding.UTF8.GetBytes(token, 0, token.LastIndexOf('.'));
+            return CryptographicOperations.FixedTimeEquals(HMACSHA256.HashData(_connectionKey, signingInput), signature);
         }
 
         private TokenValidationParameters CreateValidationParameters(byte[] key, TimeProvider timeProvider)

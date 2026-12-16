@@ -16,11 +16,12 @@ namespace EasyReasy.Auth.Tests
     /// in-memory store, a fake grant handler, a recording audit logger, a settable clock and
     /// <see cref="OAuthTestMetadataDocuments"/> for metadata documents. It also serves the first-party refresh endpoint,
     /// <c>/api/me</c>, a protected endpoint open to connections that echoes the caller's claims, so a test can use the
-    /// tokens it gets, and seven more: one protected endpoint not
+    /// tokens it gets, and eight more: one protected endpoint not
     /// opened to connections, one opened by the attribute, one in a route group opened as a whole, one opened but
     /// requiring the admin role, one opened with no authorization of its own, one opened that refuses for missing scopes
     /// with <see cref="OAuthResults.InsufficientScope"/>, and one not opened that authenticates the connection's scheme
-    /// by <see cref="OAuthConnectionDefaults.AuthenticationScheme"/>; and
+    /// by <see cref="OAuthConnectionDefaults.AuthenticationScheme"/>, and one not opened that picks the connection's
+    /// scheme or the app's by <see cref="IOAuthConnectionTokenCheck"/> and authenticates with the one it picked; and
     /// <see cref="OpenedConnectionsController"/>, a controller opened as a whole. <see cref="HostedOAuthServerSetup"/>
     /// changes how EasyReasy.Auth is registered and wired.
     /// </summary>
@@ -41,6 +42,7 @@ namespace EasyReasy.Auth.Tests
         public const string OpenedWithoutPolicyPath = "/api/opened-without-policy";
         public const string OpenedNeedingScopesPath = "/api/opened-needing-scopes";
         public const string ConnectionSchemeProbePath = "/api/connection-scheme-probe";
+        public const string ConnectionRoutingProbePath = "/api/connection-routing-probe";
         public const string AppBearerChallengeError = "app_sign_in_required";
         public const string AppBearerForbiddenError = "app_forbidden";
 
@@ -227,6 +229,23 @@ namespace EasyReasy.Auth.Tests
                 AuthenticateResult result = await httpContext.AuthenticateAsync(OAuthConnectionDefaults.AuthenticationScheme);
                 return Results.Json(new Dictionary<string, object?>
                 {
+                    ["succeeded"] = result.Succeeded,
+                    ["client_id"] = result.Principal?.FindFirst(EasyReasyClaimTypes.ClientId)?.Value,
+                });
+            });
+
+            // Not opened to connections: routes the bearer token to the connection's scheme or the app's by the check, as
+            // a policy scheme of the app's own would, and authenticates with the one it picked.
+            app.MapGet(ConnectionRoutingProbePath, async (HttpContext httpContext, IOAuthConnectionTokenCheck check) =>
+            {
+                string? bearerToken = AuthenticationHeaderValue.TryParse(httpContext.Request.Headers.Authorization, out AuthenticationHeaderValue? header)
+                    ? header.Parameter
+                    : null;
+                string scheme = check.IsConnectionToken(bearerToken) ? OAuthConnectionDefaults.AuthenticationScheme : JwtBearerDefaults.AuthenticationScheme;
+                AuthenticateResult result = await httpContext.AuthenticateAsync(scheme);
+                return Results.Json(new Dictionary<string, object?>
+                {
+                    ["scheme"] = scheme,
                     ["succeeded"] = result.Succeeded,
                     ["client_id"] = result.Principal?.FindFirst(EasyReasyClaimTypes.ClientId)?.Value,
                 });
