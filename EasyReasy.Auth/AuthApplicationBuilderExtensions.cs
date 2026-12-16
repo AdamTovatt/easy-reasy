@@ -177,6 +177,7 @@ namespace EasyReasy.Auth
                 return Results.Unauthorized();
             })
                 .AllowAnonymous()
+                .WithMetadata(LibraryRouteMetadata.Instance)
                 .Produces<AuthResponse>(StatusCodes.Status200OK)
                 .ProducesValidationProblem(StatusCodes.Status400BadRequest)
                 .Produces(StatusCodes.Status401Unauthorized);
@@ -211,48 +212,49 @@ namespace EasyReasy.Auth
         /// <returns>The web application for chaining.</returns>
         public static WebApplication AddLoginAuthEndpoint(this WebApplication app)
         {
-            app.MapPost("/api/auth/login", async (LoginAuthRequest request, IAuthRequestValidationService validationService, IJwtTokenService jwtTokenService, HttpContext httpContext) =>
-            {
-                httpContext.SetNoStoreCacheControl();
-
-                Dictionary<string, string[]> missingFields = CollectMissingLoginFields(request);
-
-                if (missingFields.Count > 0)
-                {
-                    LoginResult missingCredentialsResult = LoginResult.Failed(
-                        LoginFailureReason.MissingCredentials,
-                        attemptedSubject: NullIfEmpty(request.Username));
-
-                    await InvokeAuditHookAsync(httpContext, (logger, ctx) => logger.OnLoginAsync(ctx, missingCredentialsResult));
-
-                    return Results.ValidationProblem(missingFields);
-                }
-
-                LoginResult result = await validationService.ValidateLoginRequestAsync(request, jwtTokenService, httpContext);
-
-                await InvokeAuditHookAsync(httpContext, (logger, ctx) => logger.OnLoginAsync(ctx, result));
-
-                if (result.Success && result.AuthResponse != null)
-                {
-                    // The validation service has already issued the session, so a token too large for the cookie
-                    // is logged and the sign-in still succeeds.
-                    if (httpContext.IsAccessTokenCookieEnabled())
-                    {
-                        httpContext.TrySetAccessTokenCookie(result.AuthResponse.Token);
-                    }
-
-                    httpContext.MarkAuthenticationSucceeded();
-                    return Results.Ok(result.AuthResponse);
-                }
-
-                return Results.Unauthorized();
-            })
+            app.MapPost("/api/auth/login", HandleLoginAsync)
                 .AllowAnonymous()
+                .WithMetadata(LibraryRouteMetadata.Instance)
                 .Produces<AuthResponse>(StatusCodes.Status200OK)
                 .ProducesValidationProblem(StatusCodes.Status400BadRequest)
                 .Produces(StatusCodes.Status401Unauthorized);
 
             return app;
+        }
+
+        /// <summary>
+        /// The username/password sign-in, shared by the body route and the refresh-token cookie route, which differ
+        /// only in the transport their endpoint was mapped with.
+        /// </summary>
+        private static async Task<IResult> HandleLoginAsync(LoginAuthRequest request, IAuthRequestValidationService validationService, IJwtTokenService jwtTokenService, HttpContext httpContext)
+        {
+            httpContext.SetNoStoreCacheControl();
+
+            Dictionary<string, string[]> missingFields = CollectMissingLoginFields(request);
+
+            if (missingFields.Count > 0)
+            {
+                LoginResult missingCredentialsResult = LoginResult.Failed(
+                    LoginFailureReason.MissingCredentials,
+                    attemptedSubject: NullIfEmpty(request.Username));
+
+                await InvokeAuditHookAsync(httpContext, (logger, ctx) => logger.OnLoginAsync(ctx, missingCredentialsResult));
+
+                return Results.ValidationProblem(missingFields);
+            }
+
+            LoginResult result = await validationService.ValidateLoginRequestAsync(request, jwtTokenService, httpContext);
+
+            await InvokeAuditHookAsync(httpContext, (logger, ctx) => logger.OnLoginAsync(ctx, result));
+
+            if (result.Success && result.AuthResponse != null)
+            {
+                // The validation service hands over only the AuthResponse, so a cookie route reads the refresh
+                // token's expiry from the store.
+                return await SessionResponseWriter.CompleteAsync(httpContext, result.AuthResponse, refreshTokenExpiresAt: null);
+            }
+
+            return Results.Unauthorized();
         }
 
         /// <summary>
@@ -279,14 +281,8 @@ namespace EasyReasy.Auth
                 if (result.Success)
                 {
                     // The old refresh token is already used up, so failing here would lose the new one: a token
-                    // too large for the cookie is logged and the refresh still succeeds.
-                    if (result.AuthResponse != null && httpContext.IsAccessTokenCookieEnabled())
-                    {
-                        httpContext.TrySetAccessTokenCookie(result.AuthResponse.Token);
-                    }
-
-                    httpContext.MarkAuthenticationSucceeded();
-                    return Results.Ok(result.AuthResponse);
+                    // too large for the access-token cookie is logged and the refresh still succeeds.
+                    return await SessionResponseWriter.CompleteAsync(httpContext, result.AuthResponse, result.RefreshTokenExpiresAt);
                 }
 
                 // A refused refresh ends this browser's session, so its cookie goes with it rather than outliving
@@ -297,7 +293,7 @@ namespace EasyReasy.Auth
                 }
 
                 return Results.Unauthorized();
-            }).AllowAnonymous();
+            }).AllowAnonymous().WithMetadata(LibraryRouteMetadata.Instance);
 
             return app;
         }
@@ -335,9 +331,120 @@ namespace EasyReasy.Auth
                 }
 
                 return Results.NoContent();
-            }).AllowAnonymous();
+            }).AllowAnonymous().WithMetadata(LibraryRouteMetadata.Instance);
 
             return app;
+        }
+
+        /// <summary>
+        /// Adds a browser session's sign-in, refresh and sign-out under <see cref="RefreshTokenCookieOptions.Path"/>,
+        /// keeping the refresh token in the <c>__Secure-refresh_token</c> cookie, which no script can read, instead of
+        /// the response body.
+        /// </summary>
+        /// <remarks>
+        /// Maps beside the body routes of <see cref="AddAuthEndpoints"/>, which native clients keep using unchanged:
+        /// <list type="bullet">
+        /// <item><description><c>POST {Path}/login</c> takes the same request, audit hook and validation service as
+        /// <see cref="AddLoginAuthEndpoint"/>, writes the cookie and answers with a <see cref="BrowserSessionResponse"/>,
+        /// the access token without the refresh token.</description></item>
+        /// <item><description><c>POST {Path}/refresh</c> takes no body: it rotates the token in the cookie through
+        /// <see cref="IRefreshTokenService.RefreshAsync"/>, rewrites the cookie and answers with a
+        /// <see cref="BrowserSessionResponse"/>; it answers each refusal as <see cref="BrowserSessionRefreshStatus"/>
+        /// describes: 403, 400 without the cookie, or 401.</description></item>
+        /// <item><description><c>POST {Path}/logout</c> takes no body: it revokes the cookie's family through
+        /// <see cref="IRefreshTokenService.LogoutAsync"/>, expires the cookie and always answers 204.</description></item>
+        /// </list>
+        /// Refresh and sign-out honour the cookie only on a <c>POST</c> whose <c>Origin</c> is one of
+        /// <see cref="RefreshTokenCookieOptions.AllowedOrigins"/>; another request gets a 403 or 204, changes nothing
+        /// and fires no audit hook. A refresh without the cookie, or refused by the service, expires the cookie. When
+        /// <see cref="EasyReasyAuthOptions.CookieTokenPaths"/> is non-empty, the access-token cookie is set and cleared
+        /// alongside, as on the body routes. Rotation, families and reuse detection are unchanged, so tabs sharing the
+        /// cookie must not refresh at the same time: the second would present a used token and end the session.
+        /// </remarks>
+        /// <param name="app">The web application.</param>
+        /// <param name="allowUsernamePassword">Whether to map the username/password sign-in. Default is true. Without
+        /// it, sessions start from a provider sign-in marked with
+        /// <see cref="RefreshTokenCookieEndpointConventionBuilderExtensions.WithRefreshTokenCookie"/>, or from an endpoint
+        /// of your own through <see cref="HttpContextExtensions.SetRefreshTokenCookieAsync(HttpContext, SessionStartResult)"/>.</param>
+        /// <returns>The endpoints, one builder each.</returns>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown when <see cref="EasyReasyAuthOptions.RefreshTokenCookie"/> is not set, or when
+        /// <see cref="IRefreshTokenService"/>, <see cref="IRefreshTokenStore"/> or (with the sign-in)
+        /// <see cref="IAuthRequestValidationService"/> is not registered; every problem is named in the one exception.
+        /// </exception>
+        public static RefreshTokenCookieEndpoints AddRefreshTokenCookieEndpoints(this WebApplication app, bool allowUsernamePassword = true)
+        {
+            // Without AddEasyReasyAuth nothing is registered, which reports as the option being off.
+            RefreshTokenCookie cookie = app.Services.GetService<RefreshTokenCookie>() ?? new RefreshTokenCookie(options: null);
+            IServiceProviderIsService serviceCheck = app.Services.GetRequiredService<IServiceProviderIsService>();
+            List<string> errors = new List<string>();
+
+            if (cookie.Path is not PathString path)
+            {
+                errors.Add($"{nameof(AddRefreshTokenCookieEndpoints)} needs the refresh-token cookie, but {RefreshTokenCookie.OptionNotSetProblem}");
+                path = PathString.Empty;
+            }
+
+            if (!serviceCheck.IsService(typeof(IRefreshTokenService)) || !serviceCheck.IsService(typeof(IRefreshTokenStore)))
+            {
+                errors.Add(
+                    $"{nameof(AddRefreshTokenCookieEndpoints)} needs {nameof(IRefreshTokenService)} and {nameof(IRefreshTokenStore)}, but they are not both registered. " +
+                    RefreshTokenCookie.RegisterRefreshTokenServiceAdvice);
+            }
+
+            if (allowUsernamePassword && !serviceCheck.IsService(typeof(IAuthRequestValidationService)))
+            {
+                errors.Add(
+                    $"{nameof(IAuthRequestValidationService)} is not registered in the DI container, but the username/password sign-in is enabled. " +
+                    $"Register it, e.g.: builder.Services.AddScoped<{nameof(IAuthRequestValidationService)}, MyAuthService>(); or pass allowUsernamePassword: false.");
+            }
+
+            if (errors.Count > 0)
+            {
+                throw new InvalidOperationException(string.Join("\n", errors));
+            }
+
+            RouteHandlerBuilder? login = allowUsernamePassword
+                ? app.MapPost(path.Add("/login").Value!, HandleLoginAsync)
+                    .AllowAnonymous()
+                    .WithMetadata(LibraryRouteMetadata.Instance)
+                    .WithRefreshTokenCookie()
+                    .Produces<BrowserSessionResponse>(StatusCodes.Status200OK)
+                    .ProducesValidationProblem(StatusCodes.Status400BadRequest)
+                    .Produces(StatusCodes.Status401Unauthorized)
+                : null;
+
+            RouteHandlerBuilder refresh = app.MapPost(path.Add("/refresh").Value!, async (IJwtTokenService jwtTokenService, HttpContext httpContext) =>
+            {
+                httpContext.SetNoStoreCacheControl();
+                BrowserSessionRefreshResult result = await SessionResponseWriter.RefreshFromCookieAsync(httpContext, cookie, jwtTokenService);
+                return result.ToHttpResult();
+            })
+                .AllowAnonymous()
+                .WithMetadata(LibraryRouteMetadata.Instance)
+                .WithRefreshTokenCookie()
+                .Produces<BrowserSessionResponse>(StatusCodes.Status200OK)
+                .Produces(StatusCodes.Status400BadRequest)
+                .Produces(StatusCodes.Status401Unauthorized)
+                .Produces(StatusCodes.Status403Forbidden);
+
+            RouteHandlerBuilder signOut = app.MapPost(path.Add("/logout").Value!, async (HttpContext httpContext) =>
+            {
+                httpContext.SetNoStoreCacheControl();
+                await SessionResponseWriter.SignOutFromCookieAsync(httpContext, cookie);
+                return Results.NoContent();
+            })
+                .AllowAnonymous()
+                .WithMetadata(LibraryRouteMetadata.Instance)
+                .WithRefreshTokenCookie()
+                .Produces(StatusCodes.Status204NoContent);
+
+            return new RefreshTokenCookieEndpoints
+            {
+                Login = login,
+                Refresh = refresh,
+                SignOut = signOut,
+            };
         }
 
         /// <summary>

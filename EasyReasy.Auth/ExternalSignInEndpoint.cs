@@ -87,6 +87,13 @@ namespace EasyReasy.Auth
         /// <see cref="ProgressiveDelayMiddleware"/> clears the IP's failure count. The audit record is written before
         /// the response; an exception thrown by the audit logger or by <paramref name="authenticate"/> propagates as a
         /// 500.
+        /// <para>
+        /// When the endpoint was marked with
+        /// <see cref="RefreshTokenCookieEndpointConventionBuilderExtensions.WithRefreshTokenCookie"/>, a success instead
+        /// keeps the refresh token in the <c>__Secure-refresh_token</c> cookie, living until the stored token's expiry
+        /// read from <see cref="IRefreshTokenStore"/>, and answers 200 with a <see cref="BrowserSessionResponse"/>,
+        /// which carries no refresh token.
+        /// </para>
         /// </remarks>
         /// <param name="httpContext">The sign-in request.</param>
         /// <param name="authenticate">
@@ -118,13 +125,9 @@ namespace EasyReasy.Auth
 
             if (result.Success && result.AuthResponse != null)
             {
-                if (httpContext.IsAccessTokenCookieEnabled())
-                {
-                    httpContext.TrySetAccessTokenCookie(result.AuthResponse.Token);
-                }
-
-                httpContext.MarkAuthenticationSucceeded();
-                return Results.Ok(result.AuthResponse);
+                // The provider's handler hands over only the AuthResponse, so an endpoint marked for the refresh-token
+                // cookie reads the refresh token's expiry from the store.
+                return await SessionResponseWriter.CompleteAsync(httpContext, result.AuthResponse, refreshTokenExpiresAt: null);
             }
 
             return Results.Unauthorized();

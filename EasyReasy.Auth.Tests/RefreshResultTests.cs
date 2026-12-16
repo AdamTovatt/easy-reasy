@@ -4,6 +4,29 @@ namespace EasyReasy.Auth.Tests
     public class RefreshResultTests
     {
         [TestMethod]
+        public void Succeeded_WithRefreshTokenExpiry_PopulatesItAndTheRest()
+        {
+            AuthResponse authResponse = new AuthResponse("jwt-token", "2025-01-01T00:00:00Z", "new-refresh-token");
+            DateTime expiresAt = new DateTime(2025, 1, 31, 0, 0, 0, DateTimeKind.Utc);
+
+            RefreshResult result = RefreshResult.Succeeded(authResponse, "new-refresh-token", expiresAt, subject: "user-42", familyId: "family-abc");
+
+            Assert.IsTrue(result.Success);
+            Assert.AreEqual(expiresAt, result.RefreshTokenExpiresAt);
+            Assert.AreEqual("user-42", result.Subject);
+            Assert.AreEqual("family-abc", result.FamilyId);
+        }
+
+        [TestMethod]
+        public void Succeeded_WithoutRefreshTokenExpiry_LeavesItNull()
+        {
+            AuthResponse authResponse = new AuthResponse("jwt-token", "2025-01-01T00:00:00Z", "new-refresh-token");
+
+            Assert.IsNull(RefreshResult.Succeeded(authResponse, "new-refresh-token", subject: "user-42").RefreshTokenExpiresAt);
+            Assert.IsNull(RefreshResult.Failed(RefreshFailureReason.TokenNotFound).RefreshTokenExpiresAt);
+        }
+
+        [TestMethod]
         public void Succeeded_ShouldCreateSuccessfulResult()
         {
             AuthResponse authResponse = new AuthResponse("jwt-token", "2025-01-01T00:00:00Z", "new-refresh-token");

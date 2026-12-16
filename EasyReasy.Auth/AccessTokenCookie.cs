@@ -1,9 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Primitives;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.Net.Http.Headers;
-using System.Text;
 
 namespace EasyReasy.Auth
 {
@@ -14,7 +12,8 @@ namespace EasyReasy.Auth
     /// </summary>
     /// <remarks>
     /// Reading and writing live together because they share one contract: the cookie's name, the prefixes it is
-    /// scoped to, and the attributes that make it safe to honour. <see cref="AuthServiceCollectionExtensions"/>
+    /// scoped to, and the attributes that make it safe to honour, which <see cref="ScopedSecureCookie"/> owns; this
+    /// class adds only its read policy and the lifetime read from the token. <see cref="AuthServiceCollectionExtensions"/>
     /// registers one instance, with an empty prefix list when the option is off. Its full name is also the logger
     /// category of the error <see cref="TryWriteCookies"/> logs, <c>EasyReasy.Auth.AccessTokenCookie</c>, which the
     /// README tells consumers to watch, so renaming this class changes a public contract.
@@ -28,21 +27,15 @@ namespace EasyReasy.Auth
         internal const string CookieName = "__Secure-access_token";
 
         /// <summary>
-        /// The largest cookie, name and value together, that browsers are required to store. A larger one is
-        /// dropped silently, so writing it would leave a sign-in that cannot open a tab and no error anywhere.
-        /// </summary>
-        internal const int MaxCookieBytes = 4096;
-
-        /// <summary>
         /// The advice that ends both the exception and the log entry for a token too large for the cookie.
         /// </summary>
         private const string FewerClaimsAdvice = "Put fewer claims on tokens issued to browsers.";
 
-        private readonly PathPrefixList _paths;
+        private readonly ScopedSecureCookie _cookie;
 
         internal AccessTokenCookie(IEnumerable<string> paths)
         {
-            _paths = new PathPrefixList(paths);
+            _cookie = new ScopedSecureCookie(CookieName, "access-token", FewerClaimsAdvice, paths);
         }
 
         /// <inheritdoc />
@@ -51,7 +44,7 @@ namespace EasyReasy.Auth
         /// <summary>
         /// Whether any prefix is listed, so the cookie is read and may be written.
         /// </summary>
-        internal bool IsEnabled => _paths.Prefixes.Count > 0;
+        internal bool IsEnabled => _cookie.IsEnabled;
 
         /// <summary>
         /// Returns the cookie token of a <c>GET</c> or <c>HEAD</c> request on a configured path that is not a protocol
@@ -75,29 +68,7 @@ namespace EasyReasy.Auth
                 return null;
             }
 
-            if (!_paths.Matches(request.Path))
-            {
-                return null;
-            }
-
-            // Parsed from the raw headers because Request.Cookies keeps only one of several same-named cookies. A
-            // second one means a sibling subdomain may have tossed its own, and which one is the user's cannot be
-            // told, so neither is used. The parser skips malformed neighbours rather than failing the whole header,
-            // and names compare ordinally, as browsers store them.
-            // OfType drops the null entries StringValues may hold. A Cookie header split across several fields
-            // (HTTP/2 may send one per cookie) is parsed as one list.
-            List<string> cookieHeaders = request.Headers.Cookie.OfType<string>().ToList();
-
-            if (!CookieHeaderValue.TryParseList(cookieHeaders, out IList<CookieHeaderValue>? cookies))
-            {
-                return null;
-            }
-
-            CookieHeaderValue[] matches = cookies
-                .Where(cookie => StringSegment.Equals(cookie.Name, CookieName, StringComparison.Ordinal))
-                .ToArray();
-
-            return matches.Length == 1 ? matches[0].Value.Value : null;
+            return _cookie.ReadSingle(request);
         }
 
         /// <summary>
@@ -105,18 +76,11 @@ namespace EasyReasy.Auth
         /// living exactly as long as the token's own <c>exp</c>, measured on <paramref name="timeProvider"/>.
         /// </summary>
         /// <exception cref="ArgumentException">Thrown when the token is not a JWT or has no <c>exp</c> claim.</exception>
-        /// <exception cref="InvalidOperationException">Thrown when the cookie would exceed <see cref="MaxCookieBytes"/>.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when the cookie would exceed <see cref="ScopedSecureCookie.MaxCookieBytes"/>.</exception>
         internal void WriteCookies(HttpContext context, string accessToken, TimeProvider timeProvider)
         {
             long maxAgeSeconds = ReadSecondsUntilExpiry(accessToken, timeProvider);
-
-            if (!FitsInCookie(accessToken, out int cookieBytes))
-            {
-                throw new InvalidOperationException(
-                    $"{DescribeOversizedCookie(cookieBytes)} A browser would drop it silently. {FewerClaimsAdvice}");
-            }
-
-            AppendCookies(context, accessToken, maxAgeSeconds);
+            _cookie.Write(context, accessToken, maxAgeSeconds);
         }
 
         /// <summary>
@@ -134,17 +98,17 @@ namespace EasyReasy.Auth
         {
             long maxAgeSeconds = ReadSecondsUntilExpiry(accessToken, timeProvider);
 
-            if (!FitsInCookie(accessToken, out int cookieBytes))
+            if (!_cookie.Fits(accessToken, out int cookieBytes))
             {
-                ClearCookies(context);
+                _cookie.Clear(context);
                 logger.LogError(
                     "{Problem} It was cleared instead of written. The sign-in succeeded, but this browser cannot open cookie-path tabs until a token fits. {Advice}",
-                    DescribeOversizedCookie(cookieBytes),
+                    _cookie.DescribeOversized(cookieBytes),
                     FewerClaimsAdvice);
                 return false;
             }
 
-            AppendCookies(context, accessToken, maxAgeSeconds);
+            _cookie.Write(context, accessToken, maxAgeSeconds);
             return true;
         }
 
@@ -153,10 +117,7 @@ namespace EasyReasy.Auth
         /// </summary>
         internal void ClearCookies(HttpContext context)
         {
-            foreach (PathString path in _paths.Prefixes)
-            {
-                AppendCookie(context, value: "", TimeSpan.Zero, path);
-            }
+            _cookie.Clear(context);
         }
 
         /// <summary>
@@ -168,56 +129,6 @@ namespace EasyReasy.Auth
             return request.Headers.ContainsKey(HeaderNames.Upgrade)
                 || request.Headers.ContainsKey(HeaderNames.SecWebSocketKey)
                 || request.HttpContext.WebSockets.IsWebSocketRequest;
-        }
-
-        /// <summary>
-        /// The sentence naming the size and the limit, shared by the exception and the log entry so they cannot drift.
-        /// </summary>
-        private static string DescribeOversizedCookie(int cookieBytes)
-        {
-            return $"The access-token cookie would be {cookieBytes} bytes (name and value), over the {MaxCookieBytes}-byte limit browsers store.";
-        }
-
-        /// <summary>
-        /// Measures the cookie's name and value together against <see cref="MaxCookieBytes"/>.
-        /// </summary>
-        private static bool FitsInCookie(string accessToken, out int cookieBytes)
-        {
-            cookieBytes = Encoding.UTF8.GetByteCount(CookieName) + Encoding.UTF8.GetByteCount(accessToken);
-            return cookieBytes <= MaxCookieBytes;
-        }
-
-        private void AppendCookies(HttpContext context, string accessToken, long maxAgeSeconds)
-        {
-            foreach (PathString path in _paths.Prefixes)
-            {
-                AppendCookie(context, accessToken, TimeSpan.FromSeconds(maxAgeSeconds), path);
-            }
-        }
-
-        /// <summary>
-        /// Appends one <c>Set-Cookie</c> header with the fixed attributes.
-        /// </summary>
-        /// <remarks>
-        /// Written as a raw header rather than through <c>Response.Cookies</c>, so a consumer's cookie policy
-        /// middleware cannot drop it for consent or strip <c>Secure</c>: the attributes are the contract.
-        /// </remarks>
-        private static void AppendCookie(HttpContext context, string value, TimeSpan maxAge, PathString path)
-        {
-            SetCookieHeaderValue cookie = new SetCookieHeaderValue(CookieName, value)
-            {
-                // Max-Age rather than Expires, so a client clock that is off cannot move the expiry.
-                MaxAge = maxAge,
-
-                // The browser matches the full URL path, while the reader compares Request.Path, which excludes
-                // PathBase. No Domain, so the cookie is host-only and no sibling subdomain receives it.
-                Path = context.Request.PathBase.Add(path).ToUriComponent(),
-                Secure = true,
-                HttpOnly = true,
-                SameSite = Microsoft.Net.Http.Headers.SameSiteMode.Strict,
-            };
-
-            context.Response.Headers.Append(HeaderNames.SetCookie, cookie.ToString());
         }
 
         /// <summary>
@@ -243,9 +154,7 @@ namespace EasyReasy.Auth
             }
 
             DateTimeOffset expiresAt = new DateTimeOffset(DateTime.SpecifyKind(token.ValidTo, DateTimeKind.Utc));
-            double secondsLeft = Math.Floor((expiresAt - timeProvider.GetUtcNow()).TotalSeconds);
-
-            return secondsLeft > 0 ? (long)secondsLeft : 0;
+            return ScopedSecureCookie.SecondsUntil(expiresAt, timeProvider);
         }
     }
 }

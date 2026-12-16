@@ -304,6 +304,22 @@ namespace EasyReasy.Auth.Google.Tests
         }
 
         [TestMethod]
+        public async Task GoogleEndpoint_MarkedForTheRefreshTokenCookie_SetsTheCookieAndAnswersWithoutTheRefreshToken()
+        {
+            FakeGoogleAuthHandler handler = new FakeGoogleAuthHandler();
+            await using HostedApp host = await HostedApp.StartAsync(
+                AcceptingValidator(), handler, auditLogger: null,
+                configureEndpoints: endpoints => endpoints.SignIn.WithRefreshTokenCookie(),
+                refreshTokenCookie: RefreshTokenCookieProviderSupport.CreateOptions());
+            SessionStartResult session = await RefreshTokenCookieProviderSupport.StartSessionAsync(host.App.Services, "sub-cookie");
+            handler.ResponseToReturn = session.AuthResponse;
+
+            HttpResponseMessage response = await host.Client.PostAsJsonAsync("/api/auth/google", new { idToken = "valid-token" });
+
+            await RefreshTokenCookieProviderSupport.AssertCookieSessionAsync(response, session);
+        }
+
+        [TestMethod]
         public async Task AddGoogleAuthEndpoints_MetadataOnTheBuilder_ReachesOnlyThatEndpoint()
         {
             Dictionary<string, RouteHandlerBuilder> byEndpoint = new Dictionary<string, RouteHandlerBuilder>();
@@ -358,7 +374,8 @@ namespace EasyReasy.Auth.Google.Tests
                 IRefreshTokenService? refreshTokenService = null,
                 IReadOnlyList<string>? cookieTokenPaths = null,
                 ILoggerProvider? loggerProvider = null,
-                Action<GoogleAuthEndpoints>? configureEndpoints = null)
+                Action<GoogleAuthEndpoints>? configureEndpoints = null,
+                RefreshTokenCookieOptions? refreshTokenCookie = null)
             {
                 WebApplicationBuilder builder = WebApplication.CreateBuilder();
                 builder.WebHost.UseTestServer();
@@ -369,7 +386,11 @@ namespace EasyReasy.Auth.Google.Tests
                     builder.Logging.AddProvider(loggerProvider);
                 }
 
-                builder.Services.AddEasyReasyAuth(Secret, options => options.CookieTokenPaths = cookieTokenPaths ?? []);
+                builder.Services.AddEasyReasyAuth(Secret, options =>
+                {
+                    options.CookieTokenPaths = cookieTokenPaths ?? [];
+                    options.RefreshTokenCookie = refreshTokenCookie;
+                });
                 builder.Services.AddSingleton<IGoogleIdTokenValidator>(validator);
                 builder.Services.AddSingleton<IGoogleAuthHandler>(handler);
                 builder.Services.AddScoped<GoogleAuthService>();
@@ -382,6 +403,14 @@ namespace EasyReasy.Auth.Google.Tests
                 if (refreshTokenService != null)
                 {
                     builder.Services.AddSingleton<IRefreshTokenService>(refreshTokenService);
+                }
+
+                if (refreshTokenCookie != null)
+                {
+                    // On a fixed clock, so the cookie's Max-Age is exactly the stored token's lifetime.
+                    FakeTimeProvider clock = new FakeTimeProvider(new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero));
+                    builder.Services.AddSingleton<TimeProvider>(clock);
+                    RefreshTokenCookieProviderSupport.AddStoredSessions(builder.Services, clock);
                 }
 
                 WebApplication app = builder.Build();

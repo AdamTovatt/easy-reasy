@@ -23,6 +23,8 @@
     <Compile Include="..\EasyReasy.Auth.Tests\FakeTimeProvider.cs" Link="FakeTimeProvider.cs" />
     <Compile Include="..\EasyReasy.Auth.Tests\RecordingAuditLogger.cs" Link="RecordingAuditLogger.cs" />
     <Compile Include="..\EasyReasy.Auth.Tests\RecordingLoggerProvider.cs" Link="RecordingLoggerProvider.cs" />
+    <Compile Include="..\EasyReasy.Auth.Tests\FakeRefreshTokenStore.cs" Link="FakeRefreshTokenStore.cs" />
+    <Compile Include="..\EasyReasy.Auth.Tests\RefreshTokenCookieProviderSupport.cs" Link="RefreshTokenCookieProviderSupport.cs" />
     <Compile Include="..\EasyReasy.Auth.Tests\FakeBrowser.cs" Link="FakeBrowser.cs" />
     <Compile Include="..\EasyReasy.Auth.Tests\EndpointBuilderMarks.cs" Link="EndpointBuilderMarks.cs" />
     <Compile Include="..\EasyReasy.Auth.Tests\Keycloak\KeycloakAdmin.cs" Link="Keycloak\KeycloakAdmin.cs" />

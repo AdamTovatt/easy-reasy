@@ -21,5 +21,12 @@ namespace EasyReasy.Auth
         /// <see cref="EasyReasyClaimTypes.RefreshFamilyId"/> claim, and it is stable across the family's rotations.
         /// </summary>
         public required string FamilyId { get; init; }
+
+        /// <summary>
+        /// When the refresh token in <see cref="AuthResponse"/> expires, in UTC, as it was stored. The built-in
+        /// <see cref="IRefreshTokenService"/> always sets it; the refresh-token cookie lives exactly until then.
+        /// <c>null</c> from a service that does not say, in which case the cookie reads the expiry from the store.
+        /// </summary>
+        public DateTime? RefreshTokenExpiresAt { get; init; }
     }
 }

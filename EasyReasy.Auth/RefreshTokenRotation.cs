@@ -49,6 +49,21 @@ namespace EasyReasy.Auth
             string? serializedRoles,
             CancellationToken cancellationToken)
         {
+            StoredFamilyToken first = await StoreFirstTokenAsync(familyId, subject, authType, serializedClaims, serializedRoles, cancellationToken);
+            return new RefreshTokenCreationResult { RawToken = first.RawToken, FamilyId = familyId };
+        }
+
+        /// <summary>
+        /// Stores a new family's first refresh token and returns it raw, with the row stored for it.
+        /// </summary>
+        private async Task<StoredFamilyToken> StoreFirstTokenAsync(
+            string familyId,
+            string subject,
+            string authType,
+            string? serializedClaims,
+            string? serializedRoles,
+            CancellationToken cancellationToken)
+        {
             string rawToken = SecureToken.Generate();
             DateTime now = _timeProvider.GetUtcNow().UtcDateTime;
 
@@ -65,8 +80,13 @@ namespace EasyReasy.Auth
             };
 
             await _store.StoreAsync(storedToken, cancellationToken);
-            return new RefreshTokenCreationResult { RawToken = rawToken, FamilyId = familyId };
+            return new StoredFamilyToken(rawToken, storedToken);
         }
+
+        /// <summary>
+        /// A refresh token as handed to the client, with the row stored for it.
+        /// </summary>
+        private sealed record StoredFamilyToken(string RawToken, StoredRefreshToken Stored);
 
         /// <summary>
         /// Creates a family and issues its first access token the way <see cref="RotateAsync"/> issues every later one.
@@ -90,7 +110,7 @@ namespace EasyReasy.Auth
             string? serializedRoles,
             CancellationToken cancellationToken)
         {
-            RefreshTokenCreationResult family = await CreateFamilyAsync(familyId, subject, authType, serializedClaims, serializedRoles, cancellationToken);
+            StoredFamilyToken first = await StoreFirstTokenAsync(familyId, subject, authType, serializedClaims, serializedRoles, cancellationToken);
 
             // The first token is built from the stored form, exactly what a refresh reads back, so nothing the store
             // does not keep (a claim's value type, say) can make it differ from a refreshed token.
@@ -100,11 +120,16 @@ namespace EasyReasy.Auth
                 authType,
                 RefreshTokenClaims.DeserializeClaims(serializedClaims),
                 RefreshTokenClaims.DeserializeRoles(serializedRoles),
-                family.FamilyId,
-                family.RawToken,
+                familyId,
+                first.RawToken,
                 _timeProvider.GetUtcNow().UtcDateTime);
 
-            return new SessionStartResult { AuthResponse = authResponse, FamilyId = family.FamilyId };
+            return new SessionStartResult
+            {
+                AuthResponse = authResponse,
+                FamilyId = familyId,
+                RefreshTokenExpiresAt = first.Stored.ExpiresAt,
+            };
         }
 
         /// <summary>
@@ -243,7 +268,7 @@ namespace EasyReasy.Auth
                 return RefreshResult.Failed(RefreshFailureReason.TokenInvalidated, storedToken.Subject, storedToken.FamilyId);
             }
 
-            return RefreshResult.Succeeded(authResponse, newRawToken, storedToken.Subject, storedToken.FamilyId);
+            return RefreshResult.Succeeded(authResponse, newRawToken, newStoredToken.ExpiresAt, storedToken.Subject, storedToken.FamilyId);
         }
 
         /// <summary>

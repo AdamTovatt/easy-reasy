@@ -4,7 +4,7 @@ namespace EasyReasy.Auth
 {
     /// <summary>
     /// Represents the result of a refresh token operation.
-    /// Use the static factory methods <see cref="Succeeded"/> and <see cref="Failed"/> to create instances.
+    /// Use the static factory methods <c>Succeeded</c> and <see cref="Failed"/> to create instances.
     /// </summary>
     public sealed class RefreshResult
     {
@@ -49,13 +49,22 @@ namespace EasyReasy.Auth
         /// </summary>
         public string? FamilyId { get; }
 
+        /// <summary>
+        /// When <see cref="NewRefreshToken"/> expires, in UTC, as it was stored. The built-in
+        /// <see cref="IRefreshTokenService"/> sets it on every success; the refresh-token cookie lives exactly until then.
+        /// <c>null</c> on failure, and from a service that does not say, in which case the cookie reads the expiry from
+        /// the store.
+        /// </summary>
+        public DateTime? RefreshTokenExpiresAt { get; }
+
         private RefreshResult(
             bool success,
             AuthResponse? authResponse,
             string? newRefreshToken,
             RefreshFailureReason? failureReason,
             string? subject,
-            string? familyId)
+            string? familyId,
+            DateTime? refreshTokenExpiresAt)
         {
             Success = success;
             AuthResponse = authResponse;
@@ -63,6 +72,7 @@ namespace EasyReasy.Auth
             FailureReason = failureReason;
             Subject = subject;
             FamilyId = familyId;
+            RefreshTokenExpiresAt = refreshTokenExpiresAt;
         }
 
         /// <summary>
@@ -79,7 +89,26 @@ namespace EasyReasy.Auth
             string? subject = null,
             string? familyId = null)
         {
-            return new RefreshResult(true, authResponse, newRefreshToken, null, subject, familyId);
+            return new RefreshResult(true, authResponse, newRefreshToken, null, subject, familyId, refreshTokenExpiresAt: null);
+        }
+
+        /// <summary>
+        /// Creates a successful refresh result with a new token pair and the new refresh token's stored expiry.
+        /// </summary>
+        /// <param name="authResponse">The authentication response containing the new access token and refresh token.</param>
+        /// <param name="newRefreshToken">The new raw refresh token.</param>
+        /// <param name="refreshTokenExpiresAt">When the new refresh token expires, in UTC, as it was stored.</param>
+        /// <param name="subject">The subject identifier (user id) associated with the refresh token. Optional; defaults to <c>null</c>.</param>
+        /// <param name="familyId">The family identifier linking rotated refresh tokens. Optional; defaults to <c>null</c>.</param>
+        /// <returns>A successful <see cref="RefreshResult"/>.</returns>
+        public static RefreshResult Succeeded(
+            AuthResponse authResponse,
+            string newRefreshToken,
+            DateTime refreshTokenExpiresAt,
+            string? subject = null,
+            string? familyId = null)
+        {
+            return new RefreshResult(true, authResponse, newRefreshToken, null, subject, familyId, refreshTokenExpiresAt);
         }
 
         /// <summary>
@@ -94,7 +123,7 @@ namespace EasyReasy.Auth
             string? subject = null,
             string? familyId = null)
         {
-            return new RefreshResult(false, null, null, reason, subject, familyId);
+            return new RefreshResult(false, null, null, reason, subject, familyId, refreshTokenExpiresAt: null);
         }
     }
 }
