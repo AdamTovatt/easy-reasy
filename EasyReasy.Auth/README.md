@@ -21,7 +21,7 @@ EasyReasy.Auth makes it easy to issue, validate, and work with JWT tokens in you
 - **MFA primitives**: RFC 6238 TOTP generator (secret generation, `otpauth://` provisioning URI, code validation), RFC 4648 base32 codec, and AES-256-GCM secret cipher with key rotation — storage-agnostic building blocks for time-based one-time-password and encrypt-at-rest flows
 - **WebAuthn second factor and passkey sign-in**: Server-side verification of both FIDO2 ceremonies — security keys, Touch ID, Face ID and Windows Hello — for a user who has already passed a first factor, and usernameless passkey sign-in (discoverable credentials, user verification always required) as a separate, explicitly named mode
 - **WebSocket authentication**: Opt-in, per-path acceptance of the token in the `access_token` query string, for the browser `WebSocket` that cannot send an `Authorization` header
-- **Refresh token in an `HttpOnly` cookie**: Opt-in browser sessions that keep the refresh token where no script can read it, honoured only on a `POST` from an origin you list, beside the unchanged body routes for native clients (section 8)
+- **Refresh token in an `HttpOnly` cookie**: Opt-in browser sessions that keep the refresh token where no script can read it, honoured only on a `POST` from an origin you list, beside the body routes that return it in the body for native clients (section 8)
 - **Files in a new tab**: Opt-in, per-path acceptance of the token in a host-only, `HttpOnly`, `SameSite=Strict` cookie on `GET` and `HEAD`, set and cleared by the built-in endpoints, so opening a protected file needs the user's own browser session rather than a public link
 - **Testable clock**: One `TimeProvider` registered in DI drives token issuing, refreshing and validation, so tests can mint expired or not-yet-valid tokens
 - **OAuth 2.1 authorization server**: MCP clients and other systems connect once a person approves on your own consent page — authorization code with PKCE, rotating refresh tokens with reuse detection, revocation by token or by grant, discovery, dynamic client registration and client ID metadata documents, over a store you implement (section 17)
@@ -571,7 +571,7 @@ builder.Services.AddEasyReasyAuth(jwtSecret, options =>
 builder.Services.AddRefreshTokenService<MyRefreshTokenStore>();
 
 app.UseEasyReasyAuth();
-app.AddAuthEndpoints(allowRefresh: true);  // body routes, unchanged, for native clients
+app.AddAuthEndpoints(allowRefresh: true);  // body routes, refresh token in the body, for native clients
 app.AddRefreshTokenCookieEndpoints();      // POST /api/auth/session/login, /refresh, /logout for the browser
 ```
 
@@ -592,6 +592,15 @@ if (refreshed.ok) accessToken = (await refreshed.json()).token; // 400 (no cooki
 await fetch("/api/auth/session/logout", { method: "POST" });
 ```
 
+`AddRefreshTokenCookieEndpoints` returns a `RefreshTokenCookieEndpoints` with one builder per route, `Login`, `Refresh` and `Logout`, so metadata such as a rate limiting policy can go on one route alone:
+
+```csharp
+RefreshTokenCookieEndpoints session = app.AddRefreshTokenCookieEndpoints();
+session.Refresh.RequireRateLimiting("refresh");
+```
+
+An application whose sessions start only from a provider sign-in or an endpoint of its own passes `allowUsernamePassword: false`: the username/password sign-in is not mapped, `Login` is `null`, and `IAuthRequestValidationService` need not be registered.
+
 **The cookie:**
 - **Named `__Secure-refresh_token`**, `HttpOnly`, `Secure` (browsers accept it on `http://localhost`), `SameSite=Strict` and host-only (no `Domain`), written as a raw `Set-Cookie` header so a cookie policy middleware cannot drop it or strip `Secure`.
 - **`Path` is `PathBase` plus `RefreshTokenCookieOptions.Path`**, so the browser sends it to the refresh and sign-out under that path and nowhere else. A sign-in need not sit under the path, since its `Set-Cookie` carries it.
@@ -604,10 +613,10 @@ await fetch("/api/auth/session/logout", { method: "POST" });
 
 **Checked at startup:**
 - When `AddEasyReasyAuth` is called: `Path` follows the rules of `CookieTokenPaths` (starts with `/`, does not end with one), and `AllowedOrigins` lists at least one origin, each one a browser could send.
-- When `AddRefreshTokenCookieEndpoints` maps: the option is set, and `IRefreshTokenService`, `IRefreshTokenStore` and (for the sign-in) `IAuthRequestValidationService` are registered.
+- When `AddRefreshTokenCookieEndpoints` maps: the option is set, and `IRefreshTokenService` and (for the sign-in) `IAuthRequestValidationService` are registered.
 - When the application starts: a route this package maps (the body routes, the OAuth server's) that holds, equals or lies inside `Path` fails the start, as does an endpoint marked for the cookie with the option unset or no `IRefreshTokenStore` registered. A provider package's route may sit under the path and is not checked: it never reads the cookie, and the `Origin` check holds wherever the cookie travels. An endpoint of your own may sit under the path too.
 
-**Transport is chosen per endpoint when it is mapped, never guessed from the request.** The body routes keep answering with the refresh token exactly as before, so a native client and a browser can share one server. A provider package's sign-in keeps the refresh token in the cookie when its endpoint is marked:
+**Transport is chosen per endpoint when it is mapped, never guessed from the request.** The body routes answer with the refresh token in the body, so a native client and a browser can share one server. A provider package's sign-in keeps the refresh token in the cookie when its endpoint is marked:
 
 ```csharp
 app.AddGoogleAuthEndpoints().SignIn.WithRefreshTokenCookie();
@@ -636,7 +645,7 @@ app.MapPost("/api/auth/session/my-refresh", async (IJwtTokenService jwt, HttpCon
 // Sign-out, under the cookie's path: revokes the family and expires the cookie.
 app.MapPost("/api/auth/session/my-logout", async (HttpContext context) =>
 {
-    await context.SignOutWithRefreshTokenCookieAsync();
+    await context.LogoutWithRefreshTokenCookieAsync();
     return Results.NoContent();
 });
 ```
@@ -644,8 +653,8 @@ app.MapPost("/api/auth/session/my-logout", async (HttpContext context) =>
 `SetRefreshTokenCookieAsync` also takes a successful `RefreshResult`, for a refresh you made yourself. The helpers that issue a session mark the request with `MarkAuthenticationSucceeded`. `BrowserSessionResponse` has no public constructor: only these helpers and the built-in endpoints make one. A refresh the service refuses, or one without the cookie, expires the cookie. The audit hooks fire only for a request that reaches the service: a refresh or sign-out the `Origin` check refuses, or a refresh without the cookie, fires none (section 10). `SessionStartResult.RefreshTokenExpiresAt` and `RefreshResult.RefreshTokenExpiresAt` carry the stored expiry, which the built-in service always sets.
 
 **What stays with your application:**
-- **Serialize refreshes across tabs.** Every tab shares the one cookie, and rotation, families and reuse detection are unchanged: two tabs refreshing at once means the second presents a token the first has just used, which counts as reuse and ends the session. Let one tab refresh at a time, for example with the Web Locks API (`navigator.locks.request("refresh", ...)`), and have the others wait for its result.
-- **Keep the access token in memory.** The cookie protects the refresh token only; an access token written to storage is as exposed as before, for as long as it lives.
+- **Serialize refreshes across tabs.** Every tab shares the one cookie, and the cookie's token rotates and is checked for reuse like any refresh token: two tabs refreshing at once means the second presents a token the first has just used, which counts as reuse and ends the session. Let one tab refresh at a time, for example with the Web Locks API (`navigator.locks.request("refresh", ...)`), and have the others wait for its result.
+- **Keep the access token in memory.** The cookie protects the refresh token only; an access token written to storage is readable by any script in the page for as long as it lives.
 - **Send `credentials: "include"` on a cross-origin call.** Same-origin `fetch` sends the cookie by default; a page on another origin of the same site needs `credentials: "include"` and CORS that allows credentials from that origin.
 - **Keep the cookie out of your own logs,** as for the access-token cookie: requests under the path carry it in `Cookie`, and sign-in and refresh responses in `Set-Cookie`.
 
@@ -2107,7 +2116,7 @@ Set `EasyReasyAuthOptions.RefreshTokenCookie` to a path and the allowed origins,
 `.WithRefreshTokenCookie()` on a provider package's sign-in builder (for example `app.AddGoogleAuthEndpoints().SignIn`) makes it keep the refresh token in the cookie. The provider packages themselves are unchanged.
 
 ### New: the refresh-token cookie helpers, `BrowserSessionResponse` and `BrowserSessionRefreshResult`
-`HttpContext.SetRefreshTokenCookieAsync`, `RefreshWithRefreshTokenCookieAsync`, `SignOutWithRefreshTokenCookieAsync` and `IsRefreshTokenCookieEnabled`, for endpoints of your own. A refresh returns a `BrowserSessionRefreshResult`, whose `BrowserSessionRefreshStatus` tells a refused request (403), a missing cookie (400) and a refused token (401) apart, and whose `ToHttpResult()` answers each as the built-in refresh does.
+`HttpContext.SetRefreshTokenCookieAsync`, `RefreshWithRefreshTokenCookieAsync`, `LogoutWithRefreshTokenCookieAsync` and `IsRefreshTokenCookieEnabled`, for endpoints of your own. A refresh returns a `BrowserSessionRefreshResult`, whose `BrowserSessionRefreshStatus` tells a refused request (403), a missing cookie (400) and a refused token (401) apart, and whose `ToHttpResult()` answers each as the built-in refresh does.
 
 ### New: `SessionStartResult.RefreshTokenExpiresAt` and `RefreshResult.RefreshTokenExpiresAt`
 The stored expiry of the refresh token a session start or refresh issued, set by the built-in `IRefreshTokenService`, with a `RefreshResult.Succeeded` overload that takes it. An `IRefreshTokenService` of your own may leave it unset; the cookie then reads the expiry from `IRefreshTokenStore`.

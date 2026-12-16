@@ -35,7 +35,11 @@ namespace EasyReasy.Auth
                 return false;
             }
 
-            normalized = authority.ToLowerInvariant();
+            // A browser sends an internationalized host in its ASCII (punycode) form, so a host written in Unicode is
+            // compared in that form too. Only a DNS name has one: an IP literal keeps its brackets as written.
+            string host = uri.HostNameType == UriHostNameType.Dns ? uri.IdnHost : uri.Host;
+            string port = uri.IsDefaultPort ? "" : $":{uri.Port}";
+            normalized = $"{uri.Scheme}://{host}{port}".ToLowerInvariant();
             return true;
         }
     }

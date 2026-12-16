@@ -22,7 +22,7 @@ namespace EasyReasy.Auth
         {
             if (RefreshTokenCookieEndpointMetadata.IsOn(context))
             {
-                RefreshTokenCookie cookie = HttpContextExtensions.GetEnabledRefreshTokenCookie(
+                RefreshTokenCookie cookie = RefreshTokenCookie.GetEnabled(
                     context,
                     $"An endpoint marked with {nameof(RefreshTokenCookieEndpointConventionBuilderExtensions.WithRefreshTokenCookie)}");
                 BrowserSessionResponse body = await WriteCookieSessionAsync(context, cookie, authResponse, refreshTokenExpiresAt);
@@ -105,7 +105,7 @@ namespace EasyReasy.Auth
         /// read refuses changes nothing, so another page cannot sign the user out.
         /// </summary>
         /// <exception cref="InvalidOperationException">Thrown when the request lies outside the cookie's path.</exception>
-        internal static async Task SignOutFromCookieAsync(HttpContext context, RefreshTokenCookie cookie)
+        internal static async Task LogoutFromCookieAsync(HttpContext context, RefreshTokenCookie cookie)
         {
             if (!cookie.TryReadToken(context.Request, out string? refreshToken))
             {
@@ -142,6 +142,9 @@ namespace EasyReasy.Auth
         /// <remarks>
         /// Read here rather than carried on <see cref="AuthResponse"/>, whose public constructor and JSON every issuer
         /// and client share: the cookie is an additive feature of a minor release, so it does not change that type.
+        /// The store is the one source of the expiry for every issuer, including an application's handler that builds
+        /// its own <see cref="AuthResponse"/> rather than passing on the one the service returned, which a property
+        /// carried on the response would refuse.
         /// </remarks>
         private static async Task<DateTime> ReadStoredExpiryAsync(HttpContext context, string refreshToken)
         {

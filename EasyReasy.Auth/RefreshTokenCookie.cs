@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 
@@ -37,7 +38,7 @@ namespace EasyReasy.Auth
         /// The sentence every message gives when the refresh token service or store the cookie needs is missing.
         /// </summary>
         internal const string RegisterRefreshTokenServiceAdvice =
-            $"Register them with builder.Services.AddRefreshTokenService<MyRefreshTokenStore>(), which adds {nameof(IRefreshTokenService)} and {nameof(IRefreshTokenStore)}.";
+            $"Register the refresh token service with builder.Services.AddRefreshTokenService<MyRefreshTokenStore>(), which adds {nameof(IRefreshTokenService)} and {nameof(IRefreshTokenStore)}.";
 
         private readonly ScopedSecureCookie _cookie;
         private readonly HashSet<string> _allowedOrigins;
@@ -56,6 +57,31 @@ namespace EasyReasy.Auth
                     _allowedOrigins.Add(normalized);
                 }
             }
+        }
+
+        /// <summary>
+        /// Returns the cookie <c>AddEasyReasyAuth</c> registered when the option is set, or <c>null</c> when it is off
+        /// or <c>AddEasyReasyAuth</c> was not called.
+        /// </summary>
+        /// <param name="context">The HTTP context of the current request.</param>
+        internal static RefreshTokenCookie? FindEnabled(HttpContext context)
+        {
+            RefreshTokenCookie? cookie = context.RequestServices?.GetService<RefreshTokenCookie>();
+            return cookie?.IsEnabled == true ? cookie : null;
+        }
+
+        /// <summary>
+        /// Returns the registered cookie, throwing rather than letting a caller silently fall back to another
+        /// transport when the option is off.
+        /// </summary>
+        /// <param name="context">The HTTP context of the current request.</param>
+        /// <param name="callerName">What needs the cookie, as the message names it.</param>
+        internal static RefreshTokenCookie GetEnabled(HttpContext context, string callerName)
+        {
+            return FindEnabled(context)
+                ?? throw new InvalidOperationException(
+                    $"{callerName} needs the refresh-token cookie, but {OptionNotSetProblem} " +
+                    $"Check {nameof(RefreshTokenCookieHttpContextExtensions.IsRefreshTokenCookieEnabled)} first in code that runs either way.");
         }
 
         /// <summary>

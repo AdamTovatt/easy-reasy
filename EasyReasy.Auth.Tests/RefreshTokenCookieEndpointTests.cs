@@ -17,9 +17,9 @@ namespace EasyReasy.Auth.Tests
     [TestClass]
     public class RefreshTokenCookieEndpointTests
     {
-        private const string Login = RefreshTokenCookieTestApp.SessionPath + "/login";
-        private const string Refresh = RefreshTokenCookieTestApp.SessionPath + "/refresh";
-        private const string SignOut = RefreshTokenCookieTestApp.SessionPath + "/logout";
+        private const string Login = RefreshTokenCookieProviderSupport.SessionPath + "/login";
+        private const string Refresh = RefreshTokenCookieProviderSupport.SessionPath + "/refresh";
+        private const string Logout = RefreshTokenCookieProviderSupport.SessionPath + "/logout";
         private const string ClearedRefreshCookie = RefreshTokenCookieTestApp.ClearedRefreshCookie;
         private const string ClearedAccessCookie = "__Secure-access_token=; max-age=0; path=/files; secure; samesite=strict; httponly";
 
@@ -165,12 +165,12 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public async Task CookieSignOut_TrustedRequest_RevokesTheFamilyAndClearsTheCookie()
+        public async Task CookieLogout_TrustedRequest_RevokesTheFamilyAndClearsTheCookie()
         {
             await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync();
             string token = await host.StartSessionAsync();
 
-            using HttpResponseMessage response = await host.PostAsync(SignOut, refreshTokenCookie: token);
+            using HttpResponseMessage response = await host.PostAsync(Logout, refreshTokenCookie: token);
             using HttpResponseMessage refresh = await host.PostAsync(Refresh, refreshTokenCookie: token);
 
             Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
@@ -180,12 +180,12 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public async Task CookieSignOut_OriginNotAllowed_Answers204AndChangesNothing()
+        public async Task CookieLogout_OriginNotAllowed_Answers204AndChangesNothing()
         {
             await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync();
             string token = await host.StartSessionAsync();
 
-            using HttpResponseMessage response = await host.PostAsync(SignOut, origin: "https://evil.example.com", refreshTokenCookie: token);
+            using HttpResponseMessage response = await host.PostAsync(Logout, origin: "https://evil.example.com", refreshTokenCookie: token);
             using HttpResponseMessage refresh = await host.PostAsync(Refresh, refreshTokenCookie: token);
 
             Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
@@ -286,13 +286,13 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public async Task OwnSignOut_SignOutWithRefreshTokenCookie_RevokesTheFamilyAndClearsTheCookie()
+        public async Task OwnLogout_LogoutWithRefreshTokenCookie_RevokesTheFamilyAndClearsTheCookie()
         {
             await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync();
             string token = await host.StartSessionAsync();
             string familyId = host.Store.Tokens[SecureToken.Hash(token)].FamilyId;
 
-            using HttpResponseMessage response = await host.PostAsync(RefreshTokenCookieTestApp.OwnSignOutPath, refreshTokenCookie: token);
+            using HttpResponseMessage response = await host.PostAsync(RefreshTokenCookieTestApp.OwnLogoutPath, refreshTokenCookie: token);
 
             Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
             CollectionAssert.AreEqual(new[] { ClearedRefreshCookie }, RefreshTokenCookieTestApp.SetCookieHeaders(response));
@@ -311,8 +311,8 @@ namespace EasyReasy.Auth.Tests
             using HttpResponseMessage noCookieRefresh = await host.PostAsync(Refresh);
             using HttpResponseMessage refresh = await host.PostAsync(Refresh, refreshTokenCookie: token);
             string newToken = RefreshTokenCookieTestApp.RefreshTokenCookieValue(refresh)!;
-            using HttpResponseMessage refusedSignOut = await host.PostAsync(SignOut, origin: "https://evil.example.com", refreshTokenCookie: newToken);
-            using HttpResponseMessage signOut = await host.PostAsync(SignOut, refreshTokenCookie: newToken);
+            using HttpResponseMessage refusedLogout = await host.PostAsync(Logout, origin: "https://evil.example.com", refreshTokenCookie: newToken);
+            using HttpResponseMessage logout = await host.PostAsync(Logout, refreshTokenCookie: newToken);
 
             Assert.AreEqual(HttpStatusCode.OK, login.StatusCode);
             Assert.AreEqual(HttpStatusCode.OK, refresh.StatusCode);
@@ -332,7 +332,7 @@ namespace EasyReasy.Auth.Tests
             {
                 byEndpoint["POST " + Login] = endpoints.Login ?? throw new AssertFailedException("The sign-in was not mapped.");
                 byEndpoint["POST " + Refresh] = endpoints.Refresh;
-                byEndpoint["POST " + SignOut] = endpoints.SignOut;
+                byEndpoint["POST " + Logout] = endpoints.Logout;
                 EndpointBuilderMarks.Mark(byEndpoint);
             });
 
@@ -340,30 +340,36 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public async Task CookieRoutes_AccessTokenCookieOn_SetAndClearItAlongsideTheRefreshTokenCookie()
+        public async Task CookieLoginAndRefresh_AccessTokenCookieOn_SetItAlongsideTheRefreshTokenCookie()
         {
             await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(cookieTokenPaths: ["/files"]);
+            string refreshToken = await host.StartSessionAsync();
 
             using HttpResponseMessage login = await host.PostAsync(Login, json: RefreshTokenCookieTestApp.LoginBody);
-            Assert.AreEqual(HttpStatusCode.OK, login.StatusCode);
-            string refreshToken = RefreshTokenCookieTestApp.RefreshTokenCookieValue(login)!;
             using HttpResponseMessage refresh = await host.PostAsync(Refresh, refreshTokenCookie: refreshToken);
-            Assert.AreEqual(HttpStatusCode.OK, refresh.StatusCode);
-            string newRefreshToken = RefreshTokenCookieTestApp.RefreshTokenCookieValue(refresh)!;
-            using HttpResponseMessage failedRefresh = await host.PostAsync(Refresh, refreshTokenCookie: "unknown-refresh-token");
-            Assert.AreEqual(HttpStatusCode.Unauthorized, failedRefresh.StatusCode);
-            using HttpResponseMessage signOut = await host.PostAsync(SignOut, refreshTokenCookie: newRefreshToken);
-            Assert.AreEqual(HttpStatusCode.NoContent, signOut.StatusCode);
 
             foreach (HttpResponseMessage issued in new[] { login, refresh })
             {
+                Assert.AreEqual(HttpStatusCode.OK, issued.StatusCode);
                 string accessToken = await ReadPropertyAsync(issued, "token");
                 CollectionAssert.Contains(
                     RefreshTokenCookieTestApp.SetCookieHeaders(issued).Select(cookie => cookie.Split(';')[0]).ToArray(),
                     $"__Secure-access_token={accessToken}");
             }
+        }
 
-            foreach (HttpResponseMessage ended in new[] { failedRefresh, signOut })
+        [TestMethod]
+        public async Task CookieFailedRefreshAndLogout_AccessTokenCookieOn_ClearItAlongsideTheRefreshTokenCookie()
+        {
+            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(cookieTokenPaths: ["/files"]);
+            string refreshToken = await host.StartSessionAsync();
+
+            using HttpResponseMessage failedRefresh = await host.PostAsync(Refresh, refreshTokenCookie: "unknown-refresh-token");
+            using HttpResponseMessage logout = await host.PostAsync(Logout, refreshTokenCookie: refreshToken);
+
+            Assert.AreEqual(HttpStatusCode.Unauthorized, failedRefresh.StatusCode);
+            Assert.AreEqual(HttpStatusCode.NoContent, logout.StatusCode);
+            foreach (HttpResponseMessage ended in new[] { failedRefresh, logout })
             {
                 CollectionAssert.AreEquivalent(new[] { ClearedRefreshCookie, ClearedAccessCookie }, RefreshTokenCookieTestApp.SetCookieHeaders(ended));
             }
@@ -413,7 +419,7 @@ namespace EasyReasy.Auth.Tests
             string value = RefreshTokenCookieTestApp.RefreshTokenCookieValue(response)!;
 
             Assert.IsFalse(string.IsNullOrEmpty(value));
-            Assert.AreEqual($"__Secure-refresh_token={value}{RefreshTokenCookieTestApp.FreshCookieAttributes}", cookie);
+            Assert.AreEqual($"__Secure-refresh_token={value}{RefreshTokenCookieProviderSupport.FreshCookieAttributes}", cookie);
             return value;
         }
 

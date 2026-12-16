@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text;
+using static EasyReasy.Auth.Tests.RefreshTokenCookieProviderSupport;
 
 namespace EasyReasy.Auth.Tests
 {
@@ -18,45 +19,27 @@ namespace EasyReasy.Auth.Tests
     /// </summary>
     internal sealed class RefreshTokenCookieTestApp : IAsyncDisposable
     {
-        public const string SessionPath = "/api/auth/session";
-        public const string AllowedOrigin = "https://app.example.com";
         public const string ProviderBodyPath = "/api/auth/provider";
         public const string ProviderCookiePath = "/api/auth/provider-browser";
         public const string ProviderCookieWithoutRefreshTokenPath = "/api/auth/provider-browser-no-refresh";
         public const string OwnSignInPath = "/own/sign-in";
         public const string OwnRefreshResultPath = "/own/refresh-result";
         public const string OwnRefreshPath = SessionPath + "/own-refresh";
-        public const string OwnSignOutPath = SessionPath + "/own-logout";
+        public const string OwnLogoutPath = SessionPath + "/own-logout";
         public const string LoginBody = "{\"username\":\"alice\",\"password\":\"secret\"}";
 
-        /// <summary>
-        /// The refresh token lifetime the app's service issues with, so a fresh cookie's <c>Max-Age</c> is exactly its
-        /// seconds.
-        /// </summary>
-        public static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(30);
-
-        public static readonly DateTimeOffset Now = new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
-
         public const string Secret = "super_secret_key_12345_12345_12345";
-
-        /// <summary>
-        /// The attributes of a fresh refresh-token cookie the app writes, after its value: a lifetime of exactly
-        /// <see cref="RefreshTokenLifetime"/>.
-        /// </summary>
-        public static readonly string FreshCookieAttributes =
-            $"; max-age={(long)RefreshTokenLifetime.TotalSeconds}; path={SessionPath}; secure; samesite=strict; httponly";
 
         /// <summary>
         /// The header that expires the refresh-token cookie.
         /// </summary>
         public const string ClearedRefreshCookie = "__Secure-refresh_token=; max-age=0; path=" + SessionPath + "; secure; samesite=strict; httponly";
 
-        private RefreshTokenCookieTestApp(WebApplication app, HttpClient client, FakeRefreshTokenStore store, FakeTimeProvider clock)
+        private RefreshTokenCookieTestApp(WebApplication app, HttpClient client, FakeRefreshTokenStore store)
         {
             App = app;
             Client = client;
             Store = store;
-            Clock = clock;
         }
 
         public WebApplication App { get; }
@@ -64,8 +47,6 @@ namespace EasyReasy.Auth.Tests
         public HttpClient Client { get; }
 
         public FakeRefreshTokenStore Store { get; }
-
-        public FakeTimeProvider Clock { get; }
 
         /// <param name="cookieTokenPaths">The access-token cookie's prefixes; none by default.</param>
         /// <param name="auditLogger">The audit logger to register, or none.</param>
@@ -128,15 +109,15 @@ namespace EasyReasy.Auth.Tests
                 BrowserSessionRefreshResult result = await httpContext.RefreshWithRefreshTokenCookieAsync(jwtTokenService);
                 return result.ToHttpResult();
             });
-            app.MapPost(OwnSignOutPath, async (HttpContext httpContext) =>
+            app.MapPost(OwnLogoutPath, async (HttpContext httpContext) =>
             {
-                await httpContext.SignOutWithRefreshTokenCookieAsync();
+                await httpContext.LogoutWithRefreshTokenCookieAsync();
                 return Results.NoContent();
             });
 
             await app.StartAsync();
             TestServer server = (TestServer)app.Services.GetRequiredService<IServer>();
-            return new RefreshTokenCookieTestApp(app, server.CreateClient(), store, clock);
+            return new RefreshTokenCookieTestApp(app, server.CreateClient(), store);
         }
 
         /// <summary>
@@ -153,9 +134,9 @@ namespace EasyReasy.Auth.Tests
         /// <summary>
         /// Sends a <c>POST</c> with an optional JSON body, <c>Origin</c> and refresh-token cookie.
         /// </summary>
-        public Task<HttpResponseMessage> PostAsync(string path, string? origin = AllowedOrigin, string? refreshTokenCookie = null, string? json = null, string method = "POST")
+        public Task<HttpResponseMessage> PostAsync(string path, string? origin = AllowedOrigin, string? refreshTokenCookie = null, string? json = null)
         {
-            HttpRequestMessage request = new HttpRequestMessage(new HttpMethod(method), path);
+            HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, path);
 
             if (json != null)
             {

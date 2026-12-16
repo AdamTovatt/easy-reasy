@@ -5,7 +5,7 @@ namespace EasyReasy.Auth
 {
     /// <summary>
     /// The outcome of a refresh from the <c>__Secure-refresh_token</c> cookie, from
-    /// <see cref="HttpContextExtensions.RefreshWithRefreshTokenCookieAsync"/>.
+    /// <see cref="RefreshTokenCookieHttpContextExtensions.RefreshWithRefreshTokenCookieAsync"/>.
     /// </summary>
     /// <remarks>
     /// Answer with <see cref="ToHttpResult"/>, so an endpoint of your own answers each outcome as the built-in

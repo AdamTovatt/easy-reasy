@@ -4,10 +4,10 @@ using System.Net;
 namespace EasyReasy.Auth.Tests
 {
     /// <summary>
-    /// What a provider package's test host needs to sign in with the refresh-token cookie: the option, a refresh
-    /// token service over a stored session on the host's clock, and the assertion that the response kept the refresh
-    /// token in the cookie and out of the body. Linked into the provider test projects, so each proves its own sign-in
-    /// against the same rules.
+    /// What a test host needs to sign in with the refresh-token cookie: the option's values, a fixed clock, a refresh
+    /// token service over a stored session on it, and the assertion that the response kept the refresh token in the
+    /// cookie and out of the body. The one home of those values for this project's cookie tests, and linked into the
+    /// provider test projects, so each proves its own sign-in against the same rules.
     /// </summary>
     internal static class RefreshTokenCookieProviderSupport
     {
@@ -15,10 +15,22 @@ namespace EasyReasy.Auth.Tests
         public const string AllowedOrigin = "https://app.example.com";
 
         /// <summary>
-        /// The lifetime <see cref="RefreshTokenService"/> issues refresh tokens with when given none, so a fresh
-        /// cookie's <c>Max-Age</c> on a fixed clock is exactly its seconds.
+        /// The fixed time a test host's clock starts at.
         /// </summary>
-        public static readonly TimeSpan DefaultRefreshTokenLifetime = TimeSpan.FromDays(30);
+        public static readonly DateTimeOffset Now = new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
+
+        /// <summary>
+        /// The refresh token lifetime the test service issues with, so a fresh cookie's <c>Max-Age</c> on a fixed
+        /// clock is exactly its seconds.
+        /// </summary>
+        public static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(30);
+
+        /// <summary>
+        /// The attributes of a fresh refresh-token cookie, after its value: a lifetime of exactly
+        /// <see cref="RefreshTokenLifetime"/>.
+        /// </summary>
+        public static readonly string FreshCookieAttributes =
+            $"; max-age={(long)RefreshTokenLifetime.TotalSeconds}; path={SessionPath}; secure; samesite=strict; httponly";
 
         public static RefreshTokenCookieOptions CreateOptions()
         {
@@ -35,7 +47,7 @@ namespace EasyReasy.Auth.Tests
             FakeRefreshTokenStore store = new FakeRefreshTokenStore();
             services.AddSingleton<IRefreshTokenStore>(store);
             services.AddSingleton<IRefreshTokenService>(new RefreshTokenService(
-                store, refreshTokenLifetime: null, accessTokenLifetime: null, auditLogger: null, claimsResolver: null, ConcurrentSessionPolicy.AllowMultiple, clock));
+                store, RefreshTokenLifetime, accessTokenLifetime: null, auditLogger: null, claimsResolver: null, ConcurrentSessionPolicy.AllowMultiple, clock));
         }
 
         /// <summary>
@@ -56,7 +68,7 @@ namespace EasyReasy.Auth.Tests
         {
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
             Assert.AreEqual(
-                $"__Secure-refresh_token={session.AuthResponse.RefreshToken}; max-age={(long)DefaultRefreshTokenLifetime.TotalSeconds}; path={SessionPath}; secure; samesite=strict; httponly",
+                $"__Secure-refresh_token={session.AuthResponse.RefreshToken}{FreshCookieAttributes}",
                 response.Headers.GetValues("Set-Cookie").Single(cookie => cookie.StartsWith("__Secure-refresh_token=", StringComparison.Ordinal)));
             string body = await response.Content.ReadAsStringAsync();
             StringAssert.Contains(body, session.AuthResponse.Token);

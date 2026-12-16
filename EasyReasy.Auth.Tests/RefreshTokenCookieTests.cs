@@ -13,9 +13,9 @@ namespace EasyReasy.Auth.Tests
     public class RefreshTokenCookieTests
     {
         private const string Secret = RefreshTokenCookieTestApp.Secret;
-        private const string SessionPath = RefreshTokenCookieTestApp.SessionPath;
-        private const string AllowedOrigin = RefreshTokenCookieTestApp.AllowedOrigin;
-        private static readonly DateTimeOffset Now = RefreshTokenCookieTestApp.Now;
+        private const string SessionPath = RefreshTokenCookieProviderSupport.SessionPath;
+        private const string AllowedOrigin = RefreshTokenCookieProviderSupport.AllowedOrigin;
+        private static readonly DateTimeOffset Now = RefreshTokenCookieProviderSupport.Now;
 
         [TestMethod]
         public async Task SetRefreshTokenCookieAsync_Session_WritesEveryAttributeWithPathBaseAndMaxAgeToTheExpiry()
@@ -90,7 +90,7 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public async Task SetRefreshTokenCookieAsync_ExpiryNotGivenAndNoStoreRegistered_ThrowsNamingTheStore()
+        public async Task SetRefreshTokenCookieAsync_ExpiryNotGivenAndNoStoreRegistered_ThrowsNamingTheStoreAndWritesNothing()
         {
             using ServiceProvider services = BuildServices(storeRegistered: false);
             DefaultHttpContext context = CreateContext(services, pathBase: "");
@@ -99,6 +99,7 @@ namespace EasyReasy.Auth.Tests
             InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => context.SetRefreshTokenCookieAsync(session));
 
             StringAssert.Contains(exception.Message, nameof(IRefreshTokenStore));
+            Assert.AreEqual(0, SetCookieHeaders(context).Length);
         }
 
         [TestMethod]
@@ -133,7 +134,7 @@ namespace EasyReasy.Auth.Tests
             InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(
                 () => context.SetRefreshTokenCookieAsync(CreateSession("refresh-1", Now.AddHours(1))));
 
-            StringAssert.StartsWith(exception.Message, nameof(HttpContextExtensions.SetRefreshTokenCookieAsync));
+            StringAssert.StartsWith(exception.Message, nameof(RefreshTokenCookieHttpContextExtensions.SetRefreshTokenCookieAsync));
             StringAssert.Contains(exception.Message, RefreshTokenCookie.OptionName);
         }
 
@@ -146,20 +147,20 @@ namespace EasyReasy.Auth.Tests
             InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(
                 () => context.RefreshWithRefreshTokenCookieAsync(services.GetRequiredService<IJwtTokenService>()));
 
-            StringAssert.StartsWith(exception.Message, nameof(HttpContextExtensions.RefreshWithRefreshTokenCookieAsync));
+            StringAssert.StartsWith(exception.Message, nameof(RefreshTokenCookieHttpContextExtensions.RefreshWithRefreshTokenCookieAsync));
             StringAssert.Contains(exception.Message, RefreshTokenCookie.OptionName);
         }
 
         [TestMethod]
-        public async Task SignOutWithRefreshTokenCookieAsync_OptionUnset_ThrowsNamingTheHelperAndTheOption()
+        public async Task LogoutWithRefreshTokenCookieAsync_OptionUnset_ThrowsNamingTheHelperAndTheOption()
         {
             using ServiceProvider services = BuildServicesWithoutTheOption();
             DefaultHttpContext context = CreateContext(services, pathBase: "");
 
             InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(
-                () => context.SignOutWithRefreshTokenCookieAsync());
+                () => context.LogoutWithRefreshTokenCookieAsync());
 
-            StringAssert.StartsWith(exception.Message, nameof(HttpContextExtensions.SignOutWithRefreshTokenCookieAsync));
+            StringAssert.StartsWith(exception.Message, nameof(RefreshTokenCookieHttpContextExtensions.LogoutWithRefreshTokenCookieAsync));
             StringAssert.Contains(exception.Message, RefreshTokenCookie.OptionName);
         }
 
@@ -196,13 +197,13 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public async Task SignOutWithRefreshTokenCookieAsync_EndpointOutsideThePath_ThrowsAndWritesNothing()
+        public async Task LogoutWithRefreshTokenCookieAsync_EndpointOutsideThePath_ThrowsAndWritesNothing()
         {
             using ServiceProvider services = BuildServices(storeRegistered: true);
             DefaultHttpContext context = CreateTrustedRequestContext(services, "/api/auth/logout");
 
             InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(
-                () => context.SignOutWithRefreshTokenCookieAsync());
+                () => context.LogoutWithRefreshTokenCookieAsync());
 
             StringAssert.Contains(exception.Message, SessionPath);
             Assert.AreEqual(0, SetCookieHeaders(context).Length);
@@ -222,7 +223,7 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public void Clear_ExpiresTheCookieOnItsPath()
+        public void Clear_Always_ExpiresTheCookieOnItsPath()
         {
             DefaultHttpContext context = new DefaultHttpContext();
             context.Request.PathBase = "/app";
@@ -257,6 +258,19 @@ namespace EasyReasy.Auth.Tests
         {
             RefreshTokenCookie cookie = new RefreshTokenCookie(new RefreshTokenCookieOptions { Path = SessionPath, AllowedOrigins = ["HTTPS://APP.Example.COM"] });
             HttpRequest request = CreateRequest("POST", SessionPath, AllowedOrigin, "__Secure-refresh_token=refresh-1");
+
+            Assert.IsTrue(cookie.TryReadToken(request, out string? token));
+            Assert.AreEqual("refresh-1", token);
+        }
+
+        [TestMethod]
+        [DataRow("https://bücher.example", "https://xn--bcher-kva.example")]
+        [DataRow("https://xn--bcher-kva.example", "https://xn--bcher-kva.example")]
+        [DataRow("https://BÜCHER.example:8443", "https://xn--bcher-kva.example:8443")]
+        public void TryReadToken_ConfiguredHostInUnicodeOrAscii_ReadsTheAsciiFormABrowserSends(string configuredOrigin, string sentOrigin)
+        {
+            RefreshTokenCookie cookie = new RefreshTokenCookie(new RefreshTokenCookieOptions { Path = SessionPath, AllowedOrigins = [configuredOrigin] });
+            HttpRequest request = CreateRequest("POST", SessionPath, sentOrigin, "__Secure-refresh_token=refresh-1");
 
             Assert.IsTrue(cookie.TryReadToken(request, out string? token));
             Assert.AreEqual("refresh-1", token);
