@@ -16,8 +16,10 @@ namespace EasyReasy.Auth
         /// </summary>
         /// <remarks>
         /// Your application decides that a token lacks a scope, as your <see cref="IOAuthGrantHandler"/> decides what an
-        /// approval grants: the server puts no granted scope on a token. Return it from a minimal API endpoint, an
-        /// endpoint filter or an MVC action, or call <see cref="IResult.ExecuteAsync"/> on it from middleware. It needs
+        /// approval grants: the server puts no granted scope on a token, since an app decides a connection's access from
+        /// its own grant records, and a scope claim the server added later would sit beside this helper without
+        /// breaking it. Return it from a minimal API endpoint, an endpoint filter or an MVC action, or call
+        /// <see cref="IResult.ExecuteAsync"/> on it from middleware. It needs
         /// <see cref="OAuthServerServiceCollectionExtensions.AddEasyReasyOAuthServer{TStore, THandler}"/>.
         /// </remarks>
         /// <param name="requiredScopes">Every scope the operation needs, not only the missing ones, as the spec asks, so
