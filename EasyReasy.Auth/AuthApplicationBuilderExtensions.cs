@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EasyReasy.Auth
@@ -147,7 +148,7 @@ namespace EasyReasy.Auth
         /// <returns>The web application for chaining.</returns>
         public static WebApplication AddApiAuthEndpoint(this WebApplication app)
         {
-            app.MapPost("/api/auth/apikey", async (ApiKeyAuthRequest request, IAuthRequestValidationService validationService, IJwtTokenService jwtTokenService, HttpContext httpContext) =>
+            LibraryRouteMetadata.MapGroup(app).MapPost("/api/auth/apikey", async (ApiKeyAuthRequest request, IAuthRequestValidationService validationService, IJwtTokenService jwtTokenService, HttpContext httpContext) =>
             {
                 httpContext.SetNoStoreCacheControl();
 
@@ -177,7 +178,6 @@ namespace EasyReasy.Auth
                 return Results.Unauthorized();
             })
                 .AllowAnonymous()
-                .WithMetadata(LibraryRouteMetadata.Instance)
                 .Produces<AuthResponse>(StatusCodes.Status200OK)
                 .ProducesValidationProblem(StatusCodes.Status400BadRequest)
                 .Produces(StatusCodes.Status401Unauthorized);
@@ -212,9 +212,10 @@ namespace EasyReasy.Auth
         /// <returns>The web application for chaining.</returns>
         public static WebApplication AddLoginAuthEndpoint(this WebApplication app)
         {
-            app.MapPost("/api/auth/login", HandleLoginAsync)
+            // A lambda rather than the method group, so the endpoint keeps its display name, which request logs carry.
+            LibraryRouteMetadata.MapGroup(app).MapPost("/api/auth/login", async (LoginAuthRequest request, IAuthRequestValidationService validationService, IJwtTokenService jwtTokenService, HttpContext httpContext) =>
+                await HandleLoginAsync(request, validationService, jwtTokenService, httpContext))
                 .AllowAnonymous()
-                .WithMetadata(LibraryRouteMetadata.Instance)
                 .Produces<AuthResponse>(StatusCodes.Status200OK)
                 .ProducesValidationProblem(StatusCodes.Status400BadRequest)
                 .Produces(StatusCodes.Status401Unauthorized);
@@ -273,7 +274,7 @@ namespace EasyReasy.Auth
         /// <returns>The web application for chaining.</returns>
         public static WebApplication AddRefreshEndpoint(this WebApplication app)
         {
-            app.MapPost("/api/auth/refresh", async (RefreshRequest request, IRefreshTokenService refreshTokenService, IJwtTokenService jwtTokenService, HttpContext httpContext) =>
+            LibraryRouteMetadata.MapGroup(app).MapPost("/api/auth/refresh", async (RefreshRequest request, IRefreshTokenService refreshTokenService, IJwtTokenService jwtTokenService, HttpContext httpContext) =>
             {
                 httpContext.SetNoStoreCacheControl();
                 RefreshResult result = await refreshTokenService.RefreshAsync(request.RefreshToken, jwtTokenService, httpContext, httpContext.RequestAborted);
@@ -293,7 +294,7 @@ namespace EasyReasy.Auth
                 }
 
                 return Results.Unauthorized();
-            }).AllowAnonymous().WithMetadata(LibraryRouteMetadata.Instance);
+            }).AllowAnonymous();
 
             return app;
         }
@@ -319,7 +320,7 @@ namespace EasyReasy.Auth
         /// <returns>The web application for chaining.</returns>
         public static WebApplication AddLogoutEndpoint(this WebApplication app)
         {
-            app.MapPost("/api/auth/logout", async (LogoutRequest request, IRefreshTokenService refreshTokenService, HttpContext httpContext) =>
+            LibraryRouteMetadata.MapGroup(app).MapPost("/api/auth/logout", async (LogoutRequest request, IRefreshTokenService refreshTokenService, HttpContext httpContext) =>
             {
                 httpContext.SetNoStoreCacheControl();
                 await refreshTokenService.LogoutAsync(request.RefreshToken, httpContext, httpContext.RequestAborted);
@@ -331,7 +332,7 @@ namespace EasyReasy.Auth
                 }
 
                 return Results.NoContent();
-            }).AllowAnonymous().WithMetadata(LibraryRouteMetadata.Instance);
+            }).AllowAnonymous();
 
             return app;
         }
@@ -404,39 +405,36 @@ namespace EasyReasy.Auth
                 throw new InvalidOperationException(string.Join("\n", errors));
             }
 
+            // One group under the cookie's path, so the routes sit under it, carry the library's tag and keep the
+            // refresh token in the cookie by construction.
+            RouteGroupBuilder session = LibraryRouteMetadata.MapGroup(app, path.Value ?? "")
+                .AllowAnonymous()
+                .WithRefreshTokenCookie();
+
             RouteHandlerBuilder? login = allowUsernamePassword
-                ? app.MapPost(path.Add("/login").Value!, HandleLoginAsync)
-                    .AllowAnonymous()
-                    .WithMetadata(LibraryRouteMetadata.Instance)
-                    .WithRefreshTokenCookie()
+                ? session.MapPost("/login", HandleLoginAsync)
                     .Produces<BrowserSessionResponse>(StatusCodes.Status200OK)
                     .ProducesValidationProblem(StatusCodes.Status400BadRequest)
                     .Produces(StatusCodes.Status401Unauthorized)
                 : null;
 
-            RouteHandlerBuilder refresh = app.MapPost(path.Add("/refresh").Value!, async (IJwtTokenService jwtTokenService, HttpContext httpContext) =>
+            RouteHandlerBuilder refresh = session.MapPost("/refresh", async (IJwtTokenService jwtTokenService, HttpContext httpContext) =>
             {
                 httpContext.SetNoStoreCacheControl();
                 BrowserSessionRefreshResult result = await SessionResponseWriter.RefreshFromCookieAsync(httpContext, cookie, jwtTokenService);
                 return result.ToHttpResult();
             })
-                .AllowAnonymous()
-                .WithMetadata(LibraryRouteMetadata.Instance)
-                .WithRefreshTokenCookie()
                 .Produces<BrowserSessionResponse>(StatusCodes.Status200OK)
                 .Produces(StatusCodes.Status400BadRequest)
                 .Produces(StatusCodes.Status401Unauthorized)
                 .Produces(StatusCodes.Status403Forbidden);
 
-            RouteHandlerBuilder signOut = app.MapPost(path.Add("/logout").Value!, async (HttpContext httpContext) =>
+            RouteHandlerBuilder signOut = session.MapPost("/logout", async (HttpContext httpContext) =>
             {
                 httpContext.SetNoStoreCacheControl();
                 await SessionResponseWriter.SignOutFromCookieAsync(httpContext, cookie);
                 return Results.NoContent();
             })
-                .AllowAnonymous()
-                .WithMetadata(LibraryRouteMetadata.Instance)
-                .WithRefreshTokenCookie()
                 .Produces(StatusCodes.Status204NoContent);
 
             return new RefreshTokenCookieEndpoints

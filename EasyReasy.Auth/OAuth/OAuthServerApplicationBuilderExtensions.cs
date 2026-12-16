@@ -35,11 +35,10 @@ namespace EasyReasy.Auth
 
             // The client-facing endpoints are anonymous: a client authenticates at the token and revocation endpoints by
             // its own credentials, never a bearer token.
-            RouteGroupBuilder clientEndpoints = app.MapGroup("").AllowAnonymous().WithMetadata(LibraryRouteMetadata.Instance);
+            RouteGroupBuilder clientEndpoints = LibraryRouteMetadata.MapGroup(app).AllowAnonymous();
             // The consent endpoints take only the app's own person token, by the consent policy.
-            RouteGroupBuilder consentEndpoints = app.MapGroup(OAuthServerPaths.AuthorizationRequestsPrefix)
-                .RequireAuthorization(OAuthConsentPolicy.Build())
-                .WithMetadata(LibraryRouteMetadata.Instance);
+            RouteGroupBuilder consentEndpoints = LibraryRouteMetadata.MapGroup(app, OAuthServerPaths.AuthorizationRequestsPrefix)
+                .RequireAuthorization(OAuthConsentPolicy.Build());
 
             return new OAuthServerEndpoints
             {
