@@ -20,7 +20,7 @@ namespace EasyReasy.Auth.Tests
 
             Assert.AreEqual("Bearer", connected.Tokens.TokenType);
             Assert.AreEqual((long)HostedOAuthServer.TestOptions().AccessTokenLifetime.TotalSeconds, connected.Tokens.ExpiresIn);
-            JsonElement me = await ReadMeAsync(server, connected.Tokens.AccessToken);
+            JsonElement me = await server.GetJsonAsync(HostedOAuthServer.MePath, connected.Tokens.AccessToken);
             Assert.AreEqual("person-1", me.GetProperty("sub").GetString());
             Assert.AreEqual(connected.Client.ClientId, me.GetProperty("client_id").GetString());
             Assert.AreEqual("org-7", me.GetProperty("organization_id").GetString());
@@ -62,7 +62,7 @@ namespace EasyReasy.Auth.Tests
 
             HostedOAuthServer.ConnectedClient connected = await server.ConnectPublicClientAsync();
 
-            JsonElement me = await ReadMeAsync(server, connected.Tokens.AccessToken);
+            JsonElement me = await server.GetJsonAsync(HostedOAuthServer.MePath, connected.Tokens.AccessToken);
             Assert.AreEqual("system-42", me.GetProperty("sub").GetString());
             Assert.AreEqual("system-connection-1", server.Store.RefreshTokens.Single().GrantId);
         }
@@ -94,7 +94,7 @@ namespace EasyReasy.Auth.Tests
             OAuthTestTokens refreshed = await server.OAuth.RefreshAsync(connected.Client, connected.Tokens.RefreshToken);
 
             Assert.AreNotEqual(connected.Tokens.RefreshToken, refreshed.RefreshToken);
-            JsonElement me = await ReadMeAsync(server, refreshed.AccessToken);
+            JsonElement me = await server.GetJsonAsync(HostedOAuthServer.MePath, refreshed.AccessToken);
             Assert.AreEqual("person-1", me.GetProperty("sub").GetString());
             Assert.AreEqual(connected.Client.ClientId, me.GetProperty("client_id").GetString());
             Assert.AreEqual("org-7", me.GetProperty("organization_id").GetString());
@@ -116,7 +116,7 @@ namespace EasyReasy.Auth.Tests
             OAuthTestTokens tokens = await server.OAuth.RedeemCodeAsync(authorization, code);
 
             Assert.IsFalse(RefreshTokenClaims.DeserializeClaims(server.Store.AuthorizationCodes.Single().SerializedClaims).Any(claim => claim.Type == EasyReasyClaimTypes.ClientId));
-            JsonElement me = await ReadMeAsync(server, tokens.AccessToken);
+            JsonElement me = await server.GetJsonAsync(HostedOAuthServer.MePath, tokens.AccessToken);
             Assert.AreEqual(client.ClientId, me.GetProperty("client_id").GetString());
             Assert.AreEqual(1, me.GetProperty("client_id_claims").GetInt32());
             Assert.AreEqual("org-7", me.GetProperty("organization_id").GetString());
@@ -138,7 +138,7 @@ namespace EasyReasy.Auth.Tests
             Assert.AreEqual(connected.Client.ClientId, context.ClientId);
             Assert.AreEqual("person-1", context.Subject);
             Assert.IsFalse(context.StoredClaims.Any(claim => claim.Type == EasyReasyClaimTypes.ClientId || claim.Type == EasyReasyClaimTypes.RefreshFamilyId));
-            JsonElement me = await ReadMeAsync(server, refreshed.AccessToken);
+            JsonElement me = await server.GetJsonAsync(HostedOAuthServer.MePath, refreshed.AccessToken);
             Assert.AreEqual("org-8", me.GetProperty("organization_id").GetString());
             Assert.AreEqual(connected.Client.ClientId, me.GetProperty("client_id").GetString());
             Assert.AreEqual(1, me.GetProperty("client_id_claims").GetInt32());
@@ -306,14 +306,6 @@ namespace EasyReasy.Auth.Tests
             StringAssert.Contains(redirect, "&state=" + Uri.EscapeDataString(authorization.State));
             StringAssert.Contains(redirect, "&iss=" + Uri.EscapeDataString(HostedOAuthServer.Issuer));
             Assert.AreEqual("no-store", response.Headers.CacheControl!.ToString());
-        }
-
-        private static async Task<JsonElement> ReadMeAsync(HostedOAuthServer server, string accessToken)
-        {
-            using HttpResponseMessage response = await server.GetMeAsync(accessToken);
-            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
-            using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            return document.RootElement.Clone();
         }
     }
 }

@@ -93,6 +93,7 @@ namespace EasyReasy.Auth.Tests
         [DataRow("Cache-Control: max-age=0", DisplayName = "max-age=0")]
         [DataRow("Cache-Control: max-age=600, no-store", DisplayName = "max-age with no-store")]
         [DataRow("Expires: 0", DisplayName = "an Expires that is not a date")]
+        [DataRow("Cache-Control: no-store, max-age=abc", DisplayName = "a Cache-Control that does not parse")]
         public async Task Authorize_DocumentNotToBeKept_FetchesItEveryTime(string header)
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
@@ -225,7 +226,7 @@ namespace EasyReasy.Auth.Tests
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(setup: new HostedOAuthServerSetup
             {
                 MetadataDocumentTimeout = TimeSpan.FromMilliseconds(300),
-                StallingMetadataDocuments = true,
+                MetadataDocuments = HostedOAuthServerMetadataDocuments.Stalling,
             });
 
             OAuthTestFlowException refused = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(() => server.OAuth.AuthorizeAsync(Client()));
@@ -265,7 +266,7 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public async Task Authorize_DocumentOnALoopbackHost_IsRefusedByTheAddressGuard()
         {
-            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(realMetadataDocumentFetch: true);
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(setup: new HostedOAuthServerSetup { MetadataDocuments = HostedOAuthServerMetadataDocuments.Real });
 
             OAuthTestFlowException refused = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(
                 () => server.OAuth.AuthorizeAsync(Client() with { ClientId = "https://localhost:1/client.json" }));

@@ -24,7 +24,7 @@ dotnet build -c Release && .github/scripts/keycloak.sh test EasyReasy.Auth.OpenI
 .github/scripts/keycloak.sh test EasyReasy.Auth.Saml.Tests
 ```
 
-Pushing a tag `<package>-v<version>` publishes that package through `publish.yml`, and the version must match the csproj's. A prerelease's tag carries its `<VersionSuffix>` too: `auth-openidconnect-v1.0.0-preview.1`.
+Pushing a tag `<package>-v<version>` publishes that package through `publish.yml`, and the version must match the csproj's. A prerelease's tag carries its `<VersionSuffix>` too: `auth-openidconnect-v1.0.0-preview.1`. A breaking change ships as a minor version, with a "Migration from" section in the package's README saying what breaks and what to do.
 
 ## Solution Structure
 

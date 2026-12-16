@@ -37,10 +37,9 @@ namespace EasyReasy.Auth.Tests
         public TimeSpan? MetadataDocumentTimeout { get; init; }
 
         /// <summary>
-        /// Whether every metadata document fetch gets a 200 at once and a body that never arrives
-        /// (<see cref="StallingMetadataDocumentHandler"/>), in place of <see cref="HostedOAuthServer.MetadataDocuments"/>.
+        /// What answers the metadata document fetches.
         /// </summary>
-        public bool StallingMetadataDocuments { get; init; }
+        public HostedOAuthServerMetadataDocuments MetadataDocuments { get; init; } = HostedOAuthServerMetadataDocuments.Served;
 
         /// <summary>
         /// A logger provider the host logs to, or null for none.

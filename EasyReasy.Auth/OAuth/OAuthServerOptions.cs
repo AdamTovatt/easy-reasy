@@ -104,21 +104,19 @@ namespace EasyReasy.Auth
         /// <returns>One message per problem; empty when the options are valid.</returns>
         public IReadOnlyList<string> FindProblems()
         {
-            return FindProblems(out _, out _);
+            return Validate().Problems;
         }
 
         /// <summary>
-        /// Every problem with these options, and the issuer and resource as parsed, for
+        /// Every problem with these options, and the issuer and resource as parsed when there is none, for
         /// <see cref="OAuthServerSettings.Create"/> to build its settings from.
         /// </summary>
-        /// <param name="issuer">The parsed <see cref="IssuerUrl"/>, or null when it is invalid.</param>
-        /// <param name="resource">The parsed <see cref="Resource"/>, or null when it is invalid.</param>
-        /// <returns>One message per problem; empty when the options are valid.</returns>
-        internal IReadOnlyList<string> FindProblems(out Uri? issuer, out Uri? resource)
+        /// <returns>The problems, and the parsed URLs when there is none.</returns>
+        internal OAuthServerOptionsValidation Validate()
         {
             List<string> problems = new List<string>();
 
-            if (!OAuthUrl.TryParseSecureContextUrl(IssuerUrl, out issuer)
+            if (!OAuthUrl.TryParseSecureContextUrl(IssuerUrl, out Uri? issuer)
                 || OAuthUrl.PathWithoutTrailingSlash(issuer).Length > 0
                 || !string.IsNullOrEmpty(issuer.Query)
                 || OAuthUrl.HasFragment(IssuerUrl))
@@ -127,7 +125,7 @@ namespace EasyReasy.Auth
                 issuer = null;
             }
 
-            if (!OAuthUrl.TryParseSecureContextUrl(Resource, out resource)
+            if (!OAuthUrl.TryParseSecureContextUrl(Resource, out Uri? resource)
                 || !string.IsNullOrEmpty(resource.Query)
                 || OAuthUrl.HasFragment(Resource))
             {
@@ -165,7 +163,8 @@ namespace EasyReasy.Auth
                 AddIfNotPositive(problems, UnusedClientLifetime.Value, nameof(UnusedClientLifetime));
             }
 
-            return problems;
+            OAuthServerUrls? urls = problems.Count == 0 && issuer != null && resource != null ? new OAuthServerUrls(issuer, resource) : null;
+            return new OAuthServerOptionsValidation(problems, urls);
         }
 
         private static bool IsAllowedConsentPageUrl(string? consentPageUrl)

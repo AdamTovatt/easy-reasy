@@ -82,9 +82,20 @@ namespace EasyReasy.Auth.Testing
             ArgumentNullException.ThrowIfNull(body);
             ArgumentNullException.ThrowIfNull(headers);
 
-            ServedDocument document = new ServedDocument(status, body, headers);
-            using HttpResponseMessage check = document.ToResponse();   // a header that does not fit throws here, not on a fetch
-            _documents[url] = document;
+            List<KeyValuePair<string, string>> parsedHeaders = new List<KeyValuePair<string, string>>();
+            using HttpResponseMessage check = new HttpResponseMessage { Content = new StringContent(string.Empty) };
+            foreach (string header in headers)
+            {
+                string[] nameAndValue = header.Split(':', 2, StringSplitOptions.TrimEntries);
+                if (nameAndValue.Length != 2 || nameAndValue[0].Length == 0 || !TryAddHeader(check, nameAndValue[0], nameAndValue[1]))
+                {
+                    throw new ArgumentException($"'{header}' is not a header a response can carry, written 'Name: value'.", nameof(headers));
+                }
+
+                parsedHeaders.Add(new KeyValuePair<string, string>(nameAndValue[0], nameAndValue[1]));
+            }
+
+            _documents[url] = new ServedDocument(status, body, parsedHeaders);
         }
 
         /// <inheritdoc />
@@ -102,7 +113,13 @@ namespace EasyReasy.Auth.Testing
             return Task.FromResult(response);
         }
 
-        private sealed record ServedDocument(HttpStatusCode Status, string Body, IReadOnlyList<string> Headers)
+        // A header such as Expires belongs to the content; the response's own collection refuses it.
+        private static bool TryAddHeader(HttpResponseMessage response, string name, string value)
+        {
+            return response.Headers.TryAddWithoutValidation(name, value) || response.Content.Headers.TryAddWithoutValidation(name, value);
+        }
+
+        private sealed record ServedDocument(HttpStatusCode Status, string Body, IReadOnlyList<KeyValuePair<string, string>> Headers)
         {
             public HttpResponseMessage ToResponse()
             {
@@ -110,18 +127,10 @@ namespace EasyReasy.Auth.Testing
                 {
                     Content = new StringContent(Body, Encoding.UTF8, "application/json"),
                 };
-                foreach (string header in Headers)
+                foreach (KeyValuePair<string, string> header in Headers)
                 {
-                    string[] nameAndValue = header.Split(':', 2, StringSplitOptions.TrimEntries);
-                    // A header such as Expires belongs to the content; the response's own collection refuses it.
-                    if (nameAndValue.Length != 2
-                        || nameAndValue[0].Length == 0
-                        || (!response.Headers.TryAddWithoutValidation(nameAndValue[0], nameAndValue[1])
-                            && !response.Content.Headers.TryAddWithoutValidation(nameAndValue[0], nameAndValue[1])))
-                    {
-                        response.Dispose();
-                        throw new ArgumentException($"'{header}' is not a header a response can carry, written 'Name: value'.", "headers");
-                    }
+                    // Serve checked that each fits.
+                    TryAddHeader(response, header.Key, header.Value);
                 }
 
                 return response;

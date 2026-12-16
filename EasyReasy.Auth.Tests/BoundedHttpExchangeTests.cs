@@ -33,6 +33,22 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
+        public async Task SendAsync_BodyOverTheLimit_KeepsTheHeaders()
+        {
+            const string url = "https://provider.example.test/doc";
+            OAuthTestMetadataDocuments server = new OAuthTestMetadataDocuments();
+            server.Serve(url, new string('x', Limit + 1), HttpStatusCode.OK, "Cache-Control: max-age=600", "Expires: Wed, 01 Jan 2025 00:10:00 GMT");
+            using HttpClient client = new HttpClient(server);
+            using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, url);
+
+            BoundedHttpResponse response = await BoundedHttpExchange.SendAsync(client, request, Limit, CancellationToken.None);
+
+            Assert.IsTrue(response.IsTooLong);
+            Assert.AreEqual(TimeSpan.FromSeconds(600), response.Headers.CacheControl?.MaxAge);
+            Assert.AreEqual(new DateTimeOffset(2025, 1, 1, 0, 10, 0, TimeSpan.Zero), response.ContentHeaders.Expires);
+        }
+
+        [TestMethod]
         public async Task SendAsync_UnsizedBodyAtTheLimit_KeepsItWhole()
         {
             BoundedHttpResponse response = await SendAsync(new StreamContent(new UnsizedStream(Bytes(Limit))));

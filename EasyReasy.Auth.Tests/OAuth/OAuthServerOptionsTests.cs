@@ -53,17 +53,19 @@ namespace EasyReasy.Auth.Tests
 
             IReadOnlyList<string> problems = options.FindProblems();
 
-            CollectionAssert.AreEquivalent(
-                new[] { nameof(OAuthServerOptions.IssuerUrl), nameof(OAuthServerOptions.Resource), nameof(OAuthServerOptions.ConsentPageUrl), nameof(OAuthServerOptions.SweepInterval) },
-                problems.Select(problem => problem.Split(' ')[0]).ToArray(),
-                string.Join("\n", problems));
+            string[] expectedOptions = [nameof(OAuthServerOptions.IssuerUrl), nameof(OAuthServerOptions.Resource), nameof(OAuthServerOptions.ConsentPageUrl), nameof(OAuthServerOptions.SweepInterval)];
+            Assert.AreEqual(expectedOptions.Length, problems.Count, string.Join("\n", problems));
+            foreach (string option in expectedOptions)
+            {
+                Assert.AreEqual(1, problems.Count(problem => problem.StartsWith(option + " ", StringComparison.Ordinal)), option);
+            }
         }
 
         [TestMethod]
         public void AddEasyReasyOAuthServer_InvalidOptions_ThrowsWhatFindProblemsFinds()
         {
             OAuthServerOptions options = HostedOAuthServer.TestOptions() with { ConsentPageUrl = "consent", RefreshTokenLifetime = TimeSpan.Zero };
-            Assert.AreEqual(2, options.FindProblems().Count);
+            Assert.AreEqual(2, options.FindProblems().Count, "Precondition: the options have two problems, so the test cannot pass on valid ones.");
 
             ArgumentException exception = Assert.ThrowsException<ArgumentException>(
                 () => new ServiceCollection().AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(options));

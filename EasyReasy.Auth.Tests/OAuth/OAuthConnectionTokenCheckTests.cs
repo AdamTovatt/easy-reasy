@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
-using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
 
@@ -22,7 +21,7 @@ namespace EasyReasy.Auth.Tests
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
             HostedOAuthServer.ConnectedClient connected = await server.ConnectPublicClientAsync();
 
-            JsonElement probe = await RouteAsync(server, connected.Tokens.AccessToken);
+            JsonElement probe = await server.GetJsonAsync(HostedOAuthServer.ConnectionRoutingProbePath, connected.Tokens.AccessToken);
 
             Assert.AreEqual(OAuthConnectionDefaults.AuthenticationScheme, probe.GetProperty("scheme").GetString());
             Assert.IsTrue(probe.GetProperty("succeeded").GetBoolean());
@@ -34,7 +33,7 @@ namespace EasyReasy.Auth.Tests
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
 
-            JsonElement probe = await RouteAsync(server, server.SignIn());
+            JsonElement probe = await server.GetJsonAsync(HostedOAuthServer.ConnectionRoutingProbePath, server.SignIn());
 
             Assert.AreEqual(JwtBearerDefaults.AuthenticationScheme, probe.GetProperty("scheme").GetString());
             Assert.IsTrue(probe.GetProperty("succeeded").GetBoolean());
@@ -48,7 +47,7 @@ namespace EasyReasy.Auth.Tests
             HostedOAuthServer.ConnectedClient connected = await server.ConnectPublicClientAsync();
             server.Clock.Advance(HostedOAuthServer.TestOptions().AccessTokenLifetime + TimeSpan.FromHours(1));
 
-            JsonElement probe = await RouteAsync(server, connected.Tokens.AccessToken);
+            JsonElement probe = await server.GetJsonAsync(HostedOAuthServer.ConnectionRoutingProbePath, connected.Tokens.AccessToken);
 
             Assert.AreEqual(OAuthConnectionDefaults.AuthenticationScheme, probe.GetProperty("scheme").GetString());
             Assert.IsFalse(probe.GetProperty("succeeded").GetBoolean());
@@ -123,13 +122,6 @@ namespace EasyReasy.Auth.Tests
         private static IOAuthConnectionTokenCheck Check(HostedOAuthServer server)
         {
             return server.App.Services.GetRequiredService<IOAuthConnectionTokenCheck>();
-        }
-
-        private static async Task<JsonElement> RouteAsync(HostedOAuthServer server, string accessToken)
-        {
-            using HttpResponseMessage response = await server.GetAsync(HostedOAuthServer.ConnectionRoutingProbePath, accessToken);
-            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
-            return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
         }
     }
 }

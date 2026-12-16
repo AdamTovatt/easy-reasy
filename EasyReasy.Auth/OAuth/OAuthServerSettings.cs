@@ -139,13 +139,13 @@ namespace EasyReasy.Auth
         /// <exception cref="ArgumentException">The options are invalid.</exception>
         public static OAuthServerSettings Create(OAuthServerOptions options)
         {
-            IReadOnlyList<string> problems = options.FindProblems(out Uri? issuer, out Uri? resource);
-            if (problems.Count > 0 || issuer == null || resource == null)
+            OAuthServerOptionsValidation validation = options.Validate();
+            if (validation.Urls == null)
             {
-                throw ArgumentProblems.CreateException(problems, nameof(OAuthServerOptions), nameof(options));
+                throw ArgumentProblems.CreateException(validation.Problems, nameof(OAuthServerOptions), nameof(options));
             }
 
-            return new OAuthServerSettings(options, issuer, resource);
+            return new OAuthServerSettings(options, validation.Urls.Issuer, validation.Urls.Resource);
         }
     }
 }

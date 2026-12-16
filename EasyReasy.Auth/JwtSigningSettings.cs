@@ -1,5 +1,4 @@
 using Microsoft.IdentityModel.Tokens;
-using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -113,12 +112,11 @@ namespace EasyReasy.Auth
                 return false;
             }
 
-            if (!Base64Url.IsValid(parts[2], out int signatureLength) || signatureLength != HMACSHA256.HashSizeInBytes)
+            byte[]? signature = Base64UrlEncoding.TryDecode(parts[2]);
+            if (signature == null || signature.Length != HMACSHA256.HashSizeInBytes)
             {
                 return false;
             }
-
-            byte[] signature = Base64Url.DecodeFromChars(parts[2]);
 
             // The signing input is the token's text up to the signature (RFC 7515 section 5.2), exactly as it came. The
             // algorithm is written here and in JwtTokenService rather than shared: a test checks a token the server issued,

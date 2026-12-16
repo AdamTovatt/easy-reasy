@@ -116,7 +116,9 @@ Only the `none` attestation format is written.
 public async Task Connect_AgentForAPerson_CarriesTheOrganization()
 {
     // Program.cs registered AddEasyReasyOAuthServer<MyOAuthStore, MyGrantHandler> and opened /api/projects to
-    // connections with .AllowOAuthClients(); the test host replaces the store and serves metadata documents:
+    // connections with .AllowOAuthClients(); the test host replaces the store and serves metadata documents from one
+    // instance the test keeps:
+    //   OAuthTestMetadataDocuments documents = new OAuthTestMetadataDocuments();
     //   services.AddSingleton<IOAuthServerStore>(new InMemoryOAuthServerStore());
     //   services.AddOAuthTestMetadataDocuments(documents);
     OAuthTestClient oauth = new OAuthTestClient(client);     // a TestServer client: it does not follow redirects

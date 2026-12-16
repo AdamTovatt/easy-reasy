@@ -6,8 +6,10 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
+using System.Text.Json;
 
 namespace EasyReasy.Auth.Tests
 {
@@ -16,12 +18,8 @@ namespace EasyReasy.Auth.Tests
     /// in-memory store, a fake grant handler, a recording audit logger, a settable clock and
     /// <see cref="OAuthTestMetadataDocuments"/> for metadata documents. It also serves the first-party refresh endpoint,
     /// <c>/api/me</c>, a protected endpoint open to connections that echoes the caller's claims, so a test can use the
-    /// tokens it gets, and eight more: one protected endpoint not
-    /// opened to connections, one opened by the attribute, one in a route group opened as a whole, one opened but
-    /// requiring the admin role, one opened with no authorization of its own, one opened that refuses for missing scopes
-    /// with <see cref="OAuthResults.InsufficientScope"/>, and one not opened that authenticates the connection's scheme
-    /// by <see cref="OAuthConnectionDefaults.AuthenticationScheme"/>, and one not opened that picks the connection's
-    /// scheme or the app's by <see cref="IOAuthConnectionTokenCheck"/> and authenticates with the one it picked; and
+    /// tokens it gets, an endpoint at each other <c>...Path</c> constant, which its mapping shows opened to
+    /// connections or not, and
     /// <see cref="OpenedConnectionsController"/>, a controller opened as a whole. <see cref="HostedOAuthServerSetup"/>
     /// changes how EasyReasy.Auth is registered and wired.
     /// </summary>
@@ -109,7 +107,7 @@ namespace EasyReasy.Auth.Tests
             return DefaultOptions() with { AllowDynamicClientRegistration = true };
         }
 
-        public static async Task<HostedOAuthServer> StartAsync(OAuthServerOptions? options = null, bool realMetadataDocumentFetch = false, HostedOAuthServerSetup? setup = null)
+        public static async Task<HostedOAuthServer> StartAsync(OAuthServerOptions? options = null, HostedOAuthServerSetup? setup = null)
         {
             setup ??= new HostedOAuthServerSetup();
             Parts parts = new Parts(setup);
@@ -142,14 +140,14 @@ namespace EasyReasy.Auth.Tests
             builder.Services.AddSingleton<IOAuthServerStore>(parts.Interceptor);
             builder.Services.AddSingleton<IOAuthGrantHandler>(parts.Handler);
             builder.Services.AddSingleton<IAuthAuditLogger>(parts.AuditLogger);
-            if (setup.StallingMetadataDocuments)
+            if (setup.MetadataDocuments == HostedOAuthServerMetadataDocuments.Served)
+            {
+                builder.Services.AddOAuthTestMetadataDocuments(parts.MetadataDocuments);
+            }
+            else if (setup.MetadataDocuments == HostedOAuthServerMetadataDocuments.Stalling)
             {
                 builder.Services.AddHttpClient(OAuthServerServiceCollectionExtensions.MetadataDocumentHttpClientName)
                     .ConfigurePrimaryHttpMessageHandler(() => new StallingMetadataDocumentHandler());
-            }
-            else if (!realMetadataDocumentFetch)
-            {
-                builder.Services.AddOAuthTestMetadataDocuments(parts.MetadataDocuments);
             }
 
             if (setup.MetadataDocumentTimeout is TimeSpan metadataDocumentTimeout)
@@ -319,6 +317,23 @@ namespace EasyReasy.Auth.Tests
         public Task<HttpResponseMessage> GetMeAsync(string accessToken)
         {
             return GetAsync(MePath, accessToken);
+        }
+
+        /// <summary>
+        /// Gets a path, with a bearer token when one is given, asserts a 200, and returns the body's JSON.
+        /// </summary>
+        public async Task<JsonElement> GetJsonAsync(string path, string? accessToken = null)
+        {
+            using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, path);
+            if (accessToken != null)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            }
+
+            using HttpResponseMessage response = await Client.SendAsync(request);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return document.RootElement.Clone();
         }
 
         /// <summary>

@@ -32,7 +32,10 @@ namespace EasyReasy.Auth.Tests
         [DataRow("Expires: 0", 0, DisplayName = "an Expires that is not a date")]
         [DataRow("Cache-Control: max-age=600|Expires: Tue, 31 Dec 2024 23:00:00 GMT", 600, DisplayName = "max-age over Expires")]
         [DataRow("Cache-Control: max-age=600|Age: 500", 100, DisplayName = "less the Age it had")]
-        [DataRow("Cache-Control: max-age=600|Age: 900", 0, DisplayName = "an Age past the lifetime")]        public async Task RemainingLifetime_CacheHeaders_AreRead(string headers, int expectedSeconds)
+        [DataRow("Cache-Control: max-age=600|Age: 900", 0, DisplayName = "an Age past the lifetime")]
+        [DataRow("Cache-Control: no-store, max-age=abc", 0, DisplayName = "a Cache-Control that does not parse")]
+        [DataRow("Cache-Control: max-age=-1|Expires: Wed, 01 Jan 2025 00:10:00 GMT", 0, DisplayName = "a Cache-Control that does not parse, over Expires")]
+        public async Task RemainingLifetime_CacheHeaders_AreRead(string headers, int expectedSeconds)
         {
             BoundedHttpResponse response = await ResponseAsync(headers.Split('|'));
 

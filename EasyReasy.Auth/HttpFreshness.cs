@@ -12,7 +12,8 @@ namespace EasyReasy.Auth
         /// How long from now the response may be reused without asking its server again.
         /// </summary>
         /// <remarks>
-        /// <c>Cache-Control: no-store</c> or <c>no-cache</c> (with or without field names) is zero. Otherwise the
+        /// <c>Cache-Control: no-store</c> or <c>no-cache</c> (with or without field names) is zero, and so is a
+        /// <c>Cache-Control</c> that does not parse, since it may carry either and cannot be read. Otherwise the
         /// freshness lifetime is <c>max-age</c>, or else <c>Expires</c> less <c>Date</c> (the time the response arrived
         /// when it has no <c>Date</c>), less the <c>Age</c> it already had, and never below zero. An <c>Expires</c> that
         /// is not a valid date is already past (RFC 9111 section 5.3). <c>s-maxage</c>, <c>private</c> and
@@ -23,7 +24,13 @@ namespace EasyReasy.Auth
         /// <returns>The time it may be reused, zero when it must not be, or null when its headers do not say.</returns>
         public static TimeSpan? RemainingLifetime(BoundedHttpResponse response, DateTimeOffset receivedAt)
         {
+            // A header with one malformed directive parses to nothing at all, so a "no-store" beside it would be lost.
             CacheControlHeaderValue? cacheControl = response.Headers.CacheControl;
+            if (cacheControl == null && response.Headers.NonValidated.Contains("Cache-Control"))
+            {
+                return TimeSpan.Zero;
+            }
+
             if (cacheControl != null && (cacheControl.NoStore || cacheControl.NoCache))
             {
                 return TimeSpan.Zero;
