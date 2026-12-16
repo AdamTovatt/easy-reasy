@@ -75,13 +75,35 @@ namespace EasyReasy.Auth
         public IReadOnlyList<string> CookieTokenPaths { get; set; } = [];
 
         /// <summary>
+        /// Keeps a browser session's refresh token in the <c>__Secure-refresh_token</c> cookie, which no script can
+        /// read, instead of the response body. <c>null</c> by default, so no refresh token is ever put in a cookie.
+        /// <para>
+        /// The option only says where the cookie lives and which pages may use it. Endpoints opt in one by one:
+        /// <see cref="AuthApplicationBuilderExtensions.AddRefreshTokenCookieEndpoints"/> maps a sign-in, refresh and
+        /// sign-out that use it, a provider package's sign-in uses it when its endpoint is marked with
+        /// <see cref="RefreshTokenCookieEndpointConventionBuilderExtensions.WithRefreshTokenCookie"/>, and an endpoint
+        /// of your own uses it through <see cref="HttpContextExtensions.SetRefreshTokenCookieAsync(HttpContext, SessionStartResult)"/>,
+        /// <see cref="HttpContextExtensions.RefreshWithRefreshTokenCookieAsync"/> and
+        /// <see cref="HttpContextExtensions.SignOutWithRefreshTokenCookieAsync"/>. Every other endpoint keeps
+        /// returning the refresh token in its body.
+        /// </para>
+        /// <para>
+        /// Checked when <c>AddEasyReasyAuth</c> is called: the path starts with <c>/</c> and does not end with one,
+        /// and at least one origin is listed, each a serialized origin. When the application starts, a route the
+        /// library maps that holds, equals or lies inside the path, other than the cookie's own, fails the start.
+        /// </para>
+        /// </summary>
+        public RefreshTokenCookieOptions? RefreshTokenCookie { get; set; }
+
+        /// <summary>
         /// Validates the options and throws if any values are invalid.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException">Thrown when <see cref="ClockSkew"/> is negative.</exception>
         /// <exception cref="ArgumentException">
         /// Thrown when <see cref="Issuer"/> or <see cref="Audience"/> is empty or whitespace, or when a
         /// <see cref="QueryStringTokenPaths"/> or <see cref="CookieTokenPaths"/> entry would never match a request
-        /// path, or when a <see cref="CookieTokenPaths"/> entry lies inside another.
+        /// path, or when a <see cref="CookieTokenPaths"/> entry lies inside another, or when
+        /// <see cref="RefreshTokenCookie"/> has such a path, no origin, or an origin a browser would never send.
         /// </exception>
         internal void Validate()
         {
@@ -103,6 +125,42 @@ namespace EasyReasy.Auth
             ValidatePathPrefixes(QueryStringTokenPaths, nameof(QueryStringTokenPaths), "query-string token path", "/ws");
             ValidatePathPrefixes(CookieTokenPaths, nameof(CookieTokenPaths), "cookie token path", "/files");
             RejectNestedCookieTokenPaths();
+            ValidateRefreshTokenCookie();
+        }
+
+        /// <summary>
+        /// Rejects a <see cref="RefreshTokenCookie"/> whose path would never match, or that lists no origin or one a
+        /// browser would never send, since the cookie would then never be honoured.
+        /// </summary>
+        private void ValidateRefreshTokenCookie()
+        {
+            if (RefreshTokenCookie is null)
+            {
+                return;
+            }
+
+            ValidatePathPrefixes([RefreshTokenCookie.Path], nameof(RefreshTokenCookie), "refresh-token cookie path", "/api/auth/session");
+
+            List<string> problems = new List<string>();
+
+            if (RefreshTokenCookie.AllowedOrigins.Count == 0)
+            {
+                problems.Add(
+                    $"{nameof(RefreshTokenCookieOptions.AllowedOrigins)} is empty, so no page could ever use the cookie. " +
+                    "List the origin of each page that signs in, such as \"https://app.example.com\".");
+            }
+
+            foreach (string origin in RefreshTokenCookie.AllowedOrigins)
+            {
+                if (!BrowserOrigin.TryNormalize(origin, out _))
+                {
+                    problems.Add(
+                        $"\"{origin}\" is not an origin as a browser sends it: a scheme of http or https, a host, and a port only when it is not the default, " +
+                        "with no path, query or trailing '/', such as \"https://app.example.com\" or \"http://localhost:5173\".");
+                }
+            }
+
+            ArgumentProblems.ThrowIfAny(problems, $"{nameof(EasyReasyAuthOptions)}.{nameof(RefreshTokenCookie)}", nameof(RefreshTokenCookie));
         }
 
         /// <summary>

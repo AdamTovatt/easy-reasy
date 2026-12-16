@@ -81,7 +81,8 @@ namespace EasyReasy.Auth.Saml.Tests
             IAuthAuditLogger? auditLogger = null,
             TimeSpan? sweepInterval = null,
             Action<SamlAuthEndpoints>? configureEndpoints = null,
-            ILoggerProvider? loggerProvider = null)
+            ILoggerProvider? loggerProvider = null,
+            RefreshTokenCookieOptions? refreshTokenCookie = null)
         {
             FakeTimeProvider clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
             SamlAuthOptions options = SamlValidationHarness.CreateOptions(decryptionCertificates ?? [], signingCertificate, sweepInterval);
@@ -102,7 +103,13 @@ namespace EasyReasy.Auth.Saml.Tests
             }
 
             builder.Services.AddSingleton<TimeProvider>(clock);
-            builder.Services.AddEasyReasyAuth(JwtSecret);
+            builder.Services.AddEasyReasyAuth(JwtSecret, authOptions => authOptions.RefreshTokenCookie = refreshTokenCookie);
+
+            if (refreshTokenCookie != null)
+            {
+                RefreshTokenCookieProviderSupport.AddStoredSessions(builder.Services, clock);
+            }
+
             builder.Services.AddEasyReasySamlAuth(options);
 
             builder.Services.AddSingleton<ISamlAuthStore>(store);

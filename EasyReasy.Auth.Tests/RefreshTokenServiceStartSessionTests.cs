@@ -99,6 +99,22 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
+        public async Task StartSessionAsync_AndRefreshAsync_ReportTheStoredRefreshTokenExpiry()
+        {
+            RefreshTokenService service = CreateService();
+            SessionStartResult session = await service.StartSessionAsync(CreateJwtTokenService(), "user-1", "user", SignInClaims(), SignInRoles);
+            _clock.Advance(TimeSpan.FromHours(3));
+
+            RefreshResult refreshed = await service.RefreshAsync(session.AuthResponse.RefreshToken!, CreateJwtTokenService());
+
+            DateTime firstExpiry = StoredRowOf(session.AuthResponse.RefreshToken!).ExpiresAt;
+            Assert.AreEqual(StartTime.UtcDateTime.AddDays(30), firstExpiry);
+            Assert.AreEqual(firstExpiry, session.RefreshTokenExpiresAt);
+            Assert.AreEqual(StoredRowOf(refreshed.NewRefreshToken!).ExpiresAt, refreshed.RefreshTokenExpiresAt);
+            Assert.AreEqual(StartTime.UtcDateTime.AddHours(3).AddDays(30), refreshed.RefreshTokenExpiresAt);
+        }
+
+        [TestMethod]
         public async Task StartSessionAsync_WithCallerSuppliedFamilyId_ReplacesItWithRealFamilyId()
         {
             RefreshTokenService service = CreateService();

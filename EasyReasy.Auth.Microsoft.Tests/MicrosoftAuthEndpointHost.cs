@@ -44,7 +44,8 @@ namespace EasyReasy.Auth.Microsoft.Tests
             IRefreshTokenService? refreshTokenService = null,
             IReadOnlyList<string>? cookieTokenPaths = null,
             MicrosoftAuthOptions? options = null,
-            Action<MicrosoftAuthEndpoints>? configureEndpoints = null)
+            Action<MicrosoftAuthEndpoints>? configureEndpoints = null,
+            RefreshTokenCookieOptions? refreshTokenCookie = null)
         {
             FakeTimeProvider clock = new FakeTimeProvider(MicrosoftAuthHarness.StartTime);
             FakeMicrosoftIdentityProvider identityProvider = new FakeMicrosoftIdentityProvider(clock);
@@ -57,7 +58,11 @@ namespace EasyReasy.Auth.Microsoft.Tests
             builder.WebHost.UseTestServer();
             builder.Logging.ClearProviders();
             builder.Services.AddSingleton<TimeProvider>(clock);
-            builder.Services.AddEasyReasyAuth(JwtSecret, options => options.CookieTokenPaths = cookieTokenPaths ?? []);
+            builder.Services.AddEasyReasyAuth(JwtSecret, options =>
+            {
+                options.CookieTokenPaths = cookieTokenPaths ?? [];
+                options.RefreshTokenCookie = refreshTokenCookie;
+            });
             builder.Services.AddEasyReasyMicrosoftAuth(options ?? MicrosoftAuthHarness.CreateOptions());
             MicrosoftAuthHarness.ConfigureFakeIdentityProvider(builder.Services, identityProvider);
             builder.Services.AddSingleton<IMicrosoftAuthHandler>(handler);
@@ -70,6 +75,11 @@ namespace EasyReasy.Auth.Microsoft.Tests
             if (refreshTokenService != null)
             {
                 builder.Services.AddSingleton(refreshTokenService);
+            }
+
+            if (refreshTokenCookie != null)
+            {
+                RefreshTokenCookieProviderSupport.AddStoredSessions(builder.Services, clock);
             }
 
             WebApplication app = builder.Build();

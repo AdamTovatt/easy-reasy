@@ -308,6 +308,8 @@ endpoints.Begin.RequireRateLimiting("sign-in");
 
 When `EasyReasyAuthOptions.CookieTokenPaths` is non-empty, a successful sign-in also sets the `__Secure-access_token` cookie through the same call the built-in login endpoint makes. See "Opening Files in a New Tab" in the EasyReasy.Auth README.
 
+To keep a browser's refresh token in the `HttpOnly` `__Secure-refresh_token` cookie instead of the JSON response, set `EasyReasyAuthOptions.RefreshTokenCookie` and mark the sign-in endpoint: `app.AddOpenIdConnectAuthEndpoints().SignIn.WithRefreshTokenCookie();`. The sign-in then answers with the access token only, and the cookie lives until the stored refresh token's expiry, read from `IRefreshTokenStore`, so start the session in your handler through `IRefreshTokenService.StartSessionAsync`. Mapped this way, the route serves only browsers. See "Browser sessions: the refresh token in a cookie" in the EasyReasy.Auth README. `WithRefreshTokenCookie` comes with EasyReasy.Auth 5.20.0, so reference that version or later.
+
 ### Binding cookie
 
 Begin sets a `__Host-easyreasy-oidc-` cookie (HttpOnly, Secure, SameSite=Lax) for each flow, through EasyReasy.Auth's `FlowBindingCookie`. A browser holds at most five pending flows across every OpenID Connect provider, EasyReasy.Auth.Microsoft's included; beginning a sixth clears the pending ones, whose completion then fails as `BindingCookieMissing`.

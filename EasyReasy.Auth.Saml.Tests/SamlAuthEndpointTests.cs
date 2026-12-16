@@ -18,6 +18,22 @@ namespace EasyReasy.Auth.Saml.Tests
     public class SamlAuthEndpointTests
     {
         [TestMethod]
+        public async Task SignIn_MarkedForTheRefreshTokenCookie_SetsTheCookieAndAnswersWithoutTheRefreshToken()
+        {
+            await using SamlFlowHost host = await SamlFlowHost.StartAsync(
+                configureEndpoints: endpoints => endpoints.SignIn.WithRefreshTokenCookie(),
+                refreshTokenCookie: RefreshTokenCookieProviderSupport.CreateOptions());
+            SessionStartResult session = await RefreshTokenCookieProviderSupport.StartSessionAsync(host.App.Services, "user-7");
+            host.Handler.ResponseToReturn = session.AuthResponse;
+            FakeBrowser browser = new FakeBrowser(host.Clock);
+
+            string code = await host.AnswerAsync(await host.BeginAsync(browser));
+            HttpResponseMessage response = await host.PostSignInAsync(browser, code);
+
+            await RefreshTokenCookieProviderSupport.AssertCookieSessionAsync(response, session);
+        }
+
+        [TestMethod]
         public async Task SignIn_FullFlow_IssuesTheHandlersAuthResponseAndAuditsTheAccount()
         {
             RecordingAuditLogger auditLogger = new RecordingAuditLogger();

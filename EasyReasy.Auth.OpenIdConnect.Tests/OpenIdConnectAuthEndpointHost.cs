@@ -50,7 +50,8 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             IAuthAuditLogger? auditLogger = null,
             IRefreshTokenService? refreshTokenService = null,
             IReadOnlyList<string>? cookieTokenPaths = null,
-            Action<OpenIdConnectAuthEndpoints>? configureEndpoints = null)
+            Action<OpenIdConnectAuthEndpoints>? configureEndpoints = null,
+            RefreshTokenCookieOptions? refreshTokenCookie = null)
         {
             FakeTimeProvider clock = new FakeTimeProvider(OpenIdConnectAuthHarness.StartTime);
             FakeNetwork network = new FakeNetwork();
@@ -67,7 +68,11 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             builder.WebHost.UseTestServer();
             builder.Logging.ClearProviders();
             builder.Services.AddSingleton<TimeProvider>(clock);
-            builder.Services.AddEasyReasyAuth(JwtSecret, options => options.CookieTokenPaths = cookieTokenPaths ?? []);
+            builder.Services.AddEasyReasyAuth(JwtSecret, options =>
+            {
+                options.CookieTokenPaths = cookieTokenPaths ?? [];
+                options.RefreshTokenCookie = refreshTokenCookie;
+            });
             builder.Services.AddEasyReasyOpenIdConnectAuth(OpenIdConnectAuthHarness.CreateOptions());
             OpenIdConnectAuthHarness.ConfigureNetwork(builder.Services, network);
             builder.Services.AddSingleton<IOpenIdConnectProviderResolver>(resolver);
@@ -81,6 +86,11 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             if (refreshTokenService != null)
             {
                 builder.Services.AddSingleton(refreshTokenService);
+            }
+
+            if (refreshTokenCookie != null)
+            {
+                RefreshTokenCookieProviderSupport.AddStoredSessions(builder.Services, clock);
             }
 
             WebApplication app = builder.Build();

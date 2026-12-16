@@ -27,6 +27,20 @@ namespace EasyReasy.Auth.Microsoft.Tests
         private const string BindingCookiePrefix = OpenIdConnectCodeFlow.BindingCookieNamePrefix;
 
         [TestMethod]
+        public async Task SignIn_MarkedForTheRefreshTokenCookie_SetsTheCookieAndAnswersWithoutTheRefreshToken()
+        {
+            await using MicrosoftAuthEndpointHost host = await MicrosoftAuthEndpointHost.StartAsync(
+                configureEndpoints: endpoints => endpoints.SignIn.WithRefreshTokenCookie(),
+                refreshTokenCookie: RefreshTokenCookieProviderSupport.CreateOptions());
+            SessionStartResult session = await RefreshTokenCookieProviderSupport.StartSessionAsync(host.App.Services, "user-7");
+            host.Handler.ResponseToReturn = session.AuthResponse;
+
+            HttpResponseMessage response = await host.SignInAsync(host.CreateBrowser());
+
+            await RefreshTokenCookieProviderSupport.AssertCookieSessionAsync(response, session);
+        }
+
+        [TestMethod]
         public async Task Begin_HandlerSettings_AreWhatMicrosoftIsAskedForAndTheBindingCookieIsSet()
         {
             await using MicrosoftAuthEndpointHost host = await MicrosoftAuthEndpointHost.StartAsync();

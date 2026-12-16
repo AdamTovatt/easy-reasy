@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -70,6 +71,11 @@ namespace EasyReasy.Auth
             // share one prefix list and the helpers decide on/off by asking it IsEnabled.
             AccessTokenCookie accessTokenCookie = new AccessTokenCookie(options.CookieTokenPaths);
             services.AddSingleton(accessTokenCookie);
+
+            // Likewise one instance whether or not the option is on, so the session writer and the helpers ask it
+            // IsEnabled, and the start-up check compares the mapped endpoints with it.
+            services.AddSingleton(new RefreshTokenCookie(options.RefreshTokenCookie));
+            services.TryAddEnumerable(ServiceDescriptor.Transient<IStartupFilter, RefreshTokenCookieStartupCheck>());
 
             // In precedence order: an explicit token on the request beats the ambient cookie.
             List<IBearerTokenSource> tokenSources = new List<IBearerTokenSource>();

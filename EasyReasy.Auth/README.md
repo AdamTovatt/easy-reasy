@@ -21,6 +21,7 @@ EasyReasy.Auth makes it easy to issue, validate, and work with JWT tokens in you
 - **MFA primitives**: RFC 6238 TOTP generator (secret generation, `otpauth://` provisioning URI, code validation), RFC 4648 base32 codec, and AES-256-GCM secret cipher with key rotation — storage-agnostic building blocks for time-based one-time-password and encrypt-at-rest flows
 - **WebAuthn second factor and passkey sign-in**: Server-side verification of both FIDO2 ceremonies — security keys, Touch ID, Face ID and Windows Hello — for a user who has already passed a first factor, and usernameless passkey sign-in (discoverable credentials, user verification always required) as a separate, explicitly named mode
 - **WebSocket authentication**: Opt-in, per-path acceptance of the token in the `access_token` query string, for the browser `WebSocket` that cannot send an `Authorization` header
+- **Refresh token in an `HttpOnly` cookie**: Opt-in browser sessions that keep the refresh token where no script can read it, honoured only on a `POST` from an origin you list, beside the unchanged body routes for native clients (section 8)
 - **Files in a new tab**: Opt-in, per-path acceptance of the token in a host-only, `HttpOnly`, `SameSite=Strict` cookie on `GET` and `HEAD`, set and cleared by the built-in endpoints, so opening a protected file needs the user's own browser session rather than a public link
 - **Testable clock**: One `TimeProvider` registered in DI drives token issuing, refreshing and validation, so tests can mint expired or not-yet-valid tokens
 - **OAuth 2.1 authorization server**: MCP clients and other systems connect once a person approves on your own consent page — authorization code with PKCE, rotating refresh tokens with reuse detection, revocation by token or by grant, discovery, dynamic client registration and client ID metadata documents, over a store you implement (section 17)
@@ -554,6 +555,100 @@ public async Task<bool> MarkAsConsumedAsync(string tokenHash, DateTime consumedA
 
 For other stores (Redis, MongoDB, etc.), use the equivalent atomic compare-and-set operation. If your store cannot guarantee atomicity, concurrent refresh requests could both succeed, issuing duplicate token pairs.
 
+#### Browser sessions: the refresh token in a cookie
+
+A single-page app that gets the refresh token in a JSON body has nowhere to keep it but `localStorage` or `sessionStorage`, where any script in the page can read it. One cross-site scripting bug then carries it away, and the attacker can mint access tokens long after the tab is closed. Turn on the refresh-token cookie, and the browser keeps the refresh token in an `HttpOnly` cookie no script can read, while the page keeps only the access token, in memory:
+
+```csharp
+builder.Services.AddEasyReasyAuth(jwtSecret, options =>
+{
+    options.RefreshTokenCookie = new RefreshTokenCookieOptions
+    {
+        Path = "/api/auth/session",
+        AllowedOrigins = ["https://app.example.com"],
+    };
+});
+builder.Services.AddRefreshTokenService<MyRefreshTokenStore>();
+
+app.UseEasyReasyAuth();
+app.AddAuthEndpoints(allowRefresh: true);  // body routes, unchanged, for native clients
+app.AddRefreshTokenCookieEndpoints();      // POST /api/auth/session/login, /refresh, /logout for the browser
+```
+
+```js
+// Sign in: the response sets the cookie and carries { token, expiresAt }, never the refresh token.
+const signIn = await fetch("/api/auth/session/login", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ username, password }),
+});
+let accessToken = (await signIn.json()).token; // keep it in memory, not in storage
+
+// Refresh: no body, the browser sends the cookie.
+const refreshed = await fetch("/api/auth/session/refresh", { method: "POST" });
+if (refreshed.ok) accessToken = (await refreshed.json()).token; // 400 (no cookie) or 401: sign in again
+
+// Sign out: revokes the session and expires the cookie.
+await fetch("/api/auth/session/logout", { method: "POST" });
+```
+
+**The cookie:**
+- **Named `__Secure-refresh_token`**, `HttpOnly`, `Secure` (browsers accept it on `http://localhost`), `SameSite=Strict` and host-only (no `Domain`), written as a raw `Set-Cookie` header so a cookie policy middleware cannot drop it or strip `Secure`.
+- **`Path` is `PathBase` plus `RefreshTokenCookieOptions.Path`**, so the browser sends it to the refresh and sign-out under that path and nowhere else. A sign-in need not sit under the path, since its `Set-Cookie` carries it.
+- **`Max-Age` runs to the stored refresh token's expiry**, measured on the registered `TimeProvider`, and every refresh replaces the cookie with the rotated token's.
+- **A sign-in that issues no refresh token expires the cookie**, so a refresh cannot bring back the session an earlier sign-in in the same browser left there.
+
+**The read guards against cross-site requests itself.** The cookie is honoured only on a `POST` whose `Origin` header is one of `AllowedOrigins`, exactly as a browser serializes it: scheme, host, and a port only when it is not the default. `SameSite=Strict` already keeps other sites out, and the `Origin` check also refuses a same-site page such as a sibling subdomain. The origins are only ever what you list, never derived from `Host` or forwarded headers. There is no way to read the cookie past this check, an endpoint of your own included. A refused request changes nothing: refresh answers 403 and sign-out 204, and the cookie stays as it was, so another page can neither use the session nor end it.
+
+**Refresh answers each outcome with its own status,** as `BrowserSessionRefreshStatus` names them: 200 with the body; 403 for a request the `Origin` check refuses; 400 for a request without the cookie, as from a signed-out browser, which also expires the cookie; and 401 for a token the service refuses, which also expires it. Only the 401 counts toward the brute-force delay ([Progressive Delay Middleware](#progressive-delay-middleware)): a page that checks for a session on every load tries no credential, so it cannot push its users' shared address into the delay.
+
+**Checked at startup:**
+- When `AddEasyReasyAuth` is called: `Path` follows the rules of `CookieTokenPaths` (starts with `/`, does not end with one), and `AllowedOrigins` lists at least one origin, each one a browser could send.
+- When `AddRefreshTokenCookieEndpoints` maps: the option is set, and `IRefreshTokenService`, `IRefreshTokenStore` and (for the sign-in) `IAuthRequestValidationService` are registered.
+- When the application starts: a route this package maps (the body routes, the OAuth server's) that holds, equals or lies inside `Path` fails the start, as does an endpoint marked for the cookie with the option unset or no `IRefreshTokenStore` registered. A provider package's route may sit under the path and is not checked: it never reads the cookie, and the `Origin` check holds wherever the cookie travels. An endpoint of your own may sit under the path too.
+
+**Transport is chosen per endpoint when it is mapped, never guessed from the request.** The body routes keep answering with the refresh token exactly as before, so a native client and a browser can share one server. A provider package's sign-in keeps the refresh token in the cookie when its endpoint is marked:
+
+```csharp
+app.AddGoogleAuthEndpoints().SignIn.WithRefreshTokenCookie();
+```
+
+Map a provider's sign-in once in one transport or the other: its route is fixed. Login and every provider sign-in hand over only an `AuthResponse`, so the cookie reads the refresh token's expiry from `IRefreshTokenStore`, and a session not in the store fails the sign-in with a 500. Start sessions through `IRefreshTokenService.StartSessionAsync`. When `CookieTokenPaths` is non-empty, the access-token cookie (section 15) is set and cleared alongside, as on the body routes.
+
+**Endpoints of your own** that start or refresh sessions use the helpers, and never handle the refresh token's string. Each throws `InvalidOperationException` when the option is unset; ask `HttpContext.IsRefreshTokenCookieEnabled()` in code that runs either way. The refresh and sign-out helpers also throw when the endpoint lies outside the cookie's path, where the browser never sends it.
+
+```csharp
+// Sign-in: writes the cookie and returns the body to answer with.
+app.MapPost("/api/my-sign-in", async (IRefreshTokenService sessions, IJwtTokenService jwt, HttpContext context) =>
+{
+    // ... authenticate the caller
+    SessionStartResult session = await sessions.StartSessionAsync(jwt, userId, "user", claims, roles);
+    return Results.Ok(await context.SetRefreshTokenCookieAsync(session));
+});
+
+// Refresh, under the cookie's path: rotates the cookie's token and answers as the built-in refresh does.
+app.MapPost("/api/auth/session/my-refresh", async (IJwtTokenService jwt, HttpContext context) =>
+{
+    BrowserSessionRefreshResult result = await context.RefreshWithRefreshTokenCookieAsync(jwt);
+    return result.ToHttpResult(); // or read result.Status and result.Session
+});
+
+// Sign-out, under the cookie's path: revokes the family and expires the cookie.
+app.MapPost("/api/auth/session/my-logout", async (HttpContext context) =>
+{
+    await context.SignOutWithRefreshTokenCookieAsync();
+    return Results.NoContent();
+});
+```
+
+`SetRefreshTokenCookieAsync` also takes a successful `RefreshResult`, for a refresh you made yourself. The helpers that issue a session mark the request with `MarkAuthenticationSucceeded`. `BrowserSessionResponse` has no public constructor: only these helpers and the built-in endpoints make one. A refresh the service refuses, or one without the cookie, expires the cookie. The audit hooks fire only for a request that reaches the service: a refresh or sign-out the `Origin` check refuses, or a refresh without the cookie, fires none (section 10). `SessionStartResult.RefreshTokenExpiresAt` and `RefreshResult.RefreshTokenExpiresAt` carry the stored expiry, which the built-in service always sets.
+
+**What stays with your application:**
+- **Serialize refreshes across tabs.** Every tab shares the one cookie, and rotation, families and reuse detection are unchanged: two tabs refreshing at once means the second presents a token the first has just used, which counts as reuse and ends the session. Let one tab refresh at a time, for example with the Web Locks API (`navigator.locks.request("refresh", ...)`), and have the others wait for its result.
+- **Keep the access token in memory.** The cookie protects the refresh token only; an access token written to storage is as exposed as before, for as long as it lives.
+- **Send `credentials: "include"` on a cross-origin call.** Same-origin `fetch` sends the cookie by default; a page on another origin of the same site needs `credentials: "include"` and CORS that allows credentials from that origin.
+- **Keep the cookie out of your own logs,** as for the access-token cookie: requests under the path carry it in `Cookie`, and sign-in and refresh responses in `Set-Cookie`.
+
 ### 9. Logout and Bulk Session Revocation
 
 **Logout endpoint (`POST /api/auth/logout`)** — revokes the refresh token family for a supplied token so that even a captured refresh token can no longer mint new access tokens.
@@ -564,6 +659,7 @@ For other stores (Redis, MongoDB, etc.), use the equivalent atomic compare-and-s
 - Always returns `204 No Content`, even for unknown, null, or already-invalidated tokens — the response body does not reveal whether the token was known to the server. A theoretical timing side channel exists (a hit performs one extra write) but with 256-bit random tokens it is not a practical attack surface.
 - Stateless JWT access tokens remain valid until their `exp`. If you need immediate access-token invalidation, shorten the access token lifetime (e.g. 15 minutes) — that is the accepted industry trade-off and keeps the library design clean. Adding a JWT revocation list is explicitly out of scope.
 - **Anonymous logout trade-off**: because the endpoint requires only a refresh token, anyone who obtains any refresh token from a given family (including an expired or already-consumed one, e.g. from logs) can force-log-out that session. This is a deliberate choice — requiring an access token would block logout when the access token has expired, which is a common case. Callers who need stronger assurance should keep refresh tokens out of logs and treat them as secrets at least as sensitive as access tokens.
+- **A browser session's sign-out** with the refresh-token cookie is `POST {Path}/logout` (section 8), not this route. It takes no body, also needs no access token and always answers 204, but it revokes only the family of the token in the cookie, and only on a `POST` from an allowed origin, so another page cannot sign the user out.
 
 ```csharp
 // The logout endpoint is on by default; allowRefresh must be opted in explicitly.
@@ -656,6 +752,8 @@ Every authentication event the library surfaces — success or failure — is re
 | OAuth revocation by a client | `OnOAuthRevocationAsync(httpContext, OAuthRevocationResult)` | ISO 27001 A.9.2.6 | `ClientId`, `WasKnown`, `GrantId`, `FamilyId`, IP, time |
 
 A client's refresh at `/oauth/token` is reported to `OnOAuthTokenAsync` only, never to `OnRefreshAsync`, so first-party refresh records stay about browser sessions.
+
+The refresh-token cookie's refresh and sign-out (section 8) report to `OnRefreshAsync` and `OnLogoutAsync` only when the request reaches the service. A request the `Origin` check refuses, from another page, fires neither hook, and nor does a refresh without the cookie, as from a signed-out browser checking for a session: neither tried a credential. The body logout, by contrast, fires `OnLogoutAsync` for every request.
 
 ⚠️ **The two WebAuthn hooks are the exception to the sentence above this table.** Half of each ceremony runs in the browser, so this library ships no endpoint for either one and `WebAuthnVerifier` is a pure function that takes neither an `HttpContext` nor a logger — nothing fires these for you. Resolve `IAuthAuditLogger` and call the hook yourself after verifying, as [section 13](#13-webauthn--fido2-second-factor-and-passkey-sign-in) shows. A second factor that was presented and rejected is the record an intrusion is most likely to appear in, and `WebAuthnAuthenticationFailureReason.SignCounterRegressed` in particular is WebAuthn's one signal of a cloned credential — worth alerting on rather than counting. Record `Mode` with it: a declined `Discoverable` result is a first-factor login attempt with no known user, which belongs with failed password logins, not with failed second factors.
 
@@ -1412,6 +1510,7 @@ window.open(`/files/${fileId}`, "_blank");
 **The built-in endpoints, when `CookieTokenPaths` is non-empty:**
 - **Login** (`/api/auth/login`) and each provider package's sign-in endpoint (such as `/api/auth/google` from EasyReasy.Auth.Google) set the cookie on success, the provider packages through `ExternalSignInEndpoint.HandleAsync`.
 - **Refresh** sets it on success and clears it on failure.
+- **The refresh-token cookie routes** (section 8) set and clear it the same way, beside the refresh-token cookie.
 - **Logout** clears it on every 204, so the response still does not reveal whether the token was known.
 - **The API-key endpoint never sets it**: it serves programs, not browsers.
 - **The JSON responses are unchanged**, so your app's API calls keep sending the header.
@@ -1912,6 +2011,7 @@ The progressive delay middleware helps protect your API from brute-force attacks
   - The delay is applied before the response is sent, so the attacker must wait.
   - The count is cleared only by a request that actually authenticated the caller — the built-in credential and refresh endpoints report this by calling `HttpContext.MarkAuthenticationSucceeded()` when they issue a token. Every other outcome leaves the count as it stands, so a request that cannot authenticate anyone (a 404, a credential-less 400, or the anonymous logout endpoint's 204) cannot be used to reset the delay between guesses. An endpoint of your own that issues tokens should call the same method.
   - An app that answers 401 to a caller whose token validated, because of the account's state (a deactivated account, say), should do so with `HttpContext.RefuseAuthenticatedCaller()`. It sets the status to 401 and marks the response as a refusal in one step, and such a 401 neither counts towards the IP's delay nor clears the count it has. Without it, a deactivated user's open tab can push a shared IP, such as an office behind NAT, past `FreeFailures` and slow everyone's requests down. The exemption applies only when the request carries an authenticated principal, so a refusal of an anonymous or bad-token request still counts. The delay applied before the request runs is unchanged.
+  - The refresh-token cookie's refresh (section 8) answers a request without the cookie with a 400 and a request from a refused origin with a 403, and only a refused token with a 401, for the same reason: a signed-out page that checks for a session on every load tries no credential, and would otherwise push a shared IP past `FreeFailures`. A successful cookie refresh clears the count, as any refresh does.
   - **Never use it to reject a failed credential from a signed-in caller**, such as a wrong current password or a wrong TOTP or WebAuthn step-up code. Those are guesses, and the call would exempt them from the delay; answer them with a plain 401.
   - Run the check after `app.UseEasyReasyAuth()`, so the caller is authenticated and the delay middleware sees the 401. Calling it after the response has started throws `InvalidOperationException`.
     ```csharp
@@ -1995,6 +2095,25 @@ The progressive delay middleware helps protect your API from brute-force attacks
 ---
 
 For more details, see XML comments in the code or explore the source. This library is designed to be easy to use and secure enough for most uses cases by default.
+
+## Migration from 5.19.0
+
+Version 5.20.0 adds browser sessions that keep the refresh token in an `HttpOnly` cookie (section 8). It is off unless `EasyReasyAuthOptions.RefreshTokenCookie` is set, and the body routes answer exactly as before. Nothing is removed.
+
+### New: `RefreshTokenCookieOptions`, `AddRefreshTokenCookieEndpoints` and `RefreshTokenCookieEndpoints`
+Set `EasyReasyAuthOptions.RefreshTokenCookie` to a path and the allowed origins, and map `app.AddRefreshTokenCookieEndpoints()` for a sign-in, refresh and sign-out under that path that keep the refresh token in the `__Secure-refresh_token` cookie and answer with a `BrowserSessionResponse`.
+
+### New: `WithRefreshTokenCookie`
+`.WithRefreshTokenCookie()` on a provider package's sign-in builder (for example `app.AddGoogleAuthEndpoints().SignIn`) makes it keep the refresh token in the cookie. The provider packages themselves are unchanged.
+
+### New: the refresh-token cookie helpers, `BrowserSessionResponse` and `BrowserSessionRefreshResult`
+`HttpContext.SetRefreshTokenCookieAsync`, `RefreshWithRefreshTokenCookieAsync`, `SignOutWithRefreshTokenCookieAsync` and `IsRefreshTokenCookieEnabled`, for endpoints of your own. A refresh returns a `BrowserSessionRefreshResult`, whose `BrowserSessionRefreshStatus` tells a refused request (403), a missing cookie (400) and a refused token (401) apart, and whose `ToHttpResult()` answers each as the built-in refresh does.
+
+### New: `SessionStartResult.RefreshTokenExpiresAt` and `RefreshResult.RefreshTokenExpiresAt`
+The stored expiry of the refresh token a session start or refresh issued, set by the built-in `IRefreshTokenService`, with a `RefreshResult.Succeeded` overload that takes it. An `IRefreshTokenService` of your own may leave it unset; the cookie then reads the expiry from `IRefreshTokenStore`.
+
+### Changed: the application checks its endpoints when it starts
+`AddEasyReasyAuth` registers a startup filter that fails the start when a route this package maps overlaps the refresh-token cookie's path, or when an endpoint is marked for the cookie without the option or without a registered `IRefreshTokenStore`. With the option unset and nothing marked, it finds nothing.
 
 ## Migration from 5.18.0
 
