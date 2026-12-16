@@ -22,6 +22,6 @@ namespace EasyReasy.Auth
         /// <summary>
         /// The sign-out at <c>POST {Path}/logout</c>.
         /// </summary>
-        public required RouteHandlerBuilder SignOut { get; init; }
+        public required RouteHandlerBuilder Logout { get; init; }
     }
 }

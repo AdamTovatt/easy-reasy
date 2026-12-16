@@ -408,7 +408,7 @@ namespace EasyReasy.Auth.Google.Tests
                 if (refreshTokenCookie != null)
                 {
                     // On a fixed clock, so the cookie's Max-Age is exactly the stored token's lifetime.
-                    FakeTimeProvider clock = new FakeTimeProvider(new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero));
+                    FakeTimeProvider clock = new FakeTimeProvider(RefreshTokenCookieProviderSupport.Now);
                     builder.Services.AddSingleton<TimeProvider>(clock);
                     RefreshTokenCookieProviderSupport.AddStoredSessions(builder.Services, clock);
                 }

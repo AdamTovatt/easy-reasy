@@ -82,9 +82,9 @@ namespace EasyReasy.Auth
         /// <see cref="AuthApplicationBuilderExtensions.AddRefreshTokenCookieEndpoints"/> maps a sign-in, refresh and
         /// sign-out that use it, a provider package's sign-in uses it when its endpoint is marked with
         /// <see cref="RefreshTokenCookieEndpointConventionBuilderExtensions.WithRefreshTokenCookie"/>, and an endpoint
-        /// of your own uses it through <see cref="HttpContextExtensions.SetRefreshTokenCookieAsync(HttpContext, SessionStartResult)"/>,
-        /// <see cref="HttpContextExtensions.RefreshWithRefreshTokenCookieAsync"/> and
-        /// <see cref="HttpContextExtensions.SignOutWithRefreshTokenCookieAsync"/>. Every other endpoint keeps
+        /// of your own uses it through <see cref="RefreshTokenCookieHttpContextExtensions.SetRefreshTokenCookieAsync(HttpContext, SessionStartResult)"/>,
+        /// <see cref="RefreshTokenCookieHttpContextExtensions.RefreshWithRefreshTokenCookieAsync"/> and
+        /// <see cref="RefreshTokenCookieHttpContextExtensions.LogoutWithRefreshTokenCookieAsync"/>. Every other endpoint keeps
         /// returning the refresh token in its body.
         /// </para>
         /// <para>

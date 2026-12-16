@@ -75,8 +75,8 @@ namespace EasyReasy.Auth.Tests
             builder.Services.AddEasyReasyAuth(RefreshTokenCookieTestApp.Secret, options =>
                 options.RefreshTokenCookie = new RefreshTokenCookieOptions
                 {
-                    Path = RefreshTokenCookieTestApp.SessionPath,
-                    AllowedOrigins = [RefreshTokenCookieTestApp.AllowedOrigin],
+                    Path = RefreshTokenCookieProviderSupport.SessionPath,
+                    AllowedOrigins = [RefreshTokenCookieProviderSupport.AllowedOrigin],
                 });
             builder.Services.AddAuthorization(options =>
                 options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());

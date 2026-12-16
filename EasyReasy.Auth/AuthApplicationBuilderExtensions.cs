@@ -343,7 +343,8 @@ namespace EasyReasy.Auth
         /// the response body.
         /// </summary>
         /// <remarks>
-        /// Maps beside the body routes of <see cref="AddAuthEndpoints"/>, which native clients keep using unchanged:
+        /// Maps beside the body routes of <see cref="AddAuthEndpoints"/>, which return the refresh token in the body
+        /// for native clients:
         /// <list type="bullet">
         /// <item><description><c>POST {Path}/login</c> takes the same request, audit hook and validation service as
         /// <see cref="AddLoginAuthEndpoint"/>, writes the cookie and answers with a <see cref="BrowserSessionResponse"/>,
@@ -359,19 +360,20 @@ namespace EasyReasy.Auth
         /// <see cref="RefreshTokenCookieOptions.AllowedOrigins"/>; another request gets a 403 or 204, changes nothing
         /// and fires no audit hook. A refresh without the cookie, or refused by the service, expires the cookie. When
         /// <see cref="EasyReasyAuthOptions.CookieTokenPaths"/> is non-empty, the access-token cookie is set and cleared
-        /// alongside, as on the body routes. Rotation, families and reuse detection are unchanged, so tabs sharing the
+        /// alongside, as on the body routes. The cookie's token rotates and is checked for reuse like any refresh token, so tabs sharing the
         /// cookie must not refresh at the same time: the second would present a used token and end the session.
         /// </remarks>
         /// <param name="app">The web application.</param>
         /// <param name="allowUsernamePassword">Whether to map the username/password sign-in. Default is true. Without
         /// it, sessions start from a provider sign-in marked with
         /// <see cref="RefreshTokenCookieEndpointConventionBuilderExtensions.WithRefreshTokenCookie"/>, or from an endpoint
-        /// of your own through <see cref="HttpContextExtensions.SetRefreshTokenCookieAsync(HttpContext, SessionStartResult)"/>.</param>
+        /// of your own through <see cref="RefreshTokenCookieHttpContextExtensions.SetRefreshTokenCookieAsync(HttpContext, SessionStartResult)"/>.</param>
         /// <returns>The endpoints, one builder each.</returns>
         /// <exception cref="InvalidOperationException">
         /// Thrown when <see cref="EasyReasyAuthOptions.RefreshTokenCookie"/> is not set, or when
-        /// <see cref="IRefreshTokenService"/>, <see cref="IRefreshTokenStore"/> or (with the sign-in)
-        /// <see cref="IAuthRequestValidationService"/> is not registered; every problem is named in the one exception.
+        /// <see cref="IRefreshTokenService"/> or (with the sign-in) <see cref="IAuthRequestValidationService"/> is not
+        /// registered; every problem is named in the one exception. Without an <see cref="IRefreshTokenStore"/> the
+        /// application fails when it starts, as for every endpoint that keeps the refresh token in the cookie.
         /// </exception>
         public static RefreshTokenCookieEndpoints AddRefreshTokenCookieEndpoints(this WebApplication app, bool allowUsernamePassword = true)
         {
@@ -386,10 +388,11 @@ namespace EasyReasy.Auth
                 path = PathString.Empty;
             }
 
-            if (!serviceCheck.IsService(typeof(IRefreshTokenService)) || !serviceCheck.IsService(typeof(IRefreshTokenStore)))
+            // The store, which every cookie-marked endpoint needs, is checked once for all of them at startup.
+            if (!serviceCheck.IsService(typeof(IRefreshTokenService)))
             {
                 errors.Add(
-                    $"{nameof(AddRefreshTokenCookieEndpoints)} needs {nameof(IRefreshTokenService)} and {nameof(IRefreshTokenStore)}, but they are not both registered. " +
+                    $"{nameof(AddRefreshTokenCookieEndpoints)} needs {nameof(IRefreshTokenService)}, but it is not registered. " +
                     RefreshTokenCookie.RegisterRefreshTokenServiceAdvice);
             }
 
@@ -411,8 +414,10 @@ namespace EasyReasy.Auth
                 .AllowAnonymous()
                 .WithRefreshTokenCookie();
 
+            // A lambda for the display name, as on the body login.
             RouteHandlerBuilder? login = allowUsernamePassword
-                ? session.MapPost("/login", HandleLoginAsync)
+                ? session.MapPost("/login", async (LoginAuthRequest request, IAuthRequestValidationService validationService, IJwtTokenService jwtTokenService, HttpContext httpContext) =>
+                    await HandleLoginAsync(request, validationService, jwtTokenService, httpContext))
                     .Produces<BrowserSessionResponse>(StatusCodes.Status200OK)
                     .ProducesValidationProblem(StatusCodes.Status400BadRequest)
                     .Produces(StatusCodes.Status401Unauthorized)
@@ -429,10 +434,10 @@ namespace EasyReasy.Auth
                 .Produces(StatusCodes.Status401Unauthorized)
                 .Produces(StatusCodes.Status403Forbidden);
 
-            RouteHandlerBuilder signOut = session.MapPost("/logout", async (HttpContext httpContext) =>
+            RouteHandlerBuilder logout = session.MapPost("/logout", async (HttpContext httpContext) =>
             {
                 httpContext.SetNoStoreCacheControl();
-                await SessionResponseWriter.SignOutFromCookieAsync(httpContext, cookie);
+                await SessionResponseWriter.LogoutFromCookieAsync(httpContext, cookie);
                 return Results.NoContent();
             })
                 .Produces(StatusCodes.Status204NoContent);
@@ -441,7 +446,7 @@ namespace EasyReasy.Auth
             {
                 Login = login,
                 Refresh = refresh,
-                SignOut = signOut,
+                Logout = logout,
             };
         }
 

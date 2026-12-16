@@ -15,7 +15,7 @@ namespace EasyReasy.Auth.Tests
     public class RefreshTokenCookieStartupTests
     {
         private const string Secret = RefreshTokenCookieTestApp.Secret;
-        private const string AllowedOrigin = RefreshTokenCookieTestApp.AllowedOrigin;
+        private const string AllowedOrigin = RefreshTokenCookieProviderSupport.AllowedOrigin;
 
         [TestMethod]
         [DataRow("https://app.example.com")]
@@ -23,6 +23,8 @@ namespace EasyReasy.Auth.Tests
         [DataRow("http://localhost:5173")]
         [DataRow("http://[::1]:5173")]
         [DataRow("HTTPS://APP.EXAMPLE.COM")]
+        [DataRow("https://bücher.example")]
+        [DataRow("https://xn--bcher-kva.example")]
         public void AddEasyReasyAuth_ValidOrigin_Succeeds(string origin)
         {
             AddEasyReasyAuth(new RefreshTokenCookieOptions { Path = "/api/auth/session", AllowedOrigins = [origin] });
@@ -129,7 +131,7 @@ namespace EasyReasy.Auth.Tests
                 Assert.AreEqual(1, problems.Count(problem => problem.Contains($"\"{route}\"")), route);
             }
 
-            StringAssert.Contains(problems[^1], nameof(IRefreshTokenStore));
+            Assert.AreEqual(1, problems.Count(problem => problem.Contains(nameof(IRefreshTokenStore))), exception.Message);
         }
 
         [TestMethod]
@@ -194,8 +196,19 @@ namespace EasyReasy.Auth.Tests
             InvalidOperationException exception = Assert.ThrowsException<InvalidOperationException>(() => app.AddRefreshTokenCookieEndpoints());
 
             StringAssert.Contains(exception.Message, nameof(IRefreshTokenService));
-            StringAssert.Contains(exception.Message, nameof(IRefreshTokenStore));
             StringAssert.Contains(exception.Message, nameof(IAuthRequestValidationService));
+        }
+
+        [TestMethod]
+        public async Task Start_CookieEndpointsWithoutStore_FailsNamingTheStoreOnce()
+        {
+            await using WebApplication app = Build("/api/auth/session", storeRegistered: false);
+            app.AddRefreshTokenCookieEndpoints();
+
+            InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => app.StartAsync());
+
+            Assert.AreEqual(1, exception.Message.Split('\n').Length, exception.Message);
+            StringAssert.Contains(exception.Message, nameof(IRefreshTokenStore));
         }
 
         [TestMethod]
