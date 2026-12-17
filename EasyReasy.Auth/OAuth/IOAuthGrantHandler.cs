@@ -40,7 +40,11 @@ namespace EasyReasy.Auth
         /// </remarks>
         /// <param name="context">The grant, the client and what the previous token carried.</param>
         /// <param name="cancellationToken">A token to cancel the operation.</param>
-        /// <returns><see cref="RefreshClaimsDecision.Allow"/> with the claims and roles, or <see cref="RefreshClaimsDecision.Deny"/>.</returns>
+        /// <returns>
+        /// <see cref="RefreshClaimsDecision.Allow"/> with the claims and roles, or <see cref="RefreshClaimsDecision.Deny()"/>
+        /// or <see cref="RefreshClaimsDecision.Deny(string)"/>, whose reason reaches the audit record as
+        /// <see cref="OAuthTokenResult.Refusal"/> but never the client.
+        /// </returns>
         Task<RefreshClaimsDecision> RefreshAsync(OAuthRefreshContext context, CancellationToken cancellationToken);
     }
 }

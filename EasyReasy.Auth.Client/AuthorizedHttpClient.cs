@@ -481,6 +481,7 @@ namespace EasyReasy.Auth.Client
         {
             HttpRequestException? refreshServerFailure = null;
             HttpRequestException? refreshRefusal = null;
+            string? refreshRefusalReason = null;
 
             // Try refresh token first if available
             if (_refreshToken != null)
@@ -493,6 +494,7 @@ namespace EasyReasy.Auth.Client
 
                 refreshServerFailure = attempt.ServerFailure;
                 refreshRefusal = attempt.Refusal;
+                refreshRefusalReason = attempt.RefusalReason;
             }
 
             if (_credentials == null)
@@ -506,9 +508,11 @@ namespace EasyReasy.Auth.Client
 
                 if (refreshRefusal is { StatusCode: HttpStatusCode refusalStatus })
                 {
+                    string because = refreshRefusalReason is null ? "" : $", reason {refreshRefusalReason}";
                     throw new SessionNotRenewableException(
                         "The session cannot be renewed: the refresh endpoint refused the refresh token with " +
-                        $"{HttpStatusText.Describe(refusalStatus)}. Sign in again with credentials.",
+                        $"{HttpStatusText.Describe(refusalStatus)}{because}. Sign in again with credentials.",
+                        refreshRefusalReason,
                         refreshRefusal);
                 }
 
@@ -621,14 +625,14 @@ namespace EasyReasy.Auth.Client
 
             if (!response.IsSuccessStatusCode)
             {
-                string errorSnippet = ResponseBodySnippet.Create(await ResponseBodyReader.ReadAsync(response, cancellationToken));
-                HttpRequestException failure = CreateUnsuccessfulStatusException("Token refresh", response, errorSnippet);
+                string errorBody = await ResponseBodyReader.ReadAsync(response, cancellationToken);
+                HttpRequestException failure = CreateUnsuccessfulStatusException("Token refresh", response, ResponseBodySnippet.Create(errorBody));
 
                 if (IsRefusalStatus(response.StatusCode))
                 {
                     // Refused — clear the refresh token and fall back to full re-auth
                     _refreshToken = null;
-                    return RefreshAttempt.Refused(failure);
+                    return RefreshAttempt.Refused(failure, RefreshRefusalReason.Read(response, errorBody));
                 }
 
                 // The server did not judge the refresh token, so it may still be valid: keep it for the next attempt
@@ -949,13 +953,14 @@ namespace EasyReasy.Auth.Client
             /// <summary>
             /// The token was renewed.
             /// </summary>
-            public static readonly RefreshAttempt Renewed = new RefreshAttempt(isRenewed: true, serverFailure: null, refusal: null);
+            public static readonly RefreshAttempt Renewed = new RefreshAttempt(isRenewed: true, serverFailure: null, refusal: null, refusalReason: null);
 
-            private RefreshAttempt(bool isRenewed, HttpRequestException? serverFailure, HttpRequestException? refusal)
+            private RefreshAttempt(bool isRenewed, HttpRequestException? serverFailure, HttpRequestException? refusal, string? refusalReason)
             {
                 IsRenewed = isRenewed;
                 ServerFailure = serverFailure;
                 Refusal = refusal;
+                RefusalReason = refusalReason;
             }
 
             /// <summary>
@@ -976,23 +981,29 @@ namespace EasyReasy.Auth.Client
             public HttpRequestException? Refusal { get; }
 
             /// <summary>
+            /// Why the server refused the refresh token, when its answer said so; <c>null</c> otherwise.
+            /// </summary>
+            public string? RefusalReason { get; }
+
+            /// <summary>
             /// The server failed rather than refused, and the refresh token was kept.
             /// </summary>
             /// <param name="failure">The server's answer, with its status set.</param>
             /// <returns>An attempt carrying <paramref name="failure"/> as its server failure.</returns>
             public static RefreshAttempt ServerFailed(HttpRequestException failure)
             {
-                return new RefreshAttempt(isRenewed: false, serverFailure: failure, refusal: null);
+                return new RefreshAttempt(isRenewed: false, serverFailure: failure, refusal: null, refusalReason: null);
             }
 
             /// <summary>
             /// The server refused the refresh token, which has been cleared.
             /// </summary>
             /// <param name="refusal">The server's answer, with its status set.</param>
+            /// <param name="reason">Why it refused, when its answer said so, or <c>null</c>.</param>
             /// <returns>An attempt carrying <paramref name="refusal"/> as its refusal.</returns>
-            public static RefreshAttempt Refused(HttpRequestException refusal)
+            public static RefreshAttempt Refused(HttpRequestException refusal, string? reason)
             {
-                return new RefreshAttempt(isRenewed: false, serverFailure: null, refusal: refusal);
+                return new RefreshAttempt(isRenewed: false, serverFailure: null, refusal: refusal, refusalReason: reason);
             }
         }
     }

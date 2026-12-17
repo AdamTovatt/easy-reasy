@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
+using System.Diagnostics;
 using System.Security.Claims;
 using System.Text;
 using static EasyReasy.Auth.Tests.RefreshTokenCookieProviderSupport;
@@ -175,6 +176,27 @@ namespace EasyReasy.Auth.Tests
                 Assert.AreEqual(0, auditLogger.LoginCalls.Count);
                 Assert.AreEqual(0, auditLogger.ExternalAuthCalls.Count);
             }
+        }
+
+        /// <summary>
+        /// The brute-force delay with no free failures and a one-second step, so one counted failure is told apart
+        /// from none well clear of timer overshoot.
+        /// </summary>
+        public static void SlowAfterOneFailure(ProgressiveDelayOptions options)
+        {
+            options.FreeFailures = 0;
+            options.DelayIncrement = TimeSpan.FromSeconds(1);
+            options.MaxDelay = TimeSpan.FromSeconds(1);
+        }
+
+        /// <summary>
+        /// How long the request <paramref name="send"/> makes takes to answer.
+        /// </summary>
+        public static async Task<TimeSpan> TimeAsync(Func<Task<HttpResponseMessage>> send)
+        {
+            Stopwatch stopwatch = Stopwatch.StartNew();
+            using HttpResponseMessage response = await send();
+            return stopwatch.Elapsed;
         }
 
         public static string[] SetCookieHeaders(HttpResponseMessage response)

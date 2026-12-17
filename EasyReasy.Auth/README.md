@@ -414,7 +414,7 @@ builder.Services.AddRefreshTokenService<MyRefreshTokenStore>(
 app.AddAuthEndpoints(allowRefresh: true);
 // Or standalone: app.AddRefreshEndpoint();
 ```
-This creates `POST /api/auth/refresh` which accepts `{ "refreshToken": "..." }` and returns a new access + refresh token pair.
+This creates `POST /api/auth/refresh` which accepts `{ "refreshToken": "..." }` and returns a new access + refresh token pair, or a 401 that can carry your resolver's reason (see [`IRefreshClaimsResolver`](#mid-session-re-evaluation-irefreshclaimsresolver)).
 
 The logout endpoint (`POST /api/auth/logout`) is enabled by default when you call `AddAuthEndpoints` — see the Logout section below.
 
@@ -524,15 +524,20 @@ public class PolicyAwareRefreshResolver : IRefreshClaimsResolver
         }
         else if (now - lastActivity.Value > IdleTimeout)
         {
-            // Refused before its token is consumed: no new token is issued, and the audit logger
-            // records a DeniedByResolver refresh.
-            return RefreshClaimsDecision.Deny();
+            // Refused before its token is consumed: no new token is issued, the audit logger records
+            // a DeniedByResolver refresh, and the client is told why (see below).
+            return RefreshClaimsDecision.Deny("session_idle");
         }
 
         User? user = await _users.GetByIdAsync(context.Subject, cancellationToken);
         if (user == null || user.IsDisabled)
         {
-            return RefreshClaimsDecision.Deny();
+            return RefreshClaimsDecision.Deny(); // a bare 401: nothing to tell
+        }
+
+        if (user.IsLocked)
+        {
+            return RefreshClaimsDecision.Deny("account_locked");
         }
 
         // Build claims fresh from the current user, not from context.StoredClaims —
@@ -557,13 +562,33 @@ builder.Services.AddScoped<IRefreshClaimsResolver, PolicyAwareRefreshResolver>()
 builder.Services.AddRefreshTokenService<MyRefreshTokenStore>();
 ```
 
+**A denial can say why.** `RefreshClaimsDecision.Deny()` is answered with a bare 401, the same as an expired or reused token. `RefreshClaimsDecision.Deny(reason)` takes a stable code your application chooses (non-empty; it is sent to the client as it is, so never a message for a person or anything the caller should not learn), and the body refresh route, the cookie refresh route and `BrowserSessionRefreshResult.ToHttpResult()` answer it with a 401 problem details body carrying the code as `reason`. With no `AddProblemDetails()` in your app it is exactly this; with it, the body also carries what your problem details service adds, such as a `traceId`:
+
+```http
+HTTP/1.1 401 Unauthorized
+Content-Type: application/problem+json
+
+{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.2","title":"Unauthorized","status":401,"reason":"session_idle"}
+```
+
+```js
+const refreshed = await fetch("/api/auth/session/refresh", { method: "POST" });
+if (refreshed.status === 401 && refreshed.headers.get("Content-Type")?.startsWith("application/problem+json")) {
+  const { reason } = await refreshed.json(); // "session_idle": tell the user the session timed out
+}
+```
+
+A .NET client on EasyReasy.Auth.Client 2.2.0 or later gets the code as `SessionNotRenewableException.Reason`.
+
+The refusal is on `RefreshResult.Refusal` and `BrowserSessionRefreshResult.Refusal` (null unless the resolver gave a reason), and an endpoint of your own answers a refused refresh as the built-in ones do through `RefreshResult.ToRefusalHttpResult()`, or `BrowserSessionRefreshResult.ToHttpResult()` for the cookie. A reasoned denial leaves the token unconsumed, a cookie refresh still expires the cookie, and it counts toward the brute-force delay exactly as `Deny()` does. The OAuth server's token endpoint answers any refused refresh in RFC 6749's error format, without the reason; an `IOAuthGrantHandler`'s reason reaches `IAuthAuditLogger.OnOAuthTokenAsync` as `OAuthTokenResult.Refusal`. An `IRefreshTokenService` of your own passes on a resolver's denial with `RefreshResult.Denied(decision.Refusal, ...)`.
+
 A few contract notes worth knowing:
 
 - **Resolver runs before the atomic consume.** A `Deny()` or a thrown resolver does **not** burn the stored refresh token. The client can retry once the consumer fixes the underlying issue. Theft detection is unchanged — it still fires at the atomic consume on the legitimate winning request.
 - **Throws propagate, with an audit row first.** If your resolver fails (DB blip, transient error), the exception bubbles out of `RefreshAsync` — but before it propagates, the audit logger receives a synthetic `RefreshFailureReason.ResolverError` result so the audit trail remains the authoritative record of every refresh outcome (ISO 27001 A.12.4.1). Consumers that prefer a graceful denial without surfacing an exception should catch internally and return `RefreshClaimsDecision.Deny()`.
 - **Side effects must be idempotent.** Even on `Allow`, the subsequent atomic consume can still fail (concurrent reuse → `TheftDetected`). Any side effects the resolver already committed will persist.
 - **Keep it fast.** The resolver runs inside the read-then-consume window. A slow resolver widens the race window in which two legitimate near-simultaneous refreshes trip theft detection. Cache hot lookups; avoid per-refresh network calls.
-- **`DeniedByResolver` flows through `IAuthAuditLogger.OnRefreshAsync`** like any other refresh failure — your existing audit pipeline picks it up automatically.
+- **`DeniedByResolver` flows through `IAuthAuditLogger.OnRefreshAsync`** like any other refresh failure — your existing audit pipeline picks it up automatically. Log `result.Refusal?.Reason` beside it to record why.
 
 #### Important: `MarkAsConsumedAsync` Must Be Atomic
 
@@ -639,7 +664,7 @@ An application whose sessions start only from a provider sign-in or an endpoint 
 
 **The write follows the same rule.** A cookie set for a page outside `AllowedOrigins` could never be read back, so its session would end at the first refresh. The sign-in at `{Path}/login` and every sign-in marked with `WithRefreshTokenCookie` answer such a request 403 before their handler runs: no credential is checked, no session is started and no audit hook fires. Nothing can write the cookie past the rule: `SetRefreshTokenCookieAsync` on such a request throws `InvalidOperationException`. An endpoint of your own asks `HttpContext.CanSetRefreshTokenCookie()` before it starts the session, and refuses the request when it is `false` (see the sign-in below).
 
-**Refresh answers each outcome with its own status,** as `BrowserSessionRefreshStatus` names them: 200 with the body; 403 for a request the `Origin` check refuses; 400 for a request without the cookie, as from a signed-out browser, which also expires the cookie; and 401 for a token the service refuses, which also expires it. Only the 401 counts toward the brute-force delay ([Progressive Delay Middleware](#progressive-delay-middleware)): a page that checks for a session on every load tries no credential, so it cannot push its users' shared address into the delay.
+**Refresh answers each outcome with its own status,** as `BrowserSessionRefreshStatus` names them: 200 with the body; 403 for a request the `Origin` check refuses; 400 for a request without the cookie, as from a signed-out browser, which also expires the cookie; and 401 for a token the service refuses, which also expires it (with a problem details body carrying the reason when the resolver gave one, see [`IRefreshClaimsResolver`](#mid-session-re-evaluation-irefreshclaimsresolver)). Only the 401 counts toward the brute-force delay ([Progressive Delay Middleware](#progressive-delay-middleware)): a page that checks for a session on every load tries no credential, so it cannot push its users' shared address into the delay.
 
 **Checked at startup:**
 - When `AddEasyReasyAuth` is called: `Path` follows the rules of `CookieTokenPaths` (starts with `/`, does not end with one), and `AllowedOrigins` lists at least one origin, each one a browser could send.
@@ -2181,7 +2206,7 @@ For more details, see XML comments in the code or explore the source. This libra
 
 ## Migration from 5.22.0
 
-Version 5.23.0 writes the refresh-token cookie only for a page that can read it back. One behaviour changes, and it reaches only an app that uses the cookie: a cookie sign-in from an origin outside `AllowedOrigins` now gets a 403 instead of a session that dies at its first refresh. Nothing is removed.
+Version 5.23.0 writes the refresh-token cookie only for a page that can read it back, and lets an `IRefreshClaimsResolver`'s denial tell the client why. One behaviour changes, and it reaches only an app that uses the cookie: a cookie sign-in from an origin outside `AllowedOrigins` now gets a 403 instead of a session that dies at its first refresh. A resolver's `Deny()` is answered exactly as before. Nothing is removed.
 
 ### Changed: a cookie sign-in from an origin outside `AllowedOrigins` gets a 403
 - **The sign-in at `{Path}/login` and every sign-in marked with `WithRefreshTokenCookie`** answer any request but a `POST` whose `Origin` is one of `RefreshTokenCookieOptions.AllowedOrigins` with 403, before their handler runs: no credential is checked, no session is started and no audit hook fires. Such a page used to get a session whose cookie the refresh then refused, so it ended when the access token expired. If a page you serve signs in this way, add its origin to `AllowedOrigins`. The refresh and sign-out answer exactly as before. See [Browser sessions](#browser-sessions-the-refresh-token-in-a-cookie).
@@ -2189,6 +2214,14 @@ Version 5.23.0 writes the refresh-token cookie only for a page that can read it 
 
 ### New: `HttpContext.CanSetRefreshTokenCookie()`
 - **Whether this request may receive the cookie**, by the same rule the cookie is read by, so an endpoint of your own refuses the request before it starts a session.
+
+### New: `RefreshClaimsDecision.Deny(reason)` and `RefreshRefusal`
+- **A resolver's denial can carry a stable code**, such as `session_idle`, which the body refresh route, the cookie refresh route and `BrowserSessionRefreshResult.ToHttpResult()` answer with a 401 `application/problem+json` body whose `reason` member is the code. The token is left unconsumed, a cookie refresh still expires the cookie, and the denial counts toward the brute-force delay, as for `Deny()`. See [`IRefreshClaimsResolver`](#mid-session-re-evaluation-irefreshclaimsresolver).
+- **`RefreshResult.Refusal` and `BrowserSessionRefreshResult.Refusal`** carry it (null unless the resolver gave a reason), and `RefreshResult.Denied(refusal, ...)` builds a resolver's denial, with or without one, for an `IRefreshTokenService` of your own.
+- **`OAuthTokenResult.Refusal`** carries an `IOAuthGrantHandler`'s reason to `IAuthAuditLogger.OnOAuthTokenAsync`. The token endpoint's answer is unchanged: RFC 6749's `invalid_grant`, without the reason.
+
+### New: `RefreshResult.ToRefusalHttpResult()`
+- **The one answer to a refused refresh**: the reasoned 401 above, or a bare 401 for every other refusal. An endpoint of your own that refreshes through the body answers through it, as the built-in routes do.
 
 ## Migration from 5.21.0
 

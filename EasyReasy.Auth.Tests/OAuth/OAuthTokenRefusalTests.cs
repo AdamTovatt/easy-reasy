@@ -201,6 +201,27 @@ namespace EasyReasy.Auth.Tests
 
             Assert.AreEqual("invalid_grant", refused.Error);
             Assert.AreEqual(OAuthTokenFailureReason.DeniedByHandler, server.AuditLogger.Tokens.Last().FailureReason);
+            Assert.IsNull(server.AuditLogger.Tokens.Last().Refusal);
+            Assert.IsNull(server.Store.RefreshTokens.Single().ConsumedAt);
+        }
+
+        [TestMethod]
+        public async Task Refresh_HandlerDeniesWithAReason_IsInvalidGrantWithoutItAndAuditsIt()
+        {
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
+            HostedOAuthServer.ConnectedClient connected = await server.ConnectPublicClientAsync();
+            server.Handler.Refresh = _ => RefreshClaimsDecision.Deny("session_idle");
+
+            OAuthTestFlowException refused = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(
+                () => server.OAuth.RefreshAsync(connected.Client, connected.Tokens.RefreshToken));
+
+            // RFC 6749's error format: the client is told the grant is invalid, not why; the audit record keeps why.
+            Assert.AreEqual(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.AreEqual("invalid_grant", refused.Error);
+            Assert.IsFalse(refused.Body.Contains("session_idle", StringComparison.Ordinal), refused.Body);
+            OAuthTokenResult audited = server.AuditLogger.Tokens.Last();
+            Assert.AreEqual(OAuthTokenFailureReason.DeniedByHandler, audited.FailureReason);
+            Assert.AreEqual("session_idle", audited.Refusal?.Reason);
             Assert.IsNull(server.Store.RefreshTokens.Single().ConsumedAt);
         }
 

@@ -290,7 +290,9 @@ the server refused, there is nothing to re-authenticate with and the next reques
 — it is not a failure the client can retry past. When the server refused the refresh token, its answer is
 carried as an `HttpRequestException` in `InnerException`, with `StatusCode` set; when the client had no refresh
 token, `InnerException` is null. A `404` there points at a misconfigured `refreshEndpoint` rather than a spent
-session.
+session. When the server said why it refused, `Reason` holds its code: an EasyReasy.Auth server whose refresh
+claims resolver denied the refresh with a reason, such as `session_idle`, answers `401` with an
+`application/problem+json` body whose `reason` member is that code. Every other refusal leaves `Reason` null.
 
 A refresh the server failed rather than refused (see [Refused or failed](#refused-or-failed)) does not spend
 the session. The client keeps
@@ -303,9 +305,10 @@ try
 {
     await client.GetAsync("api/data");
 }
-catch (SessionNotRenewableException)
+catch (SessionNotRenewableException exception)
 {
     // The saved session is spent: delete auth-state.json and sign in again from credentials.
+    // exception.Reason is the server's code when it gave one, such as "session_idle".
 }
 catch (HttpRequestException exception) when (exception.StatusCode is not null)
 {
@@ -444,6 +447,15 @@ not complete". `HttpRequestError` cannot make that split, since both can read `U
 Note that construction itself throws when a credential carries nothing — `ArgumentNullException` for `null`, `ArgumentException` for an empty string. If your credentials come from configuration that may be unset, validate them before constructing the client, or the throw lands on the constructor line rather than inside the `try` above.
 
 ## Migration
+
+### From 2.1.0
+
+2.2.0 changes no signature, so no code needs to change.
+
+- New: `SessionNotRenewableException.Reason`, the code the server gave for refusing the refresh token, read from
+  the `reason` member of a `401` `application/problem+json` body; null for every other refusal and for a client
+  with no refresh token. The exception's message names it too. See [Persisting Auth State with
+  Callbacks](#persisting-auth-state-with-callbacks).
 
 ### From 2.0.0
 

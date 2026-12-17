@@ -269,6 +269,9 @@ namespace EasyReasy.Auth
         /// <remarks>
         /// When <see cref="EasyReasyAuthOptions.CookieTokenPaths"/> is non-empty, a successful refresh replaces the
         /// access-token cookie and a failed one clears it. The JSON response is unchanged.
+        /// <para>
+        /// A refused refresh is answered by <see cref="RefreshResult.ToRefusalHttpResult"/>.
+        /// </para>
         /// </remarks>
         /// <param name="app">The web application.</param>
         /// <returns>The web application for chaining.</returns>
@@ -293,7 +296,7 @@ namespace EasyReasy.Auth
                     httpContext.ClearAccessTokenCookie();
                 }
 
-                return Results.Unauthorized();
+                return result.ToRefusalHttpResult();
             }).AllowAnonymous();
 
             return app;
@@ -352,7 +355,8 @@ namespace EasyReasy.Auth
         /// <item><description><c>POST {Path}/refresh</c> takes no body: it rotates the token in the cookie through
         /// <see cref="IRefreshTokenService.RefreshAsync"/>, rewrites the cookie and answers with a
         /// <see cref="BrowserSessionResponse"/>; it answers each refusal as <see cref="BrowserSessionRefreshStatus"/>
-        /// describes: 403, 400 without the cookie, or 401.</description></item>
+        /// describes: 403, 400 without the cookie, or 401 through
+        /// <see cref="RefreshResult.ToRefusalHttpResult"/>.</description></item>
         /// <item><description><c>POST {Path}/logout</c> takes no body: it revokes the cookie's family through
         /// <see cref="IRefreshTokenService.LogoutAsync"/>, expires the cookie and always answers 204.</description></item>
         /// </list>
@@ -436,7 +440,7 @@ namespace EasyReasy.Auth
             })
                 .Produces<BrowserSessionResponse>(StatusCodes.Status200OK)
                 .Produces(StatusCodes.Status400BadRequest)
-                .Produces(StatusCodes.Status401Unauthorized)
+                .ProducesProblem(StatusCodes.Status401Unauthorized) // bare, or with the resolver's reason
                 .Produces(StatusCodes.Status403Forbidden);
 
             RouteHandlerBuilder logout = session.MapPost("/logout", async (HttpContext httpContext) =>

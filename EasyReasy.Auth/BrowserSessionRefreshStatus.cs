@@ -27,7 +27,8 @@ namespace EasyReasy.Auth
 
         /// <summary>
         /// <see cref="IRefreshTokenService.RefreshAsync"/> refused the cookie's token, so the cookies were expired.
-        /// Answered with <c>401 Unauthorized</c>, which the brute-force delay counts.
+        /// Answered with <c>401 Unauthorized</c>, which the brute-force delay counts, through
+        /// <see cref="RefreshResult.ToRefusalHttpResult"/>.
         /// </summary>
         RefreshRefused,
     }

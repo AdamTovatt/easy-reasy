@@ -1,13 +1,20 @@
+using Microsoft.AspNetCore.Http;
 using System.Diagnostics.CodeAnalysis;
 
 namespace EasyReasy.Auth
 {
     /// <summary>
     /// Represents the result of a refresh token operation.
-    /// Use the static factory methods <c>Succeeded</c> and <see cref="Failed"/> to create instances.
+    /// Use the static factory methods <c>Succeeded</c>, <see cref="Failed"/> and <see cref="Denied"/> to create
+    /// instances.
     /// </summary>
     public sealed class RefreshResult
     {
+        /// <summary>
+        /// The name of the problem details member that carries <see cref="RefreshRefusal.Reason"/>.
+        /// </summary>
+        internal const string ReasonMemberName = "reason";
+
         /// <summary>
         /// Whether the refresh operation was successful.
         /// </summary>
@@ -57,6 +64,13 @@ namespace EasyReasy.Auth
         /// </summary>
         public DateTime? RefreshTokenExpiresAt { get; }
 
+        /// <summary>
+        /// Why the <see cref="IRefreshClaimsResolver"/> denied the refresh, when it said so with
+        /// <see cref="RefreshClaimsDecision.Deny(string)"/>; the <see cref="FailureReason"/> is then
+        /// <see cref="RefreshFailureReason.DeniedByResolver"/>. <c>null</c> on success and on every other failure.
+        /// </summary>
+        public RefreshRefusal? Refusal { get; }
+
         private RefreshResult(
             bool success,
             AuthResponse? authResponse,
@@ -64,7 +78,8 @@ namespace EasyReasy.Auth
             RefreshFailureReason? failureReason,
             string? subject,
             string? familyId,
-            DateTime? refreshTokenExpiresAt)
+            DateTime? refreshTokenExpiresAt,
+            RefreshRefusal? refusal)
         {
             Success = success;
             AuthResponse = authResponse;
@@ -73,6 +88,37 @@ namespace EasyReasy.Auth
             Subject = subject;
             FamilyId = familyId;
             RefreshTokenExpiresAt = refreshTokenExpiresAt;
+            Refusal = refusal;
+        }
+
+        /// <summary>
+        /// The response for this refused refresh, the one answer every refresh endpoint gives: a
+        /// <c>401 Unauthorized</c> <c>application/problem+json</c> body with the code as its <c>reason</c> member when
+        /// <see cref="Refusal"/> is set, and a bare <c>401 Unauthorized</c> for every other refusal, so an expired,
+        /// reused or unknown token is not told apart.
+        /// </summary>
+        /// <remarks>
+        /// The body refresh route, the cookie refresh route and <see cref="BrowserSessionRefreshResult.ToHttpResult"/>
+        /// answer through it; answer through it from an endpoint of your own too. The reasoned body looks like
+        /// <c>{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.2","title":"Unauthorized","status":401,"reason":"session_idle"}</c>.
+        /// </remarks>
+        /// <returns>The result to return from the endpoint.</returns>
+        /// <exception cref="InvalidOperationException">The refresh succeeded, so there is no refusal to answer.</exception>
+        public IResult ToRefusalHttpResult()
+        {
+            if (Success)
+            {
+                throw new InvalidOperationException("A successful refresh has no refusal to answer; answer it with its session instead.");
+            }
+
+            if (Refusal is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            return Results.Problem(
+                statusCode: StatusCodes.Status401Unauthorized,
+                extensions: new Dictionary<string, object?> { [ReasonMemberName] = Refusal.Reason });
         }
 
         /// <summary>
@@ -89,7 +135,7 @@ namespace EasyReasy.Auth
             string? subject = null,
             string? familyId = null)
         {
-            return new RefreshResult(true, authResponse, newRefreshToken, null, subject, familyId, refreshTokenExpiresAt: null);
+            return new RefreshResult(true, authResponse, newRefreshToken, null, subject, familyId, refreshTokenExpiresAt: null, refusal: null);
         }
 
         /// <summary>
@@ -108,7 +154,7 @@ namespace EasyReasy.Auth
             string? subject = null,
             string? familyId = null)
         {
-            return new RefreshResult(true, authResponse, newRefreshToken, null, subject, familyId, refreshTokenExpiresAt);
+            return new RefreshResult(true, authResponse, newRefreshToken, null, subject, familyId, refreshTokenExpiresAt, refusal: null);
         }
 
         /// <summary>
@@ -123,7 +169,28 @@ namespace EasyReasy.Auth
             string? subject = null,
             string? familyId = null)
         {
-            return new RefreshResult(false, null, null, reason, subject, familyId, refreshTokenExpiresAt: null);
+            return new RefreshResult(false, null, null, reason, subject, familyId, refreshTokenExpiresAt: null, refusal: null);
+        }
+
+        /// <summary>
+        /// Creates the result of a refresh the <see cref="IRefreshClaimsResolver"/> denied:
+        /// <see cref="FailureReason"/> is <see cref="RefreshFailureReason.DeniedByResolver"/> and <see cref="Refusal"/> is
+        /// <paramref name="refusal"/>. For an <see cref="IRefreshTokenService"/> of your own, which passes on the
+        /// decision's <see cref="RefreshClaimsDecision.Refusal"/>.
+        /// </summary>
+        /// <param name="refusal">
+        /// Why the resolver denied the refresh, when it said so with <see cref="RefreshClaimsDecision.Deny(string)"/>;
+        /// <c>null</c> for <see cref="RefreshClaimsDecision.Deny()"/>.
+        /// </param>
+        /// <param name="subject">The subject identifier (user id) associated with the refresh token, when available. Optional; defaults to <c>null</c>.</param>
+        /// <param name="familyId">The family identifier linking rotated refresh tokens, when available. Optional; defaults to <c>null</c>.</param>
+        /// <returns>A failed <see cref="RefreshResult"/> carrying the refusal.</returns>
+        public static RefreshResult Denied(
+            RefreshRefusal? refusal,
+            string? subject = null,
+            string? familyId = null)
+        {
+            return new RefreshResult(false, null, null, RefreshFailureReason.DeniedByResolver, subject, familyId, refreshTokenExpiresAt: null, refusal);
         }
     }
 }

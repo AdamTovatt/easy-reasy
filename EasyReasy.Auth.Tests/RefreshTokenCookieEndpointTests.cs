@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Builder;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using static EasyReasy.Auth.Tests.RefreshTokenCookieTestApp;
 
 namespace EasyReasy.Auth.Tests
 {
@@ -480,24 +480,6 @@ namespace EasyReasy.Auth.Tests
             Assert.IsFalse(string.IsNullOrEmpty(value));
             Assert.AreEqual($"__Secure-refresh_token={value}{RefreshTokenCookieProviderSupport.FreshCookieAttributes}", cookie);
             return value;
-        }
-
-        /// <summary>
-        /// The brute-force delay with no free failures and a one-second step, so one counted failure is told apart
-        /// from none well clear of timer overshoot.
-        /// </summary>
-        private static void SlowAfterOneFailure(ProgressiveDelayOptions options)
-        {
-            options.FreeFailures = 0;
-            options.DelayIncrement = TimeSpan.FromSeconds(1);
-            options.MaxDelay = TimeSpan.FromSeconds(1);
-        }
-
-        private static async Task<TimeSpan> TimeAsync(Func<Task<HttpResponseMessage>> send)
-        {
-            Stopwatch stopwatch = Stopwatch.StartNew();
-            using HttpResponseMessage response = await send();
-            return stopwatch.Elapsed;
         }
 
         /// <summary>

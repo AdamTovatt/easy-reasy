@@ -14,7 +14,8 @@ namespace EasyReasy.Auth
             string? grantId,
             string? subject,
             string? familyId,
-            OAuthTokenFailureReason? failureReason)
+            OAuthTokenFailureReason? failureReason,
+            RefreshRefusal? refusal)
         {
             GrantType = grantType;
             ClientId = clientId;
@@ -22,6 +23,7 @@ namespace EasyReasy.Auth
             Subject = subject;
             FamilyId = familyId;
             FailureReason = failureReason;
+            Refusal = refusal;
         }
 
         /// <summary>
@@ -64,6 +66,14 @@ namespace EasyReasy.Auth
         public OAuthTokenFailureReason? FailureReason { get; }
 
         /// <summary>
+        /// Why the <see cref="IOAuthGrantHandler"/> denied a refresh, when it said so with
+        /// <see cref="RefreshClaimsDecision.Deny(string)"/>; the <see cref="FailureReason"/> is then
+        /// <see cref="OAuthTokenFailureReason.DeniedByHandler"/>. <c>null</c> on success and on every other failure. It
+        /// is for the audit record only: the client is answered in RFC 6749's error format, without it.
+        /// </summary>
+        public RefreshRefusal? Refusal { get; }
+
+        /// <summary>
         /// Creates the result of a request that issued tokens.
         /// </summary>
         /// <param name="grantType">The grant type.</param>
@@ -74,7 +84,7 @@ namespace EasyReasy.Auth
         /// <returns>A successful result.</returns>
         public static OAuthTokenResult Succeeded(OAuthGrantType grantType, string clientId, string grantId, string? subject, string? familyId)
         {
-            return new OAuthTokenResult(grantType, clientId, grantId, subject, familyId, null);
+            return new OAuthTokenResult(grantType, clientId, grantId, subject, familyId, null, refusal: null);
         }
 
         /// <summary>
@@ -95,7 +105,46 @@ namespace EasyReasy.Auth
             string? subject = null,
             string? familyId = null)
         {
-            return new OAuthTokenResult(grantType, clientId, grantId, subject, familyId, reason);
+            return new OAuthTokenResult(grantType, clientId, grantId, subject, familyId, reason, refusal: null);
+        }
+
+        /// <summary>
+        /// Creates the result of a refresh the rotation refused, with its failure as the token endpoint reports it and
+        /// the handler's <see cref="RefreshResult.Refusal"/>, which only a denial carries.
+        /// </summary>
+        /// <param name="refused">The refused refresh.</param>
+        /// <param name="clientId">The authenticated client.</param>
+        /// <param name="grantId">The grant the refresh token belongs to.</param>
+        /// <returns>A failed result.</returns>
+        internal static OAuthTokenResult RefreshRefused(RefreshResult refused, string clientId, string grantId)
+        {
+            if (refused.Success)
+            {
+                throw new ArgumentException("A successful refresh was not refused.", nameof(refused));
+            }
+
+            return new OAuthTokenResult(
+                OAuthGrantType.RefreshToken,
+                clientId,
+                grantId,
+                refused.Subject,
+                refused.FamilyId,
+                ToTokenFailureReason(refused.FailureReason.Value),
+                refused.Refusal);
+        }
+
+        private static OAuthTokenFailureReason ToTokenFailureReason(RefreshFailureReason reason)
+        {
+            return reason switch
+            {
+                RefreshFailureReason.TokenNotFound => OAuthTokenFailureReason.RefreshTokenNotFound,
+                RefreshFailureReason.TokenExpired => OAuthTokenFailureReason.RefreshTokenExpired,
+                RefreshFailureReason.TokenInvalidated => OAuthTokenFailureReason.RefreshTokenInvalidated,
+                RefreshFailureReason.TheftDetected => OAuthTokenFailureReason.RefreshTokenReused,
+                RefreshFailureReason.DeniedByResolver => OAuthTokenFailureReason.DeniedByHandler,
+                RefreshFailureReason.ResolverError => OAuthTokenFailureReason.HandlerError,
+                _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "Not a refresh failure the token endpoint expects."),
+            };
         }
     }
 }

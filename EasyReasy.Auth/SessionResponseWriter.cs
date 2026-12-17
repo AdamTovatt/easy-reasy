@@ -78,13 +78,13 @@ namespace EasyReasy.Auth
         {
             if (!cookie.TryReadToken(context.Request, out string? refreshToken))
             {
-                return BrowserSessionRefreshResult.Refused(BrowserSessionRefreshStatus.RequestRefused);
+                return BrowserSessionRefreshResult.RequestRefused();
             }
 
             if (refreshToken is null)
             {
                 ClearSessionCookies(context, cookie);
-                return BrowserSessionRefreshResult.Refused(BrowserSessionRefreshStatus.NoSession);
+                return BrowserSessionRefreshResult.NoSession();
             }
 
             IRefreshTokenService refreshTokenService = context.RequestServices.GetRequiredService<IRefreshTokenService>();
@@ -93,7 +93,7 @@ namespace EasyReasy.Auth
             if (!result.Success)
             {
                 ClearSessionCookies(context, cookie);
-                return BrowserSessionRefreshResult.Refused(BrowserSessionRefreshStatus.RefreshRefused);
+                return BrowserSessionRefreshResult.RefreshRefused(result);
             }
 
             BrowserSessionResponse body = await WriteCookieSessionAsync(context, cookie, result.AuthResponse, result.RefreshTokenExpiresAt);

@@ -50,7 +50,7 @@ namespace EasyReasy.Auth
         /// <see cref="IAuthAuditLogger.OnRefreshAsync"/> so the audit trail remains the
         /// authoritative record of every refresh outcome (ISO 27001 A.12.4.1). Consumers
         /// that prefer graceful failure without surfacing an exception should catch internally
-        /// and return <see cref="RefreshClaimsDecision.Deny"/> instead.
+        /// and return <see cref="RefreshClaimsDecision.Deny()"/> instead.
         /// </returns>
         Task<RefreshClaimsDecision> ResolveAsync(RefreshClaimsContext context, CancellationToken cancellationToken);
     }
