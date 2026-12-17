@@ -2174,7 +2174,7 @@ For more details, see XML comments in the code or explore the source. This libra
 
 ## Migration from 5.21.0
 
-Version 5.22.0 brings the OAuth 2.1 authorization server in line with the MCP authorization spec, revision 2026-07-28. One default changes, and it reaches only an app that registers the server: dynamic client registration is now off. Nothing is removed.
+Version 5.22.0 brings the OAuth 2.1 authorization server in line with the MCP authorization spec, revision 2026-07-28. One default changes, and it reaches only an app that registers the server: dynamic client registration is now off. `Microsoft.Bcl.Cryptography` is held at a version GHSA-jhxf-6qff-p2jg does not flag. Nothing is removed.
 
 ### Changed: `AllowDynamicClientRegistration` defaults to false
 - **The spec deprecates dynamic client registration** in favour of client ID metadata documents, which the server accepts by default (see [Clients](#clients) for what such a client needs, and which of Claude's apps use them). With the new default, `/oauth/register` is not mapped, the metadata lists no `registration_endpoint`, and `OAuthServerEndpoints.Registration` is null. A client that registered before keeps working: its row is in your store, and the token, refresh and revocation endpoints still take it. A client that can only register dynamically cannot connect anew until you set `AllowDynamicClientRegistration = true`. Neither can a test that calls `OAuthTestClient.RegisterAsync`: set it in the test host's options too, or connect the client by metadata document with EasyReasy.Auth.Testing's `OAuthTestMetadataDocuments`.
@@ -2193,6 +2193,9 @@ Version 5.22.0 brings the OAuth 2.1 authorization server in line with the MCP au
 
 ### Changed: a client metadata document is cached by its HTTP cache headers
 - **The document is kept as its response's cache headers say**, where every usable one was kept 5 minutes: not at all for `no-store`, `no-cache`, `max-age=0`, a `Cache-Control` that does not parse, or an `Expires` already past or not a date, for its stated lifetime up to one hour, and 5 minutes still when it has no cache headers. A client whose document says not to keep it is fetched on each authorization.
+
+### Changed: `Microsoft.Bcl.Cryptography` is held at 10.0.16
+- **The IdentityModel packages bring `Microsoft.Bcl.Cryptography` at a version GHSA-jhxf-6qff-p2jg (CVE-2026-128145) flags**, so this package references it at 10.0.16, the first release the advisory does not flag, and your restore gives no audit warning for it. If you reference it yourself, use 10.0.16 or later. The fix also needs the .NET runtime at 10.0.16 or later, since the runtime carries the affected code.
 
 ### New: `BoundedHttpResponse.Headers` and `ContentHeaders`
 - **The response's headers**, such as `Cache-Control`, `Date` and `Expires`, readable after `BoundedHttpExchange.SendAsync` returns. The exchange is otherwise unchanged.
