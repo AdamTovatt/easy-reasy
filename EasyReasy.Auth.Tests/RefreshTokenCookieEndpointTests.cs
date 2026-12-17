@@ -223,6 +223,65 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
+        [DataRow("https://evil.example.com")]
+        [DataRow("https://sub.app.example.com")]
+        [DataRow("http://app.example.com")]
+        [DataRow("null")]
+        [DataRow(null)]
+        public async Task CookieLogin_OriginNotAllowed_Answers403BeforeCheckingTheCredentials(string? origin)
+        {
+            // A cookie set for a page outside the list could never be read back, so its session would end at the
+            // first refresh: the sign-in refuses before a credential is tried, a session started or a hook fired.
+            RecordingAuditLogger auditLogger = new RecordingAuditLogger();
+            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(auditLogger: auditLogger);
+
+            using HttpResponseMessage response = await host.PostAsync(Login, origin: origin, json: RefreshTokenCookieTestApp.LoginBody);
+
+            RefreshTokenCookieProviderSupport.AssertRefusedByTheGate(response);
+            host.AssertNoSessionStarted(auditLogger);
+        }
+
+        [TestMethod]
+        [DataRow("https://evil.example.com")]
+        [DataRow(null)]
+        public async Task ProviderSignIn_MarkedForTheCookieAndOriginNotAllowed_Answers403BeforeTheProviderRuns(string? origin)
+        {
+            RecordingAuditLogger auditLogger = new RecordingAuditLogger();
+            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(auditLogger: auditLogger);
+
+            using HttpResponseMessage response = await host.PostAsync(RefreshTokenCookieTestApp.ProviderCookiePath, origin: origin);
+
+            RefreshTokenCookieProviderSupport.AssertRefusedByTheGate(response);
+            host.AssertNoSessionStarted(auditLogger);
+        }
+
+        [TestMethod]
+        public async Task ProviderSignIn_NotMarkedForTheCookieAndNoOrigin_StillAnswersWithTheRefreshToken()
+        {
+            // The gate belongs to the cookie transport: a native client's body sign-in sends no Origin.
+            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync();
+
+            using HttpResponseMessage response = await host.PostAsync(RefreshTokenCookieTestApp.ProviderBodyPath, origin: null);
+
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.AreEqual(1, host.Store.Tokens.Count);
+        }
+
+        [TestMethod]
+        [DataRow("https://evil.example.com")]
+        [DataRow(null)]
+        public async Task OwnSignIn_OriginNotAllowed_CanSetRefreshTokenCookieRefusesBeforeTheSessionStarts(string? origin)
+        {
+            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync();
+
+            using HttpResponseMessage response = await host.PostAsync(RefreshTokenCookieTestApp.OwnSignInPath, origin: origin);
+
+            Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.AreEqual(0, RefreshTokenCookieTestApp.SetCookieHeaders(response).Length);
+            host.AssertNoSessionStarted();
+        }
+
+        [TestMethod]
         public async Task OwnSignIn_SetRefreshTokenCookieWithSession_SetsTheCookieAndAnswersWithoutTheRefreshToken()
         {
             await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync();

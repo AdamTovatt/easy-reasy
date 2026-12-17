@@ -21,6 +21,24 @@ namespace EasyReasy.Auth
         }
 
         /// <summary>
+        /// Whether this request may receive the <c>__Secure-refresh_token</c> cookie: the option is on, and the request
+        /// is a <c>POST</c> carrying exactly one <c>Origin</c> header, naming one of
+        /// <see cref="RefreshTokenCookieOptions.AllowedOrigins"/>. The same rule decides when the cookie is read.
+        /// </summary>
+        /// <remarks>
+        /// Check it in an endpoint of your own before starting or refreshing a session to keep in the cookie, and
+        /// refuse the request (a <c>403</c>, as the built-in sign-ins answer) when it is <c>false</c>: a cookie set for
+        /// a page outside the list could never be read back, so its session would end at the first refresh. Both
+        /// <c>SetRefreshTokenCookieAsync</c> overloads throw on such a request.
+        /// </remarks>
+        /// <param name="context">The HTTP context of the current request.</param>
+        /// <returns><c>true</c> when the cookie may be set on this request's response.</returns>
+        public static bool CanSetRefreshTokenCookie(this HttpContext context)
+        {
+            return RefreshTokenCookie.FindEnabled(context)?.MayServe(context.Request) == true;
+        }
+
+        /// <summary>
         /// Keeps the refresh token of a session your own endpoint started in the <c>__Secure-refresh_token</c> cookie,
         /// and returns the body to answer the browser with, which carries the access token and no refresh token.
         /// </summary>
@@ -30,14 +48,17 @@ namespace EasyReasy.Auth
         /// <see cref="SessionStartResult.RefreshTokenExpiresAt"/> (read from <see cref="IRefreshTokenStore"/> when the
         /// service left it unset). The access-token cookie is set too when <see cref="EasyReasyAuthOptions.CookieTokenPaths"/>
         /// is non-empty, and the request is marked with <see cref="HttpContextExtensions.MarkAuthenticationSucceeded"/>.
-        /// Your endpoint need not sit under the cookie's path.
+        /// Your endpoint need not sit under the cookie's path, but the request must be one
+        /// <see cref="CanSetRefreshTokenCookie"/> accepts: check it before starting the session.
         /// </remarks>
         /// <param name="context">The HTTP context of the response to set the cookie on.</param>
         /// <param name="session">The session <see cref="IRefreshTokenService.StartSessionAsync"/> started.</param>
         /// <returns>The body to answer with.</returns>
         /// <exception cref="InvalidOperationException">
-        /// Thrown when <see cref="EasyReasyAuthOptions.RefreshTokenCookie"/> is not set, or when the expiry must be
-        /// read from a store that is not registered or does not know the token.
+        /// Thrown when <see cref="EasyReasyAuthOptions.RefreshTokenCookie"/> is not set, when
+        /// <see cref="CanSetRefreshTokenCookie"/> is <c>false</c> for the request (no cookie is written then, but the
+        /// session already started stays in the store), or when the expiry must be read from a store that is not
+        /// registered or does not know the token.
         /// </exception>
         public static async Task<BrowserSessionResponse> SetRefreshTokenCookieAsync(this HttpContext context, SessionStartResult session)
         {
@@ -56,15 +77,19 @@ namespace EasyReasy.Auth
         /// </summary>
         /// <remarks>
         /// To refresh from the cookie itself, call <see cref="RefreshWithRefreshTokenCookieAsync"/> instead, which also
-        /// reads the cookie and handles a refused refresh.
+        /// reads the cookie and handles a refused refresh. Check <see cref="CanSetRefreshTokenCookie"/> before
+        /// refreshing: the refresh has already used up the old token, so a throw here loses the new one, and the
+        /// browser's old token then counts as reused and ends the session.
         /// </remarks>
         /// <param name="context">The HTTP context of the response to set the cookie on.</param>
         /// <param name="result">A successful result of <see cref="IRefreshTokenService.RefreshAsync"/>.</param>
         /// <returns>The body to answer with.</returns>
         /// <exception cref="ArgumentException">Thrown when <paramref name="result"/> is a failure.</exception>
         /// <exception cref="InvalidOperationException">
-        /// Thrown when <see cref="EasyReasyAuthOptions.RefreshTokenCookie"/> is not set, or when the expiry must be
-        /// read from a store that is not registered or does not know the token.
+        /// Thrown when <see cref="EasyReasyAuthOptions.RefreshTokenCookie"/> is not set, when
+        /// <see cref="CanSetRefreshTokenCookie"/> is <c>false</c> for the request (no cookie is written then, and the
+        /// refresh already made is not undone), or when the expiry must be read from a store that is not registered or
+        /// does not know the token.
         /// </exception>
         public static async Task<BrowserSessionResponse> SetRefreshTokenCookieAsync(this HttpContext context, RefreshResult result)
         {

@@ -609,7 +609,7 @@ const signIn = await fetch("/api/auth/session/login", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ username, password }),
-});
+}); // 403: this page's origin is not in AllowedOrigins
 let accessToken = (await signIn.json()).token; // keep it in memory, not in storage
 
 // Refresh: no body, the browser sends the cookie.
@@ -637,12 +637,14 @@ An application whose sessions start only from a provider sign-in or an endpoint 
 
 **The read guards against cross-site requests itself.** The cookie is honoured only on a `POST` whose `Origin` header is one of `AllowedOrigins`, exactly as a browser serializes it: scheme, host, and a port only when it is not the default. `SameSite=Strict` already keeps other sites out, and the `Origin` check also refuses a same-site page such as a sibling subdomain. The origins are only ever what you list, never derived from `Host` or forwarded headers. There is no way to read the cookie past this check, an endpoint of your own included. A refused request changes nothing: refresh answers 403 and sign-out 204, and the cookie stays as it was, so another page can neither use the session nor end it.
 
+**The write follows the same rule.** A cookie set for a page outside `AllowedOrigins` could never be read back, so its session would end at the first refresh. The sign-in at `{Path}/login` and every sign-in marked with `WithRefreshTokenCookie` answer such a request 403 before their handler runs: no credential is checked, no session is started and no audit hook fires. Nothing can write the cookie past the rule: `SetRefreshTokenCookieAsync` on such a request throws `InvalidOperationException`. An endpoint of your own asks `HttpContext.CanSetRefreshTokenCookie()` before it starts the session, and refuses the request when it is `false` (see the sign-in below).
+
 **Refresh answers each outcome with its own status,** as `BrowserSessionRefreshStatus` names them: 200 with the body; 403 for a request the `Origin` check refuses; 400 for a request without the cookie, as from a signed-out browser, which also expires the cookie; and 401 for a token the service refuses, which also expires it. Only the 401 counts toward the brute-force delay ([Progressive Delay Middleware](#progressive-delay-middleware)): a page that checks for a session on every load tries no credential, so it cannot push its users' shared address into the delay.
 
 **Checked at startup:**
 - When `AddEasyReasyAuth` is called: `Path` follows the rules of `CookieTokenPaths` (starts with `/`, does not end with one), and `AllowedOrigins` lists at least one origin, each one a browser could send.
 - When `AddRefreshTokenCookieEndpoints` maps: the option is set, and `IRefreshTokenService` and (for the sign-in) `IAuthRequestValidationService` are registered.
-- When the application starts: a route this package maps (the body routes, the OAuth server's) that holds, equals or lies inside `Path` fails the start, as does an endpoint marked for the cookie with the option unset or no `IRefreshTokenStore` registered. A provider package's route may sit under the path and is not checked: it never reads the cookie, and the `Origin` check holds wherever the cookie travels. An endpoint of your own may sit under the path too.
+- When the application starts: a route this package maps (the body routes, the OAuth server's) that holds, equals or lies inside `Path` fails the start, as does an endpoint marked for the cookie with the option unset, or the cookie's own routes or an endpoint marked for it with no `IRefreshTokenStore` registered. A provider package's route may sit under the path and is not checked: it never reads the cookie, and the `Origin` check holds wherever the cookie travels, for reading and writing alike. An endpoint of your own may sit under the path too.
 
 **Transport is chosen per endpoint when it is mapped, never guessed from the request.** The body routes answer with the refresh token in the body, so a native client and a browser can share one server. A provider package's sign-in keeps the refresh token in the cookie when its endpoint is marked:
 
@@ -652,12 +654,17 @@ app.AddGoogleAuthEndpoints().SignIn.WithRefreshTokenCookie();
 
 Map a provider's sign-in once in one transport or the other: its route is fixed. Login and every provider sign-in hand over only an `AuthResponse`, so the cookie reads the refresh token's expiry from `IRefreshTokenStore`, and a session not in the store fails the sign-in with a 500. Start sessions through `IRefreshTokenService.StartSessionAsync`. When `CookieTokenPaths` is non-empty, the access-token cookie (section 15) is set and cleared alongside, as on the body routes.
 
-**Endpoints of your own** that start or refresh sessions use the helpers, and never handle the refresh token's string. Each throws `InvalidOperationException` when the option is unset; ask `HttpContext.IsRefreshTokenCookieEnabled()` in code that runs either way. The refresh and sign-out helpers also throw when the endpoint lies outside the cookie's path, where the browser never sends it.
+**Endpoints of your own** that start or refresh sessions use the helpers, and never handle the refresh token's string. Each throws `InvalidOperationException` when the option is unset; ask `HttpContext.IsRefreshTokenCookieEnabled()` in code that runs either way. `SetRefreshTokenCookieAsync` also throws on a request `HttpContext.CanSetRefreshTokenCookie()` refuses, before writing anything but after your session or refresh is made, so ask that first: a refresh already made has used up the browser's token. The refresh and sign-out helpers also throw when the endpoint lies outside the cookie's path, where the browser never sends it.
 
 ```csharp
 // Sign-in: writes the cookie and returns the body to answer with.
 app.MapPost("/api/my-sign-in", async (IRefreshTokenService sessions, IJwtTokenService jwt, HttpContext context) =>
 {
+    if (!context.CanSetRefreshTokenCookie())
+    {
+        return Results.StatusCode(StatusCodes.Status403Forbidden); // not a POST from an allowed origin
+    }
+
     // ... authenticate the caller
     SessionStartResult session = await sessions.StartSessionAsync(jwt, userId, "user", claims, roles);
     return Results.Ok(await context.SetRefreshTokenCookieAsync(session));
@@ -790,7 +797,7 @@ Every authentication event the library surfaces — success or failure — is re
 
 A client's refresh at `/oauth/token` is reported to `OnOAuthTokenAsync` only, never to `OnRefreshAsync`, so first-party refresh records stay about browser sessions.
 
-The refresh-token cookie's refresh and sign-out (section 8) report to `OnRefreshAsync` and `OnLogoutAsync` only when the request reaches the service. A request the `Origin` check refuses, from another page, fires neither hook, and nor does a refresh without the cookie, as from a signed-out browser checking for a session: neither tried a credential. The body logout, by contrast, fires `OnLogoutAsync` for every request.
+A sign-in that keeps the refresh token in the cookie (section 8) and is refused by the `Origin` check fires neither `OnLoginAsync` nor `OnExternalAuthAsync`: it is answered 403 before any credential is checked. The refresh-token cookie's refresh and sign-out report to `OnRefreshAsync` and `OnLogoutAsync` only when the request reaches the service. A request the `Origin` check refuses, from another page, fires neither hook, and nor does a refresh without the cookie, as from a signed-out browser checking for a session: neither tried a credential. The body logout, by contrast, fires `OnLogoutAsync` for every request.
 
 ⚠️ **The two WebAuthn hooks are the exception to the sentence above this table.** Half of each ceremony runs in the browser, so this library ships no endpoint for either one and `WebAuthnVerifier` is a pure function that takes neither an `HttpContext` nor a logger — nothing fires these for you. Resolve `IAuthAuditLogger` and call the hook yourself after verifying, as [section 13](#13-webauthn--fido2-second-factor-and-passkey-sign-in) shows. A second factor that was presented and rejected is the record an intrusion is most likely to appear in, and `WebAuthnAuthenticationFailureReason.SignCounterRegressed` in particular is WebAuthn's one signal of a cloned credential — worth alerting on rather than counting. Record `Mode` with it: a declined `Discoverable` result is a first-factor login attempt with no known user, which belongs with failed password logins, not with failed second factors.
 
@@ -2171,6 +2178,17 @@ The progressive delay middleware helps protect your API from brute-force attacks
 ---
 
 For more details, see XML comments in the code or explore the source. This library is designed to be easy to use and secure enough for most uses cases by default.
+
+## Migration from 5.22.0
+
+Version 5.23.0 writes the refresh-token cookie only for a page that can read it back. One behaviour changes, and it reaches only an app that uses the cookie: a cookie sign-in from an origin outside `AllowedOrigins` now gets a 403 instead of a session that dies at its first refresh. Nothing is removed.
+
+### Changed: a cookie sign-in from an origin outside `AllowedOrigins` gets a 403
+- **The sign-in at `{Path}/login` and every sign-in marked with `WithRefreshTokenCookie`** answer any request but a `POST` whose `Origin` is one of `RefreshTokenCookieOptions.AllowedOrigins` with 403, before their handler runs: no credential is checked, no session is started and no audit hook fires. Such a page used to get a session whose cookie the refresh then refused, so it ended when the access token expired. If a page you serve signs in this way, add its origin to `AllowedOrigins`. The refresh and sign-out answer exactly as before. See [Browser sessions](#browser-sessions-the-refresh-token-in-a-cookie).
+- **`SetRefreshTokenCookieAsync` throws `InvalidOperationException`** on such a request, before writing anything, as it does with the option unset. Check `CanSetRefreshTokenCookie()` before starting or refreshing the session.
+
+### New: `HttpContext.CanSetRefreshTokenCookie()`
+- **Whether this request may receive the cookie**, by the same rule the cookie is read by, so an endpoint of your own refuses the request before it starts a session.
 
 ## Migration from 5.21.0
 

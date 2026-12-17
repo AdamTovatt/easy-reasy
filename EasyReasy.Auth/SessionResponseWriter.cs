@@ -43,8 +43,9 @@ namespace EasyReasy.Auth
         /// browser still holds, so a later refresh cannot bring back an earlier session.
         /// </summary>
         /// <exception cref="InvalidOperationException">
-        /// Thrown when the expiry must be read from the store and no <see cref="IRefreshTokenStore"/> is registered,
-        /// or when the store does not know the token.
+        /// Thrown when the cookie may not serve the request (not a <c>POST</c> from an allowed origin), by the cookie's
+        /// write or clear and so before the access-token cookie is set; when the expiry must be read from the store and
+        /// no <see cref="IRefreshTokenStore"/> is registered; or when the store does not know the token.
         /// </exception>
         internal static async Task<BrowserSessionResponse> WriteCookieSessionAsync(
             HttpContext context,

@@ -25,6 +25,7 @@ namespace EasyReasy.Auth.Saml.Tests
                 refreshTokenCookie: RefreshTokenCookieProviderSupport.CreateOptions());
             SessionStartResult session = await RefreshTokenCookieProviderSupport.StartSessionAsync(host.App.Services, "user-7");
             host.Handler.ResponseToReturn = session.AuthResponse;
+            RefreshTokenCookieProviderSupport.SendFromTheAllowedOrigin(host.Client);
             FakeBrowser browser = new FakeBrowser(host.Clock);
 
             string code = await host.AnswerAsync(await host.BeginAsync(browser));

@@ -313,10 +313,28 @@ namespace EasyReasy.Auth.Google.Tests
                 refreshTokenCookie: RefreshTokenCookieProviderSupport.CreateOptions());
             SessionStartResult session = await RefreshTokenCookieProviderSupport.StartSessionAsync(host.App.Services, "sub-cookie");
             handler.ResponseToReturn = session.AuthResponse;
+            RefreshTokenCookieProviderSupport.SendFromTheAllowedOrigin(host.Client);
 
             HttpResponseMessage response = await host.Client.PostAsJsonAsync("/api/auth/google", new { idToken = "valid-token" });
 
             await RefreshTokenCookieProviderSupport.AssertCookieSessionAsync(response, session);
+        }
+
+        [TestMethod]
+        public async Task GoogleEndpoint_MarkedForTheRefreshTokenCookieAndNoAllowedOrigin_Answers403BeforeTheHandlerRuns()
+        {
+            FakeGoogleAuthHandler handler = new FakeGoogleAuthHandler();
+            RecordingExternalAuthLogger auditLogger = new RecordingExternalAuthLogger();
+            await using HostedApp host = await HostedApp.StartAsync(
+                AcceptingValidator(), handler, auditLogger,
+                configureEndpoints: endpoints => endpoints.SignIn.WithRefreshTokenCookie(),
+                refreshTokenCookie: RefreshTokenCookieProviderSupport.CreateOptions());
+
+            HttpResponseMessage response = await host.Client.PostAsJsonAsync("/api/auth/google", new { idToken = "valid-token" });
+
+            RefreshTokenCookieProviderSupport.AssertRefusedByTheGate(response);
+            Assert.IsFalse(handler.WasCalled);
+            Assert.AreEqual(0, auditLogger.Calls.Count);
         }
 
         [TestMethod]

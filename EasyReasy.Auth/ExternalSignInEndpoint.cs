@@ -92,7 +92,9 @@ namespace EasyReasy.Auth
         /// <see cref="RefreshTokenCookieEndpointConventionBuilderExtensions.WithRefreshTokenCookie"/>, a success instead
         /// keeps the refresh token in the <c>__Secure-refresh_token</c> cookie, living until the stored token's expiry
         /// read from <see cref="IRefreshTokenStore"/>, and answers 200 with a <see cref="BrowserSessionResponse"/>,
-        /// which carries no refresh token.
+        /// which carries no refresh token. Such an endpoint answers 403 to any request but a <c>POST</c> from one of
+        /// <see cref="RefreshTokenCookieOptions.AllowedOrigins"/> before this method runs, so
+        /// <paramref name="authenticate"/> and the audit hook are never called for it.
         /// </para>
         /// </remarks>
         /// <param name="httpContext">The sign-in request.</param>

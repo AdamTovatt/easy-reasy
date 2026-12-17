@@ -98,6 +98,11 @@ namespace EasyReasy.Auth.Tests
 
             app.MapPost(OwnSignInPath, async (IRefreshTokenService refreshTokenService, IJwtTokenService jwtTokenService, HttpContext httpContext) =>
             {
+                if (!httpContext.CanSetRefreshTokenCookie())
+                {
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                }
+
                 SessionStartResult session = await refreshTokenService.StartSessionAsync(jwtTokenService, "alice", "user", [], []);
                 return Results.Ok(await httpContext.SetRefreshTokenCookieAsync(session));
             });
@@ -156,6 +161,20 @@ namespace EasyReasy.Auth.Tests
             }
 
             return Client.SendAsync(request);
+        }
+
+        /// <summary>
+        /// Asserts no session was started and, when given, that <paramref name="auditLogger"/> recorded no sign-in.
+        /// </summary>
+        public void AssertNoSessionStarted(RecordingAuditLogger? auditLogger = null)
+        {
+            Assert.AreEqual(0, Store.Tokens.Count);
+
+            if (auditLogger != null)
+            {
+                Assert.AreEqual(0, auditLogger.LoginCalls.Count);
+                Assert.AreEqual(0, auditLogger.ExternalAuthCalls.Count);
+            }
         }
 
         public static string[] SetCookieHeaders(HttpResponseMessage response)
