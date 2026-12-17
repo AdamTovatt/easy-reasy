@@ -297,7 +297,10 @@ namespace EasyReasy.Auth
                 }
 
                 return result.ToRefusalHttpResult();
-            }).AllowAnonymous();
+            }).AllowAnonymous()
+                .Produces<AuthResponse>(StatusCodes.Status200OK)
+                .ProducesValidationProblem(StatusCodes.Status400BadRequest)
+                .ProducesProblem(StatusCodes.Status401Unauthorized); // bare, or with the resolver's reason
 
             return app;
         }

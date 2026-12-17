@@ -83,6 +83,19 @@ namespace EasyReasy.Auth.Tests
             Assert.IsTrue(delayed >= TimeSpan.FromMilliseconds(900), $"Took {delayed}.");
         }
 
+        [TestMethod]
+        public async Task BodyRefresh_ResolverDeniesWithAReasonAndDelayOn_CountsAsAnyRefusedRefresh()
+        {
+            await using RefreshTokenCookieTestApp host = await StartDenyingAsync("session_idle", RefreshTokenCookieTestApp.SlowAfterOneFailure);
+            string token = await host.StartSessionAsync();
+
+            using HttpResponseMessage denied = await host.Client.PostAsJsonAsync(BodyRefresh, new RefreshRequest(token));
+            TimeSpan delayed = await RefreshTokenCookieTestApp.TimeAsync(() => host.Client.PostAsJsonAsync(BodyRefresh, new RefreshRequest(token)));
+
+            Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
+            Assert.IsTrue(delayed >= TimeSpan.FromMilliseconds(900), $"Took {delayed}.");
+        }
+
         private static Task<RefreshTokenCookieTestApp> StartDenyingAsync(string? reason, Action<ProgressiveDelayOptions>? progressiveDelay = null)
         {
             FakeRefreshClaimsResolver resolver = new FakeRefreshClaimsResolver(_ =>

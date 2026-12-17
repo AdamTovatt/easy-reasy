@@ -10,7 +10,9 @@ namespace EasyReasy.Auth
     /// </summary>
     /// <remarks>
     /// Added only by <see cref="RefreshTokenCookieEndpointMetadata.AddTo"/>, together with the transport marker. The
-    /// cookie's write refuses such a request too, as the last line should a session reach it another way.
+    /// cookie's write refuses such a request too, as the last line should a session reach it another way. It runs once
+    /// the request's parameters are bound, as every endpoint filter does, so a body that does not bind gets its 400
+    /// first; nothing is checked or started either way.
     /// </remarks>
     internal sealed class RefreshTokenCookieSessionStartGate : IEndpointFilter
     {

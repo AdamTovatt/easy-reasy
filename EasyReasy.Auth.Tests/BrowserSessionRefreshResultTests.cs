@@ -45,7 +45,7 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public void RefreshRefused_WithoutAReason_AnswersABare401()
         {
-            BrowserSessionRefreshResult result = BrowserSessionRefreshResult.RefreshRefused(RefreshResult.Failed(RefreshFailureReason.DeniedByResolver));
+            BrowserSessionRefreshResult result = BrowserSessionRefreshResult.RefreshRefused(refusal: null);
 
             Assert.IsFalse(result.Success);
             Assert.AreEqual(BrowserSessionRefreshStatus.RefreshRefused, result.Status);
@@ -58,7 +58,7 @@ namespace EasyReasy.Auth.Tests
         {
             RefreshRefusal refusal = new RefreshRefusal("session_idle");
 
-            BrowserSessionRefreshResult result = BrowserSessionRefreshResult.RefreshRefused(RefreshResult.Denied(refusal));
+            BrowserSessionRefreshResult result = BrowserSessionRefreshResult.RefreshRefused(refusal);
 
             Assert.AreSame(refusal, result.Refusal);
             ProblemHttpResult problem = (ProblemHttpResult)result.ToHttpResult();

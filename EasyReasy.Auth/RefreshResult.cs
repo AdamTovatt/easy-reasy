@@ -111,14 +111,25 @@ namespace EasyReasy.Auth
                 throw new InvalidOperationException("A successful refresh has no refusal to answer; answer it with its session instead.");
             }
 
-            if (Refusal is null)
+            return RefusalHttpResult(Refusal);
+        }
+
+        /// <summary>
+        /// The answer to a refused refresh with this <paramref name="refusal"/>, as
+        /// <see cref="ToRefusalHttpResult"/> describes it; the one home of that answer.
+        /// </summary>
+        /// <param name="refusal">Why the resolver denied the refresh, or <c>null</c> for any refusal without a reason.</param>
+        /// <returns>The result to return from the endpoint.</returns>
+        internal static IResult RefusalHttpResult(RefreshRefusal? refusal)
+        {
+            if (refusal is null)
             {
                 return Results.Unauthorized();
             }
 
             return Results.Problem(
                 statusCode: StatusCodes.Status401Unauthorized,
-                extensions: new Dictionary<string, object?> { [ReasonMemberName] = Refusal.Reason });
+                extensions: new Dictionary<string, object?> { [ReasonMemberName] = refusal.Reason });
         }
 
         /// <summary>
@@ -158,17 +169,28 @@ namespace EasyReasy.Auth
         }
 
         /// <summary>
-        /// Creates a failed refresh result with a failure reason.
+        /// Creates a failed refresh result with a failure reason. A resolver's denial is built through
+        /// <see cref="Denied"/> instead, which carries its <see cref="Refusal"/>.
         /// </summary>
         /// <param name="reason">The reason the refresh operation failed.</param>
         /// <param name="subject">The subject identifier (user id) associated with the refresh token, when available. Optional; defaults to <c>null</c>.</param>
         /// <param name="familyId">The family identifier linking rotated refresh tokens, when available. Optional; defaults to <c>null</c>.</param>
         /// <returns>A failed <see cref="RefreshResult"/>.</returns>
+        /// <exception cref="ArgumentException">
+        /// <paramref name="reason"/> is <see cref="RefreshFailureReason.DeniedByResolver"/>; use <see cref="Denied"/>.
+        /// </exception>
         public static RefreshResult Failed(
             RefreshFailureReason reason,
             string? subject = null,
             string? familyId = null)
         {
+            if (reason == RefreshFailureReason.DeniedByResolver)
+            {
+                throw new ArgumentException(
+                    $"A resolver's denial is built with {nameof(RefreshResult)}.{nameof(Denied)}, which carries its refusal.",
+                    nameof(reason));
+            }
+
             return new RefreshResult(false, null, null, reason, subject, familyId, refreshTokenExpiresAt: null, refusal: null);
         }
 

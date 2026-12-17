@@ -93,7 +93,7 @@ namespace EasyReasy.Auth
             if (!result.Success)
             {
                 ClearSessionCookies(context, cookie);
-                return BrowserSessionRefreshResult.RefreshRefused(result);
+                return BrowserSessionRefreshResult.RefreshRefused(result.Refusal);
             }
 
             BrowserSessionResponse body = await WriteCookieSessionAsync(context, cookie, result.AuthResponse, result.RefreshTokenExpiresAt);

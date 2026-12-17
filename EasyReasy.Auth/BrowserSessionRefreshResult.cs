@@ -14,18 +14,11 @@ namespace EasyReasy.Auth
     /// </remarks>
     public sealed class BrowserSessionRefreshResult
     {
-        /// <summary>
-        /// The service's refused refresh when <see cref="Status"/> is
-        /// <see cref="BrowserSessionRefreshStatus.RefreshRefused"/>, whose
-        /// <see cref="RefreshResult.ToRefusalHttpResult"/> is this outcome's answer.
-        /// </summary>
-        private readonly RefreshResult? _refusedRefresh;
-
-        private BrowserSessionRefreshResult(BrowserSessionRefreshStatus status, BrowserSessionResponse? session, RefreshResult? refusedRefresh)
+        private BrowserSessionRefreshResult(BrowserSessionRefreshStatus status, BrowserSessionResponse? session, RefreshRefusal? refusal)
         {
             Status = status;
             Session = session;
-            _refusedRefresh = refusedRefresh;
+            Refusal = refusal;
         }
 
         /// <summary>
@@ -48,7 +41,7 @@ namespace EasyReasy.Auth
         /// Why the <see cref="IRefreshClaimsResolver"/> denied the refresh, when it said so with
         /// <see cref="RefreshClaimsDecision.Deny(string)"/>; <c>null</c> for every other outcome.
         /// </summary>
-        public RefreshRefusal? Refusal => _refusedRefresh?.Refusal;
+        public RefreshRefusal? Refusal { get; }
 
         /// <summary>
         /// The response for this outcome: <c>200 OK</c> with <see cref="Session"/>, or the status each
@@ -63,14 +56,14 @@ namespace EasyReasy.Auth
                 BrowserSessionRefreshStatus.Refreshed => Results.Ok(Session),
                 BrowserSessionRefreshStatus.RequestRefused => Results.StatusCode(StatusCodes.Status403Forbidden),
                 BrowserSessionRefreshStatus.NoSession => Results.BadRequest(),
-                BrowserSessionRefreshStatus.RefreshRefused when _refusedRefresh is RefreshResult refused => refused.ToRefusalHttpResult(),
-                _ => throw new UnreachableException($"A {nameof(BrowserSessionRefreshResult)} with status {Status} was built without what its answer needs."),
+                BrowserSessionRefreshStatus.RefreshRefused => RefreshResult.RefusalHttpResult(Refusal),
+                _ => throw new UnreachableException($"{Status} is not a {nameof(BrowserSessionRefreshStatus)}."),
             };
         }
 
         internal static BrowserSessionRefreshResult Refreshed(BrowserSessionResponse session)
         {
-            return new BrowserSessionRefreshResult(BrowserSessionRefreshStatus.Refreshed, session, refusedRefresh: null);
+            return new BrowserSessionRefreshResult(BrowserSessionRefreshStatus.Refreshed, session, refusal: null);
         }
 
         /// <summary>
@@ -78,7 +71,7 @@ namespace EasyReasy.Auth
         /// </summary>
         internal static BrowserSessionRefreshResult RequestRefused()
         {
-            return new BrowserSessionRefreshResult(BrowserSessionRefreshStatus.RequestRefused, session: null, refusedRefresh: null);
+            return new BrowserSessionRefreshResult(BrowserSessionRefreshStatus.RequestRefused, session: null, refusal: null);
         }
 
         /// <summary>
@@ -86,15 +79,15 @@ namespace EasyReasy.Auth
         /// </summary>
         internal static BrowserSessionRefreshResult NoSession()
         {
-            return new BrowserSessionRefreshResult(BrowserSessionRefreshStatus.NoSession, session: null, refusedRefresh: null);
+            return new BrowserSessionRefreshResult(BrowserSessionRefreshStatus.NoSession, session: null, refusal: null);
         }
 
         /// <summary>
-        /// The outcome of a refresh the service refused.
+        /// The outcome of a refresh the service refused, with the resolver's refusal when it gave a reason.
         /// </summary>
-        internal static BrowserSessionRefreshResult RefreshRefused(RefreshResult refusedRefresh)
+        internal static BrowserSessionRefreshResult RefreshRefused(RefreshRefusal? refusal)
         {
-            return new BrowserSessionRefreshResult(BrowserSessionRefreshStatus.RefreshRefused, session: null, refusedRefresh);
+            return new BrowserSessionRefreshResult(BrowserSessionRefreshStatus.RefreshRefused, session: null, refusal);
         }
     }
 }

@@ -87,13 +87,23 @@ namespace EasyReasy.Auth.Tests
             Assert.IsNull(result.Refusal);
             Assert.AreEqual("user-1", result.Subject);
             Assert.AreEqual("family-1", result.FamilyId);
-            Assert.IsInstanceOfType<UnauthorizedHttpResult>(result.ToRefusalHttpResult());
         }
 
         [TestMethod]
-        public void Refusal_FailedOrSucceeded_IsNull()
+        public void Failed_DeniedByResolver_ThrowsSinceADenialIsBuiltWithDenied()
         {
-            Assert.IsNull(RefreshResult.Failed(RefreshFailureReason.DeniedByResolver).Refusal);
+            Assert.ThrowsException<ArgumentException>(() => RefreshResult.Failed(RefreshFailureReason.DeniedByResolver));
+        }
+
+        [TestMethod]
+        public void Failed_AnyOtherReason_CarriesNoRefusal()
+        {
+            Assert.IsNull(RefreshResult.Failed(RefreshFailureReason.TokenExpired).Refusal);
+        }
+
+        [TestMethod]
+        public void Succeeded_Always_CarriesNoRefusal()
+        {
             Assert.IsNull(RefreshResult.Succeeded(new AuthResponse("jwt", "x", "refresh"), "refresh").Refusal);
         }
 
@@ -113,10 +123,16 @@ namespace EasyReasy.Auth.Tests
         [DataRow(RefreshFailureReason.TokenExpired)]
         [DataRow(RefreshFailureReason.TokenInvalidated)]
         [DataRow(RefreshFailureReason.TheftDetected)]
-        [DataRow(RefreshFailureReason.DeniedByResolver)]
+        [DataRow(RefreshFailureReason.ResolverError)]
         public void ToRefusalHttpResult_AnyOtherRefusal_IsABare401(RefreshFailureReason reason)
         {
             Assert.IsInstanceOfType<UnauthorizedHttpResult>(RefreshResult.Failed(reason).ToRefusalHttpResult());
+        }
+
+        [TestMethod]
+        public void ToRefusalHttpResult_DeniedWithoutAReason_IsABare401()
+        {
+            Assert.IsInstanceOfType<UnauthorizedHttpResult>(RefreshResult.Denied(refusal: null).ToRefusalHttpResult());
         }
 
         [TestMethod]

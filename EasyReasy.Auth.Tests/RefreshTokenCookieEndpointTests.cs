@@ -2,7 +2,6 @@ using Microsoft.AspNetCore.Builder;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using static EasyReasy.Auth.Tests.RefreshTokenCookieTestApp;
 
 namespace EasyReasy.Auth.Tests
 {
@@ -98,7 +97,7 @@ namespace EasyReasy.Auth.Tests
         {
             // A signed-out page checking for a session on each load, or a page of a refused origin, tries no
             // credential, so neither may push a shared address into the delay; a refused token does.
-            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(progressiveDelay: SlowAfterOneFailure);
+            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(progressiveDelay: RefreshTokenCookieTestApp.SlowAfterOneFailure);
 
             for (int attempt = 0; attempt < 3; attempt++)
             {
@@ -108,9 +107,9 @@ namespace EasyReasy.Auth.Tests
                 Assert.AreEqual(HttpStatusCode.Forbidden, refusedOrigin.StatusCode);
             }
 
-            TimeSpan uncounted = await TimeAsync(() => host.PostAsync(Refresh));
+            TimeSpan uncounted = await RefreshTokenCookieTestApp.TimeAsync(() => host.PostAsync(Refresh));
             using HttpResponseMessage refusedToken = await host.PostAsync(Refresh, refreshTokenCookie: "unknown-refresh-token");
-            TimeSpan counted = await TimeAsync(() => host.PostAsync(Refresh));
+            TimeSpan counted = await RefreshTokenCookieTestApp.TimeAsync(() => host.PostAsync(Refresh));
 
             Assert.IsTrue(uncounted < TimeSpan.FromMilliseconds(500), $"Took {uncounted}.");
             Assert.AreEqual(HttpStatusCode.Unauthorized, refusedToken.StatusCode);
@@ -120,12 +119,12 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public async Task CookieRefresh_DelayOnAndRefreshSucceeds_ClearsTheCount()
         {
-            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(progressiveDelay: SlowAfterOneFailure);
+            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(progressiveDelay: RefreshTokenCookieTestApp.SlowAfterOneFailure);
             string token = await host.StartSessionAsync();
             using HttpResponseMessage refusedToken = await host.PostAsync(Refresh, refreshTokenCookie: "unknown-refresh-token");
 
             using HttpResponseMessage refreshed = await host.PostAsync(Refresh, refreshTokenCookie: token);
-            TimeSpan afterSuccess = await TimeAsync(() => host.PostAsync(Refresh));
+            TimeSpan afterSuccess = await RefreshTokenCookieTestApp.TimeAsync(() => host.PostAsync(Refresh));
 
             Assert.AreEqual(HttpStatusCode.Unauthorized, refusedToken.StatusCode);
             Assert.AreEqual(HttpStatusCode.OK, refreshed.StatusCode);

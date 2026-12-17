@@ -634,7 +634,7 @@ const signIn = await fetch("/api/auth/session/login", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ username, password }),
-}); // 403: this page's origin is not in AllowedOrigins
+}); // 403 when this page's origin is not in AllowedOrigins
 let accessToken = (await signIn.json()).token; // keep it in memory, not in storage
 
 // Refresh: no body, the browser sends the cookie.
@@ -662,7 +662,7 @@ An application whose sessions start only from a provider sign-in or an endpoint 
 
 **The read guards against cross-site requests itself.** The cookie is honoured only on a `POST` whose `Origin` header is one of `AllowedOrigins`, exactly as a browser serializes it: scheme, host, and a port only when it is not the default. `SameSite=Strict` already keeps other sites out, and the `Origin` check also refuses a same-site page such as a sibling subdomain. The origins are only ever what you list, never derived from `Host` or forwarded headers. There is no way to read the cookie past this check, an endpoint of your own included. A refused request changes nothing: refresh answers 403 and sign-out 204, and the cookie stays as it was, so another page can neither use the session nor end it.
 
-**The write follows the same rule.** A cookie set for a page outside `AllowedOrigins` could never be read back, so its session would end at the first refresh. The sign-in at `{Path}/login` and every sign-in marked with `WithRefreshTokenCookie` answer such a request 403 before their handler runs: no credential is checked, no session is started and no audit hook fires. Nothing can write the cookie past the rule: `SetRefreshTokenCookieAsync` on such a request throws `InvalidOperationException`. An endpoint of your own asks `HttpContext.CanSetRefreshTokenCookie()` before it starts the session, and refuses the request when it is `false` (see the sign-in below).
+**The write follows the same rule.** A cookie set for a page outside `AllowedOrigins` could never be read back, so its session would end at the first refresh. The sign-in at `{Path}/login` and every sign-in marked with `WithRefreshTokenCookie` answer such a request 403 before their handler runs: no credential is checked, no session is started and no audit hook fires. The check runs once the request body is bound, so a body that does not bind still gets its 400. Nothing can write the cookie past the rule: `SetRefreshTokenCookieAsync` on such a request throws `InvalidOperationException`. An endpoint of your own asks `HttpContext.CanSetRefreshTokenCookie()` before it starts the session, and refuses the request when it is `false` (see the sign-in below).
 
 **Refresh answers each outcome with its own status,** as `BrowserSessionRefreshStatus` names them: 200 with the body; 403 for a request the `Origin` check refuses; 400 for a request without the cookie, as from a signed-out browser, which also expires the cookie; and 401 for a token the service refuses, which also expires it (with a problem details body carrying the reason when the resolver gave one, see [`IRefreshClaimsResolver`](#mid-session-re-evaluation-irefreshclaimsresolver)). Only the 401 counts toward the brute-force delay ([Progressive Delay Middleware](#progressive-delay-middleware)): a page that checks for a session on every load tries no credential, so it cannot push its users' shared address into the delay.
 
@@ -2206,11 +2206,14 @@ For more details, see XML comments in the code or explore the source. This libra
 
 ## Migration from 5.22.0
 
-Version 5.23.0 writes the refresh-token cookie only for a page that can read it back, and lets an `IRefreshClaimsResolver`'s denial tell the client why. One behaviour changes, and it reaches only an app that uses the cookie: a cookie sign-in from an origin outside `AllowedOrigins` now gets a 403 instead of a session that dies at its first refresh. A resolver's `Deny()` is answered exactly as before. Nothing is removed.
+Version 5.23.0 writes the refresh-token cookie only for a page that can read it back, and lets an `IRefreshClaimsResolver`'s denial tell the client why. One behaviour changes, and it reaches only an app that uses the cookie: a cookie sign-in from an origin outside `AllowedOrigins` now gets a 403 instead of a session that dies at its first refresh. A resolver's `Deny()` is answered exactly as before. An `IRefreshTokenService` of your own builds a resolver's denial with `RefreshResult.Denied`, as `RefreshResult.Failed` now refuses `DeniedByResolver`. Nothing is removed.
 
 ### Changed: a cookie sign-in from an origin outside `AllowedOrigins` gets a 403
 - **The sign-in at `{Path}/login` and every sign-in marked with `WithRefreshTokenCookie`** answer any request but a `POST` whose `Origin` is one of `RefreshTokenCookieOptions.AllowedOrigins` with 403, before their handler runs: no credential is checked, no session is started and no audit hook fires. Such a page used to get a session whose cookie the refresh then refused, so it ended when the access token expired. If a page you serve signs in this way, add its origin to `AllowedOrigins`. The refresh and sign-out answer exactly as before. See [Browser sessions](#browser-sessions-the-refresh-token-in-a-cookie).
 - **`SetRefreshTokenCookieAsync` throws `InvalidOperationException`** on such a request, before writing anything, as it does with the option unset. Check `CanSetRefreshTokenCookie()` before starting or refreshing the session.
+
+### Changed: `RefreshResult.Failed` refuses `DeniedByResolver`
+- **A resolver's denial is built with `RefreshResult.Denied(decision.Refusal, subject, familyId)`**, which carries the reason when there is one. `RefreshResult.Failed(RefreshFailureReason.DeniedByResolver, ...)` now throws `ArgumentException`. Only an `IRefreshTokenService` of your own, or a test double, builds one; replace the call.
 
 ### New: `HttpContext.CanSetRefreshTokenCookie()`
 - **Whether this request may receive the cookie**, by the same rule the cookie is read by, so an endpoint of your own refuses the request before it starts a session.

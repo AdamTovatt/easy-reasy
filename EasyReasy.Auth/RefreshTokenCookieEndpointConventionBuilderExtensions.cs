@@ -24,6 +24,8 @@ namespace EasyReasy.Auth
         /// rule the cookie is read by: no credential is checked, no session is started and no audit hook fires, since a
         /// cookie set for another page could never be read back. The check is an endpoint filter added where this is
         /// called, so a filter of your own chained before the call runs before it, and one chained after runs after.
+        /// Like any endpoint filter it runs once the request's parameters are bound, so a body that does not bind is
+        /// still answered with its 400.
         /// </para>
         /// </remarks>
         /// <typeparam name="TBuilder">The endpoint convention builder's type.</typeparam>

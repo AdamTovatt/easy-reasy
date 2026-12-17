@@ -508,10 +508,10 @@ namespace EasyReasy.Auth.Client
 
                 if (refreshRefusal is { StatusCode: HttpStatusCode refusalStatus })
                 {
-                    string because = refreshRefusalReason is null ? "" : $", reason {refreshRefusalReason}";
+                    string reasonSuffix = refreshRefusalReason is null ? "" : $", reason {refreshRefusalReason}";
                     throw new SessionNotRenewableException(
                         "The session cannot be renewed: the refresh endpoint refused the refresh token with " +
-                        $"{HttpStatusText.Describe(refusalStatus)}{because}. Sign in again with credentials.",
+                        $"{HttpStatusText.Describe(refusalStatus)}{reasonSuffix}. Sign in again with credentials.",
                         refreshRefusalReason,
                         refreshRefusal);
                 }
