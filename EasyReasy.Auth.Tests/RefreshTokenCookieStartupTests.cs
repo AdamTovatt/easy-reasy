@@ -106,7 +106,7 @@ namespace EasyReasy.Auth.Tests
         {
             // Both of the OAuth server's groups are the library's; the consent routes' literal part ends before {request}.
             WebApplicationBuilder builder = CreateBuilder(path);
-            builder.Services.AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(HostedOAuthServer.DefaultOptions());
+            builder.Services.AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(HostedOAuthServer.TestOptions());
             await using WebApplication app = builder.Build();
             app.AddOAuthServerEndpoints();
 

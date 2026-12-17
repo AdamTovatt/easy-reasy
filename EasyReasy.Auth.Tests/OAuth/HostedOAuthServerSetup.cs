@@ -37,6 +37,11 @@ namespace EasyReasy.Auth.Tests
         public TimeSpan? MetadataDocumentTimeout { get; init; }
 
         /// <summary>
+        /// What answers the metadata document fetches.
+        /// </summary>
+        public HostedOAuthServerMetadataDocuments MetadataDocuments { get; init; } = HostedOAuthServerMetadataDocuments.Served;
+
+        /// <summary>
         /// A logger provider the host logs to, or null for none.
         /// </summary>
         public ILoggerProvider? LoggerProvider { get; init; }

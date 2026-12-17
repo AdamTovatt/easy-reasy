@@ -21,15 +21,10 @@ namespace EasyReasy.Auth
     internal static class OAuthConnectionBearer
     {
         /// <summary>
-        /// The scheme's name.
-        /// </summary>
-        public const string AuthenticationScheme = "EasyReasyOAuthConnection";
-
-        /// <summary>
         /// The schemes an endpoint opened to connections authenticates with: the app's own bearer, so the app's tokens
         /// keep working there, and this one.
         /// </summary>
-        public const string OpenedEndpointSchemes = JwtBearerDefaults.AuthenticationScheme + "," + AuthenticationScheme;
+        public const string OpenedEndpointSchemes = JwtBearerDefaults.AuthenticationScheme + "," + OAuthConnectionDefaults.AuthenticationScheme;
 
         /// <summary>
         /// Registers the scheme, for <c>AddEasyReasyAuth</c>. The resource is read from the OAuth server's settings when
@@ -38,8 +33,8 @@ namespace EasyReasy.Auth
         /// <param name="services">The service collection.</param>
         public static void AddTo(IServiceCollection services)
         {
-            services.AddAuthentication().AddJwtBearer(AuthenticationScheme);
-            services.AddOptions<JwtBearerOptions>(AuthenticationScheme)
+            services.AddAuthentication().AddJwtBearer(OAuthConnectionDefaults.AuthenticationScheme);
+            services.AddOptions<JwtBearerOptions>(OAuthConnectionDefaults.AuthenticationScheme)
                 .Configure<JwtSigningSettings, TimeProvider, IServiceProvider>((bearerOptions, signing, timeProvider, provider) =>
                 {
                     string? resource = provider.GetService<OAuthServerSettings>()?.Resource;
@@ -57,10 +52,10 @@ namespace EasyReasy.Auth
         /// <param name="settings">The server's settings.</param>
         public static void ConfigureChallenges(IServiceCollection services, OAuthServerSettings settings)
         {
-            string challenge = OAuthMetadataDocuments.BearerChallenge(settings);
+            string challenge = OAuthBearerChallenge.Unauthorized(settings);
             services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
                 .Configure(bearerOptions => bearerOptions.Challenge = challenge);
-            services.AddOptions<JwtBearerOptions>(AuthenticationScheme)
+            services.AddOptions<JwtBearerOptions>(OAuthConnectionDefaults.AuthenticationScheme)
                 .Configure(bearerOptions => bearerOptions.Challenge = challenge);
         }
 

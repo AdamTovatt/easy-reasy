@@ -16,7 +16,7 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public async Task AddOAuthServerEndpoints_MetadataAddedToEachBuilder_LandsOnItsOwnEndpointOnly()
         {
-            WebApplication app = Build(HostedOAuthServer.DefaultOptions());
+            WebApplication app = Build(HostedOAuthServer.TestOptions());
             OAuthServerEndpoints endpoints = app.AddOAuthServerEndpoints();
             Dictionary<string, RouteHandlerBuilder> byName = new Dictionary<string, RouteHandlerBuilder>
             {
@@ -42,7 +42,7 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public async Task AddOAuthServerEndpoints_RegistrationOff_HasNoRegistrationBuilder()
         {
-            WebApplication app = Build(HostedOAuthServer.DefaultOptions() with { AllowDynamicClientRegistration = false });
+            WebApplication app = Build(HostedOAuthServer.DefaultOptions());
 
             OAuthServerEndpoints endpoints = app.AddOAuthServerEndpoints();
 
@@ -55,7 +55,7 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public async Task AddOAuthServerEndpoints_AFilterOnTheTokenBuilder_AnswersTheTokenEndpointAlone()
         {
-            WebApplication app = Build(HostedOAuthServer.DefaultOptions());
+            WebApplication app = Build(HostedOAuthServer.TestOptions());
             OAuthServerEndpoints endpoints = app.AddOAuthServerEndpoints();
             endpoints.Token.AddEndpointFilter((context, next) => ValueTask.FromResult<object?>(Results.StatusCode(StatusCodes.Status418ImATeapot)));
 

@@ -34,6 +34,9 @@ namespace EasyReasy.Auth
         /// <summary>RFC 7591: another metadata value is not acceptable.</summary>
         public const string InvalidClientMetadata = "invalid_client_metadata";
 
+        /// <summary>RFC 6750: the access token lacks a scope the request needs.</summary>
+        public const string InsufficientScope = "insufficient_scope";
+
         /// <summary>
         /// Initializes an error.
         /// </summary>

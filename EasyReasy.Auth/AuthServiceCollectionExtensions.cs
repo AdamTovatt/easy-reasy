@@ -60,6 +60,7 @@ namespace EasyReasy.Auth
             // The OAuth connection's scheme, registered here so an endpoint opened to connections runs with or without the
             // OAuth server; without it, the scheme refuses every token.
             OAuthConnectionBearer.AddTo(services);
+            services.AddSingleton<IOAuthConnectionTokenCheck>(new OAuthConnectionTokenCheck(signing));
 
             // A plain Configure, like the rest of the parameters, so a consumer who replaces the parameters or the
             // lifetime validator in a later Configure keeps theirs.

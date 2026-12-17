@@ -40,7 +40,8 @@ namespace EasyReasy.Auth.Testing
         /// <param name="authenticationMethod">How the client authenticates; public (<see cref="OAuthClientAuthenticationMethod.None"/>) by default, as MCP clients register.</param>
         /// <param name="clientName">The name to register, or null.</param>
         /// <returns>The registered client.</returns>
-        /// <exception cref="OAuthTestFlowException">The server refused the registration.</exception>
+        /// <exception cref="OAuthTestFlowException">The server refused the registration, or has no registration endpoint
+        /// (404) because <see cref="OAuthServerOptions.AllowDynamicClientRegistration"/> is off, as it is by default.</exception>
         public async Task<OAuthTestRegisteredClient> RegisterAsync(
             string redirectUri,
             OAuthClientAuthenticationMethod authenticationMethod = OAuthClientAuthenticationMethod.None,
@@ -60,6 +61,14 @@ namespace EasyReasy.Auth.Testing
                 OAuthServerPaths.Register,
                 new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"));
             string content = await response.Content.ReadAsStringAsync();
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                throw FromBody(
+                    $"Nothing answered {OAuthServerPaths.Register}: the server maps it only with {nameof(OAuthServerOptions)}.{nameof(OAuthServerOptions.AllowDynamicClientRegistration)} set to true, and it is off by default. Turn it on in the test host's options, or connect the client by metadata document with {nameof(OAuthTestMetadataDocuments)}.",
+                    response.StatusCode,
+                    content);
+            }
+
             if (response.StatusCode != HttpStatusCode.Created)
             {
                 throw FromBody("The registration was refused.", response.StatusCode, content);

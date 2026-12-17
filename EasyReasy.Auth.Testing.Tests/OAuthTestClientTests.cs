@@ -72,6 +72,46 @@ namespace EasyReasy.Auth.Testing.Tests
         }
 
         [TestMethod]
+        public async Task ConnectAsync_MetadataDocumentClient_RunsTheWholeConnectionWithoutRegistration()
+        {
+            OAuthTestMetadataDocuments documents = new OAuthTestMetadataDocuments();
+            await using WebApplication app = await StartAsync(allowDynamicClientRegistration: false, documents: documents);
+            OAuthTestClient oauth = new OAuthTestClient(Client(app));
+            OAuthTestRegisteredClient client = documents.ServeClient("https://agent.example/client.json", "https://agent.example/callback", clientName: "Agent");
+
+            OAuthTestTokens tokens = await oauth.ConnectAsync(client, SignIn(app), resource: Resource);
+            OAuthTestTokens refreshed = await oauth.RefreshAsync(client, tokens.RefreshToken);
+
+            Assert.AreEqual("https://agent.example/client.json", documents.Requests.Single().RequestUri!.OriginalString);
+            Assert.AreNotEqual(tokens.RefreshToken, refreshed.RefreshToken);
+            Assert.AreEqual(0, app.Services.GetRequiredService<InMemoryOAuthServerStore>().Clients.Count);
+        }
+
+        [TestMethod]
+        public async Task RegisterAsync_RegistrationOff_ThrowsNamingTheOption()
+        {
+            await using WebApplication app = await StartAsync(allowDynamicClientRegistration: false);
+            OAuthTestClient oauth = new OAuthTestClient(Client(app));
+
+            OAuthTestFlowException refused = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(
+                () => oauth.RegisterAsync("https://client.example/callback"));
+
+            Assert.AreEqual(HttpStatusCode.NotFound, refused.StatusCode);
+            StringAssert.Contains(refused.Message, nameof(OAuthServerOptions.AllowDynamicClientRegistration));
+        }
+
+        [TestMethod]
+        [DataRow("no colon", DisplayName = "no colon")]
+        [DataRow(": no name", DisplayName = "no name")]
+        [DataRow("Bad Name: value", DisplayName = "a name with a space")]
+        public void Serve_HeaderNotNameColonValue_Throws(string header)
+        {
+            OAuthTestMetadataDocuments documents = new OAuthTestMetadataDocuments();
+
+            Assert.ThrowsException<ArgumentException>(() => documents.Serve("https://agent.example/client.json", "{}", HttpStatusCode.OK, header));
+        }
+
+        [TestMethod]
         public void ParseQuery_DecodesEachParameterAndKeepsTheLastValue()
         {
             Dictionary<string, string> parameters = OAuthTestClient.ParseQuery("https://client.example/cb?code=a%2Bb&state=x+y&state=z&empty=");
@@ -82,7 +122,8 @@ namespace EasyReasy.Auth.Testing.Tests
             Assert.AreEqual(0, OAuthTestClient.ParseQuery("/no-query").Count);
         }
 
-        private static async Task<WebApplication> StartAsync()
+        // Registration on unless a test says otherwise: RegisterAsync registers dynamically, which is off by default.
+        private static async Task<WebApplication> StartAsync(bool allowDynamicClientRegistration = true, OAuthTestMetadataDocuments? documents = null)
         {
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();
@@ -97,10 +138,15 @@ namespace EasyReasy.Auth.Testing.Tests
                 IssuerUrl = Issuer,
                 Resource = Resource,
                 ConsentPageUrl = "/connect",
+                AllowDynamicClientRegistration = allowDynamicClientRegistration,
             });
             InMemoryOAuthServerStore store = new InMemoryOAuthServerStore();
             builder.Services.AddSingleton(store);
             builder.Services.AddSingleton<IOAuthServerStore>(store);
+            if (documents != null)
+            {
+                builder.Services.AddOAuthTestMetadataDocuments(documents);
+            }
 
             WebApplication app = builder.Build();
             app.UseEasyReasyAuth(delay => delay.Enabled = false);

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -5,18 +6,20 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
+using System.Text.Json;
 
 namespace EasyReasy.Auth.Tests
 {
     /// <summary>
     /// A real <see cref="WebApplication"/> serving the OAuth authorization server over a <see cref="TestServer"/>, with an
-    /// in-memory store, a fake grant handler, a recording audit logger, a settable clock and a fake internet for metadata
-    /// documents. It also serves the first-party refresh endpoint, <c>/api/me</c>, a protected endpoint open to connections
-    /// that echoes the caller's claims, so a test can use the tokens it gets, and five more: one protected endpoint not
-    /// opened to connections, one opened by the attribute, one in a route group opened as a whole, one opened but
-    /// requiring the admin role, and one opened with no authorization of its own; and
+    /// in-memory store, a fake grant handler, a recording audit logger, a settable clock and
+    /// <see cref="OAuthTestMetadataDocuments"/> for metadata documents. It also serves the first-party refresh endpoint,
+    /// <c>/api/me</c>, a protected endpoint open to connections that echoes the caller's claims, so a test can use the
+    /// tokens it gets, an endpoint at each other <c>...Path</c> constant, which its mapping shows opened to
+    /// connections or not, and
     /// <see cref="OpenedConnectionsController"/>, a controller opened as a whole. <see cref="HostedOAuthServerSetup"/>
     /// changes how EasyReasy.Auth is registered and wired.
     /// </summary>
@@ -35,6 +38,9 @@ namespace EasyReasy.Auth.Tests
         public const string Audience = "test-api";
         public const string OpenedAdminPath = "/api/opened-admin";
         public const string OpenedWithoutPolicyPath = "/api/opened-without-policy";
+        public const string OpenedNeedingScopesPath = "/api/opened-needing-scopes";
+        public const string ConnectionSchemeProbePath = "/api/connection-scheme-probe";
+        public const string ConnectionRoutingProbePath = "/api/connection-routing-probe";
         public const string AppBearerChallengeError = "app_sign_in_required";
         public const string AppBearerForbiddenError = "app_forbidden";
 
@@ -69,7 +75,7 @@ namespace EasyReasy.Auth.Tests
 
         public FakeTimeProvider Clock { get; }
 
-        public FakeMetadataDocumentHandler MetadataDocuments { get; }
+        public OAuthTestMetadataDocuments MetadataDocuments { get; }
 
         public FakeRefreshTokenStore FirstPartyStore { get; }
 
@@ -79,6 +85,9 @@ namespace EasyReasy.Auth.Tests
         /// </summary>
         public JwtTokenService FirstPartyTokens { get; }
 
+        /// <summary>
+        /// The host's URLs with every other option at the library's default.
+        /// </summary>
         public static OAuthServerOptions DefaultOptions()
         {
             return new OAuthServerOptions
@@ -89,7 +98,16 @@ namespace EasyReasy.Auth.Tests
             };
         }
 
-        public static async Task<HostedOAuthServer> StartAsync(OAuthServerOptions? options = null, bool realMetadataDocumentFetch = false, HostedOAuthServerSetup? setup = null)
+        /// <summary>
+        /// The options the host starts with unless a test passes its own: <see cref="DefaultOptions"/> with dynamic
+        /// registration on, since most tests connect a client <see cref="OAuthTestClient.RegisterAsync"/> registered.
+        /// </summary>
+        public static OAuthServerOptions TestOptions()
+        {
+            return DefaultOptions() with { AllowDynamicClientRegistration = true };
+        }
+
+        public static async Task<HostedOAuthServer> StartAsync(OAuthServerOptions? options = null, HostedOAuthServerSetup? setup = null)
         {
             setup ??= new HostedOAuthServerSetup();
             Parts parts = new Parts(setup);
@@ -104,7 +122,7 @@ namespace EasyReasy.Auth.Tests
             builder.Services.AddSingleton<TimeProvider>(parts.Clock);
             if (setup.OAuthServerRegisteredFirst)
             {
-                builder.Services.AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(options ?? DefaultOptions());
+                builder.Services.AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(options ?? TestOptions());
             }
 
             builder.Services.AddEasyReasyAuth(Secret, authOptions =>
@@ -115,17 +133,21 @@ namespace EasyReasy.Auth.Tests
             });
             if (!setup.OAuthServerRegisteredFirst)
             {
-                builder.Services.AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(options ?? DefaultOptions());
+                builder.Services.AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(options ?? TestOptions());
             }
 
             // The registrations above are the app's types; these instances replace them so a test can see inside.
             builder.Services.AddSingleton<IOAuthServerStore>(parts.Interceptor);
             builder.Services.AddSingleton<IOAuthGrantHandler>(parts.Handler);
             builder.Services.AddSingleton<IAuthAuditLogger>(parts.AuditLogger);
-            if (!realMetadataDocumentFetch)
+            if (setup.MetadataDocuments == HostedOAuthServerMetadataDocuments.Served)
+            {
+                builder.Services.AddOAuthTestMetadataDocuments(parts.MetadataDocuments);
+            }
+            else if (setup.MetadataDocuments == HostedOAuthServerMetadataDocuments.Stalling)
             {
                 builder.Services.AddHttpClient(OAuthServerServiceCollectionExtensions.MetadataDocumentHttpClientName)
-                    .ConfigurePrimaryHttpMessageHandler(() => parts.MetadataDocuments);
+                    .ConfigurePrimaryHttpMessageHandler(() => new StallingMetadataDocumentHandler());
             }
 
             if (setup.MetadataDocumentTimeout is TimeSpan metadataDocumentTimeout)
@@ -195,6 +217,37 @@ namespace EasyReasy.Auth.Tests
             app.MapGroup(OpenedGroupPath).AllowOAuthClients().MapGet("/projects", () => Results.Ok()).RequireAuthorization();
             app.MapGet(OpenedAdminPath, () => Results.Ok()).RequireAuthorization(policy => policy.RequireRole("admin")).AllowOAuthClients();
             app.MapGet(OpenedWithoutPolicyPath, () => Results.Ok()).AllowOAuthClients();
+            app.MapGet(OpenedNeedingScopesPath, () => OAuthResults.InsufficientScope("files:read", "files:write"))
+                .RequireAuthorization().AllowOAuthClients();
+
+            // Not opened to connections: authenticates the connection's scheme by its public name, as a handler of the
+            // app's own would.
+            app.MapGet(ConnectionSchemeProbePath, async (HttpContext httpContext) =>
+            {
+                AuthenticateResult result = await httpContext.AuthenticateAsync(OAuthConnectionDefaults.AuthenticationScheme);
+                return Results.Json(new Dictionary<string, object?>
+                {
+                    ["succeeded"] = result.Succeeded,
+                    ["client_id"] = result.Principal?.FindFirst(EasyReasyClaimTypes.ClientId)?.Value,
+                });
+            });
+
+            // Not opened to connections: routes the bearer token to the connection's scheme or the app's by the check, as
+            // a policy scheme of the app's own would, and authenticates with the one it picked.
+            app.MapGet(ConnectionRoutingProbePath, async (HttpContext httpContext, IOAuthConnectionTokenCheck check) =>
+            {
+                string? bearerToken = AuthenticationHeaderValue.TryParse(httpContext.Request.Headers.Authorization, out AuthenticationHeaderValue? header)
+                    ? header.Parameter
+                    : null;
+                string scheme = check.IsConnectionToken(bearerToken) ? OAuthConnectionDefaults.AuthenticationScheme : JwtBearerDefaults.AuthenticationScheme;
+                AuthenticateResult result = await httpContext.AuthenticateAsync(scheme);
+                return Results.Json(new Dictionary<string, object?>
+                {
+                    ["scheme"] = scheme,
+                    ["succeeded"] = result.Succeeded,
+                    ["client_id"] = result.Principal?.FindFirst(EasyReasyClaimTypes.ClientId)?.Value,
+                });
+            });
             app.MapControllers();
 
             await app.StartAsync();
@@ -264,6 +317,23 @@ namespace EasyReasy.Auth.Tests
         public Task<HttpResponseMessage> GetMeAsync(string accessToken)
         {
             return GetAsync(MePath, accessToken);
+        }
+
+        /// <summary>
+        /// Gets a path, with a bearer token when one is given, asserts a 200, and returns the body's JSON.
+        /// </summary>
+        public async Task<JsonElement> GetJsonAsync(string path, string? accessToken = null)
+        {
+            using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, path);
+            if (accessToken != null)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            }
+
+            using HttpResponseMessage response = await Client.SendAsync(request);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return document.RootElement.Clone();
         }
 
         /// <summary>
@@ -337,7 +407,7 @@ namespace EasyReasy.Auth.Tests
 
             public FakeTimeProvider Clock { get; } = new FakeTimeProvider(DateTimeOffset.UtcNow);
 
-            public FakeMetadataDocumentHandler MetadataDocuments { get; } = new FakeMetadataDocumentHandler();
+            public OAuthTestMetadataDocuments MetadataDocuments { get; } = new OAuthTestMetadataDocuments();
 
             public FakeRefreshTokenStore FirstPartyStore { get; } = new FakeRefreshTokenStore();
         }

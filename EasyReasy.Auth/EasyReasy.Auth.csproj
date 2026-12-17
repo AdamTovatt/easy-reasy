@@ -17,9 +17,9 @@
     <IncludeSymbols>True</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <GenerateDocumentationFile>True</GenerateDocumentationFile>
-    <VersionPrefix>5.21.0</VersionPrefix>
+    <VersionPrefix>5.22.0</VersionPrefix>
     <PackageIcon>BaseIcon.png</PackageIcon>
-    <PackageReleaseNotes>RefreshClaimsContext gains FamilyId, the family of the refresh token that just validated, never null or empty, so an IRefreshClaimsResolver can judge a session by its family (for example refuse one that has gone idle) before the token is consumed. RefreshTokenService passes it on every refresh: the body routes, the refresh-token cookie routes and helpers, and a direct RefreshAsync. The RefreshClaimsContext constructor takes familyId as a required parameter after authType; only code that builds a context itself, usually tests, changes. Nothing else changes. See https://github.com/AdamTovatt/easy-reasy/blob/auth-v$(VersionPrefix)/EasyReasy.Auth/README.md#migration-from-5200</PackageReleaseNotes>
+    <PackageReleaseNotes>Brings the OAuth 2.1 authorization server in line with the MCP authorization spec, revision 2026-07-28. Breaking default: OAuthServerOptions.AllowDynamicClientRegistration now defaults to false, since the spec deprecates dynamic client registration in favour of client ID metadata documents, which the server accepts by default. With it off, /oauth/register is not mapped and the metadata lists no registration_endpoint; clients registered before keep working, and an app that needs registration (or a test calling OAuthTestClient.RegisterAsync) sets it to true. New: OAuthResults.InsufficientScope answers a token that lacks a scope with 403 and WWW-Authenticate: Bearer error="insufficient_scope", scope="...", resource_metadata="...", naming the same metadata as the 401; the application still decides what a token may do. New: OAuthConnectionDefaults.AuthenticationScheme names the connection token's scheme, to authenticate one from code of your own, and IOAuthConnectionTokenCheck.IsConnectionToken tells a connection's token from any other bearer token by its signature, to route a request to that scheme or your own. New: OAuthServerOptions.FindProblems returns the options' problems as a list, the check AddEasyReasyOAuthServer runs. Changed: a client ID metadata document is kept as its HTTP cache headers say (not at all for no-store, no-cache, max-age=0, a Cache-Control that does not parse, or an Expires that is past or not a date; its stated lifetime up to one hour) instead of a fixed 5 minutes, which still applies when it has no cache headers. New: BoundedHttpResponse.Headers and ContentHeaders carry the response's headers. Security: Microsoft.Bcl.Cryptography, which the IdentityModel packages bring, is held at 10.0.16, the first release GHSA-jhxf-6qff-p2jg (CVE-2026-128145) does not flag, which clears its audit warning. The fix also needs the .NET runtime at 10.0.16 or later, since the runtime carries the affected code. Nothing is removed. See https://github.com/AdamTovatt/easy-reasy/blob/auth-v$(VersionPrefix)/EasyReasy.Auth/README.md#migration-from-5210</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -51,6 +51,12 @@
     <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.23.0" />
     <PackageReference Include="Microsoft.IdentityModel.Tokens" Version="8.23.0" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
+    <!-- Held at 10.0.16, the first release GHSA-jhxf-6qff-p2jg (CVE-2026-128145) does not flag, because the
+         IdentityModel family can bring an affected version. Referenced here, so every package built on this one and
+         every consumer resolves it and gets no audit warning for it. It clears the package's flag only: the fix also
+         needs the .NET runtime at 10.0.16 or later, since the runtime carries the affected code. Drop it once the
+         IdentityModel family brings 10.0.16 or later itself. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

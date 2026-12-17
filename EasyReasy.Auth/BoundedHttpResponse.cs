@@ -1,22 +1,38 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 
 namespace EasyReasy.Auth
 {
     /// <summary>
-    /// What <see cref="BoundedHttpExchange.SendAsync"/> read: the status, and the body when it fit the size limit.
+    /// What <see cref="BoundedHttpExchange.SendAsync"/> read: the status, the headers, and the body when it fit the size
+    /// limit.
     /// </summary>
     public sealed class BoundedHttpResponse
     {
         private readonly ReadOnlyMemory<byte> _body;
 
-        internal BoundedHttpResponse(Uri? requestUri, int maxBodyBytes, HttpStatusCode statusCode, ReadOnlyMemory<byte>? body)
+        // A copy of the response's headers on a message of its own, which holds no connection or stream, so they stay
+        // readable after the exchange disposed the response they came on.
+        private readonly HttpResponseMessage _headers;
+
+        internal BoundedHttpResponse(Uri? requestUri, int maxBodyBytes, HttpResponseMessage response, ReadOnlyMemory<byte>? body)
         {
             RequestUri = requestUri;
             MaxBodyBytes = maxBodyBytes;
-            StatusCode = statusCode;
+            StatusCode = response.StatusCode;
             IsTooLong = body == null;
             _body = body ?? ReadOnlyMemory<byte>.Empty;
+            _headers = new HttpResponseMessage(response.StatusCode) { Content = new HeadersOnlyContent() };
+            foreach (KeyValuePair<string, HeaderStringValues> header in response.Headers.NonValidated)
+            {
+                _headers.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+
+            foreach (KeyValuePair<string, HeaderStringValues> header in response.Content.Headers.NonValidated)
+            {
+                _headers.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
         }
 
         /// <summary>
@@ -39,6 +55,17 @@ namespace EasyReasy.Auth
         /// <c>Content-Length</c> said so, not read).
         /// </summary>
         public bool IsTooLong { get; }
+
+        /// <summary>
+        /// The response's headers, such as <c>Cache-Control</c> and <c>Date</c>.
+        /// </summary>
+        public HttpResponseHeaders Headers => _headers.Headers;
+
+        /// <summary>
+        /// The headers that came with the body, such as <c>Content-Type</c> and <c>Expires</c>. They describe the body
+        /// as sent, whether or not it was kept.
+        /// </summary>
+        public HttpContentHeaders ContentHeaders => _headers.Content.Headers;
 
         /// <summary>
         /// The body's bytes.
@@ -77,6 +104,24 @@ namespace EasyReasy.Auth
             if (status < 200 || status > 299)
             {
                 throw new HttpRequestException($"'{RequestUri}' answered {status} ({StatusCode}), not a success.", null, StatusCode);
+            }
+        }
+
+        /// <summary>
+        /// A content with no body of its own, to carry the copied content headers. It reports no length, so
+        /// <c>ContentLength</c> is only what the response sent.
+        /// </summary>
+        private sealed class HeadersOnlyContent : HttpContent
+        {
+            protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+            {
+                return Task.CompletedTask;
+            }
+
+            protected override bool TryComputeLength(out long length)
+            {
+                length = 0;
+                return false;
             }
         }
     }

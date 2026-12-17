@@ -24,7 +24,7 @@ EasyReasy.Auth makes it easy to issue, validate, and work with JWT tokens in you
 - **Refresh token in an `HttpOnly` cookie**: Opt-in browser sessions that keep the refresh token where no script can read it, honoured only on a `POST` from an origin you list, beside the body routes that return it in the body for native clients (section 8)
 - **Files in a new tab**: Opt-in, per-path acceptance of the token in a host-only, `HttpOnly`, `SameSite=Strict` cookie on `GET` and `HEAD`, set and cleared by the built-in endpoints, so opening a protected file needs the user's own browser session rather than a public link
 - **Testable clock**: One `TimeProvider` registered in DI drives token issuing, refreshing and validation, so tests can mint expired or not-yet-valid tokens
-- **OAuth 2.1 authorization server**: MCP clients and other systems connect once a person approves on your own consent page — authorization code with PKCE, rotating refresh tokens with reuse detection, revocation by token or by grant, discovery, dynamic client registration and client ID metadata documents, over a store you implement (section 17)
+- **OAuth 2.1 authorization server**: MCP clients and other systems connect once a person approves on your own consent page — authorization code with PKCE, rotating refresh tokens with reuse detection, revocation by token or by grant, discovery, a 403 that asks a client for more scopes, client ID metadata documents and opt-in dynamic client registration, over a store you implement (section 17)
 - **Building blocks for sign-in packages**: the binding cookie that ties a browser-redirect sign-in to the browser that began it, a sealer for what a flow carries through the browser, the random values and PKCE challenge a client sends, and the rule for how fresh a sign-in's authentication must be (section 18)
 - **Flexible configuration**: Options pattern for JWT settings (issuer, audience, clock skew) and progressive delay tuning
 - **Clear error messages**: Enforces minimum secret length for security
@@ -1614,17 +1614,17 @@ clock.Advance(TimeSpan.FromHours(2));
 
 ### 17. OAuth 2.1 Authorization Server (MCP clients and other systems)
 
-Your application can be an OAuth 2.1 authorization server, so an MCP client (Claude Desktop, a claude.ai connector, Claude Code, any client that follows the MCP authorization spec) or another system can connect to it once a person approves. The server covers what the MCP spec asks of one:
+Your application can be an OAuth 2.1 authorization server, so an MCP client (Claude Desktop, a claude.ai connector, Claude Code, any client that follows the MCP authorization spec) or another system can connect to it once a person approves. The server follows the [MCP authorization spec, revision 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization), and covers what it asks of an authorization server:
 
 - **Authorization code with PKCE**, S256 only, required of every client. No implicit or password grant.
 - **Refresh tokens** rotated on every use, with reuse detection: a refresh token presented twice invalidates its whole family, a rotation under way included. A code presented twice invalidates whatever its first redemption issued.
 - **Token revocation** (RFC 7009), and revocation of a whole grant by your own id for it.
-- **Discovery**: authorization server metadata (RFC 8414), protected resource metadata (RFC 9728), and a 401 that points a client at the latter.
-- **Client registration**: dynamic client registration (RFC 7591) and client ID metadata documents. Registering grants nothing; it records a client.
+- **Discovery**: authorization server metadata (RFC 8414), protected resource metadata (RFC 9728), a 401 that points a client at the latter, and `OAuthResults.InsufficientScope` for the 403 that asks a client for more scopes.
+- **Client registration**: client ID metadata documents, the spec's preferred registration, cached as their HTTP cache headers say; and dynamic client registration (RFC 7591), which the spec deprecates and this server leaves off unless you turn it on. Registering grants nothing; it records a client.
 
 **Your application owns sign-in and consent.** The authorization endpoint sends the browser to your consent page. The page signs the person in with your own sign-in (second factor included), shows what is connecting, and approves through an endpoint that calls your `IOAuthGrantHandler`. The handler decides whether this person may approve this connection, records the grant, and returns who the tokens are for and what they carry. The tokens are this library's own signed JWTs: the claims your handler returned, plus `client_id` and `family_id`.
 
-**A connection reaches only the endpoints you open to it.** A client's access token is signed with a separate key derived from your secret and validated by a bearer scheme of its own, which runs only at endpoints that carry `[AllowOAuthClients]` (or `.AllowOAuthClients()` on a minimal API endpoint or route group). Your app's own bearer cannot validate one, however it is configured, so every other endpoint answers it 401 `invalid_token`, and an endpoint you forget to think about stays closed to connections. On an endpoint you do open, the token is a full token of its subject: it passes `RequireAuthorization()` and every policy its claims satisfy, as a browser session's token with the same claims would. So give the grant only the claims the connection should act with, and open only the endpoints a connection should reach, never account settings, managing connections, or anything a person should do themselves.
+**A connection reaches only the endpoints you open to it.** A client's access token is signed with a separate key derived from your secret and validated by a bearer scheme of its own, which runs only at endpoints that carry `[AllowOAuthClients]` (or `.AllowOAuthClients()` on a minimal API endpoint or route group), and where code of your own names it (see [Calling with a client's token](#calling-with-a-clients-token)). Your app's own bearer cannot validate one, however it is configured, so every other endpoint answers it 401 `invalid_token`, and an endpoint you forget to think about stays closed to connections. On an endpoint you do open, the token is a full token of its subject: it passes `RequireAuthorization()` and every policy its claims satisfy, as a browser session's token with the same claims would. So give the grant only the claims the connection should act with, and open only the endpoints a connection should reach, never account settings, managing connections, or anything a person should do themselves.
 
 #### Setup
 
@@ -1651,21 +1651,21 @@ oauth.Authorization.RequireRateLimiting("oauth-anonymous");
 app.MapGroup("/mcp").RequireAuthorization().AllowOAuthClients();   // what connections may call
 ```
 
-`AddEasyReasyOAuthServer` validates the options and throws one `ArgumentException` listing every problem. `AddOAuthServerEndpoints` throws at startup if the server or `AddEasyReasyAuth` is not registered. It returns `OAuthServerEndpoints`, one builder per endpoint (`Registration` is null when registration is off), so you can add a rate limiting policy, a filter or a marker your middleware reads to one endpoint without matching its path. The store and handler are registered as scoped. `OAuthServerOptions` is a record, so a variant (another environment, a test) is `options with { ... }`.
+`AddEasyReasyOAuthServer` validates the options and throws one `ArgumentException` listing every problem. `options.FindProblems()` runs the same check and returns the problems as a list, empty when the options are valid, so you can check options (in a health check or a test) without registering a server. `AddOAuthServerEndpoints` throws at startup if the server or `AddEasyReasyAuth` is not registered. It returns `OAuthServerEndpoints`, one builder per endpoint (`Registration` is null when registration is off), so you can add a rate limiting policy, a filter or a marker your middleware reads to one endpoint without matching its path. The store and handler are registered as scoped. `OAuthServerOptions` is a record, so a variant (another environment, a test) is `options with { ... }`.
 
 | Option | Default | Description |
 |---|---|---|
 | `IssuerUrl` | required | The origin the app is served at: an absolute https URL (http only on a local host such as `localhost`) with no path, query or fragment. The `issuer` in the metadata, the base of every endpoint URL it lists, and the `iss` on every authorization response (RFC 9207). Configured, never read from the request. |
 | `Resource` | required | The protected resource: the URL clients connect to (such as the MCP endpoint), or the origin. Same origin as `IssuerUrl`. Its metadata is served at `/.well-known/oauth-protected-resource` plus its path. A client's `resource` must name it or a path under it, or the request is refused with `invalid_target`. |
 | `ConsentPageUrl` | required | Your consent page, an absolute https URL or a path starting with `/`. |
-| `ScopesSupported` | empty | Listed in both metadata documents and the 401's `scope`. Not enforced: requested scopes go to your handler. |
+| `ScopesSupported` | empty | Listed in both metadata documents and the 401's `scope`. Not enforced: requested scopes go to your handler, and your endpoints answer a token that lacks one with `OAuthResults.InsufficientScope` ([the 403](#calling-with-a-clients-token)). |
 | `AccessTokenLifetime` | 10 minutes | An access token cannot be revoked, so this is how long a revoked grant's last token keeps working. |
 | `RefreshTokenLifetime` | 30 days | Each refresh issues a new one with a full lifetime, so a connection lapses after this long unused. |
 | `AuthorizationCodeLifetime` | 1 minute | |
 | `AuthorizationRequestLifetime` | 10 minutes | Time for the person to sign in and decide. |
 | `SweepInterval` | 1 hour | How often the server's sweep deletes expired rows through `IOAuthServerStore.DeleteExpiredAsync`; at most 49 days. The first sweep runs one interval after start. |
 | `UnusedClientLifetime` | `RefreshTokenLifetime` | How long after it registered a client may be deleted. The sweep deletes a client registered longer ago than this once nothing of it is live (no authorization under way, code or refresh token), so it is counted from registration, not from last use. A deleted client must register again to reconnect. |
-| `AllowDynamicClientRegistration` | true | When false, `/oauth/register` is not mapped and the metadata lists no `registration_endpoint`. |
+| `AllowDynamicClientRegistration` | false | Dynamic client registration (RFC 7591), which the MCP spec deprecates in favour of client ID metadata documents. Turn it on for a client that can only register (see [Clients](#clients)). While false, `/oauth/register` is not mapped and the metadata lists no `registration_endpoint`. |
 | `AllowClientIdMetadataDocuments` | true | When false, an https client id is unknown and the metadata says `client_id_metadata_document_supported: false`. |
 
 #### Endpoints
@@ -1674,7 +1674,7 @@ app.MapGroup("/mcp").RequireAuthorization().AllowOAuthClients();   // what conne
 |---|---|---|
 | `GET /.well-known/oauth-authorization-server` | anonymous | RFC 8414 metadata: endpoints, `response_types_supported: ["code"]`, `code_challenge_methods_supported: ["S256"]`, the grant types, the client authentication methods (`none`, `client_secret_basic`, `client_secret_post`). |
 | `GET /.well-known/oauth-protected-resource{resource path}` | anonymous | RFC 9728 metadata: `resource`, `authorization_servers`, `bearer_methods_supported: ["header"]`. |
-| `POST /oauth/register` | anonymous | RFC 7591. 201 with `client_id` (and `client_secret` for a confidential client), or 400 `invalid_redirect_uri` / `invalid_client_metadata`. |
+| `POST /oauth/register` | anonymous | Only with `AllowDynamicClientRegistration`. RFC 7591. 201 with `client_id` (and `client_secret` for a confidential client), or 400 `invalid_redirect_uri` / `invalid_client_metadata`. |
 | `GET /oauth/authorize` | the browser | Validates the request and redirects to your consent page with `?request=<id>`. |
 | `GET /oauth/authorize/requests/{request}` | a person signed in to your app | `OAuthAuthorizationRequestDetails`: the client, the redirect URI, the requested scopes and resource, and `expiresAt`, when the request can no longer be decided. 404 for an unknown, expired or completed request. |
 | `POST /oauth/authorize/requests/{request}/approve` | a person signed in to your app | Body: your own JSON (at most 16 KiB), handed to your handler. 200 with `OAuthConsentRedirect` (`{ "redirectUri": "..." }`) on approval, 400 for a body that is not JSON or is too large, 403 when your handler refuses, 404 for an unknown, expired or completed request. |
@@ -1797,7 +1797,7 @@ Every refresh token under the grant stops working at once, and every code of it 
 
 #### Calling with a client's token
 
-A client's access token has `Resource` as its audience (`aud`), as RFC 8707 and the MCP spec ask, carries your issuer when you set one, and is signed with a separate key derived from your JWT secret by HKDF, never with the secret itself. `AddEasyReasyAuth` registers a JWT bearer scheme of its own for these, which checks that signature, `Resource` as the audience, and your issuer when you set one; without the server it has no resource and refuses every token. An opened endpoint authenticates with exactly two schemes, your app's JWT bearer and this one, so your tokens keep working there and a connection's works too. Another sign-in scheme of yours (a cookie scheme, say) is not run there unless the endpoint's own authorization names it, as `[Authorize(AuthenticationSchemes = "...")]` does; the schemes combine. Nowhere else does that scheme run, and your bearer cannot validate a connection's token whatever its audience or other settings, so this holds however your pipeline is wired and whether or not you call `UseEasyReasyAuth`.
+A client's access token has `Resource` as its audience (`aud`), as RFC 8707 and the MCP spec ask, carries your issuer when you set one, and is signed with a separate key derived from your JWT secret by HKDF, never with the secret itself. `AddEasyReasyAuth` registers a JWT bearer scheme of its own for these, which checks that signature, `Resource` as the audience, and your issuer when you set one; without the server it has no resource and refuses every token. An opened endpoint authenticates with exactly two schemes, your app's JWT bearer and this one, so your tokens keep working there and a connection's works too. Another sign-in scheme of yours (a cookie scheme, say) is not run there unless the endpoint's own authorization names it, as `[Authorize(AuthenticationSchemes = "...")]` does; the schemes combine. Nowhere else does that scheme run unless code of yours names it (below), and your bearer cannot validate a connection's token whatever its audience or other settings, so this holds however your pipeline is wired and whether or not you call `UseEasyReasyAuth`.
 
 ```csharp
 app.MapGet("/api/projects", ListProjects).RequireAuthorization().AllowOAuthClients();
@@ -1808,10 +1808,49 @@ public class ProjectsController : ControllerBase { ... }
 
 Everywhere else the token is invalid: a protected endpoint answers 401 with `WWW-Authenticate: Bearer error="invalid_token"`, and an anonymous one runs as for an anonymous caller. `[AllowOAuthClients]` is authorization data, as `[Authorize]` is, naming only the schemes: the endpoint's own authorization still applies, so a connection that lacks a role an opened endpoint requires gets 403, and on an endpoint with no authorization of its own it requires a signed-in caller, as a bare `[Authorize]` does. The consent endpoints are never open to connections. `HttpContext.GetOAuthClientId()` (or `GetClaimValue(EasyReasyClaim.ClientId)`) returns its `client_id`, and null for a first-party token, so an endpoint can tell a connection from a browser session. `GetRefreshFamilyId()` returns the connection's family id, which names a family in `IOAuthServerStore`, not in `IRefreshTokenStore`: `RetireFamilyAsync` with it does nothing.
 
+The connection's scheme is named `OAuthConnectionDefaults.AuthenticationScheme`, as `JwtBearerDefaults.AuthenticationScheme` names your bearer's. Name it to authenticate a connection's token from code of your own that is not an opened endpoint, such as a handler that runs before routing: `await httpContext.AuthenticateAsync(OAuthConnectionDefaults.AuthenticationScheme)`.
+
+To route a request between a scheme of your own (an API key, say) and the connection's, ask `IOAuthConnectionTokenCheck`, which `AddEasyReasyAuth` registers, rather than reading the token unvalidated. `IsConnectionToken(bearerToken)` answers true when the token's signature holds under the key connection tokens are signed with, and false for your own tokens and anything that is not a JWT:
+
+```csharp
+builder.Services.AddAuthentication().AddPolicyScheme("ApiKeyOrConnection", null, options =>
+{
+    options.ForwardDefaultSelector = httpContext =>
+    {
+        string? bearerToken = ReadBearerToken(httpContext);   // your own: the header, without "Bearer "
+        IOAuthConnectionTokenCheck check = httpContext.RequestServices.GetRequiredService<IOAuthConnectionTokenCheck>();
+        return check.IsConnectionToken(bearerToken) ? OAuthConnectionDefaults.AuthenticationScheme : "ApiKey";
+    };
+});
+
+app.MapGet("/api/files", ListFiles)
+    .RequireAuthorization(policy => policy.AddAuthenticationSchemes("ApiKeyOrConnection").RequireAuthenticatedUser());
+```
+
+Naming the policy scheme on an endpoint opens it to connections, as `AllowOAuthClients` does, so name it only on endpoints meant for them, and never make it a default scheme: wherever it runs, a connection's token is accepted. The check reads the signature only, not the lifetime, issuer or audience: an expired connection token still routes to the connection scheme, which refuses it with its reason. It picks a scheme; the scheme it picks authenticates.
+
+**The 403 for a missing scope.** The server puts no granted scope on a token: your handler decides what an approval grants and puts it in the claims, and your endpoints decide what each operation needs. When a connection's token lacks a scope, answer with `OAuthResults.InsufficientScope`, naming every scope the operation needs, not only the missing ones:
+
+```csharp
+app.MapPost("/mcp/files", (HttpContext httpContext) =>
+{
+    if (httpContext.GetOAuthClientId() != null && !HasScope(httpContext, "files:write"))   // HasScope reads your own claim
+    {
+        return OAuthResults.InsufficientScope("files:read", "files:write");
+    }
+
+    ...
+}).RequireAuthorization().AllowOAuthClients();
+```
+
+It answers 403 with `WWW-Authenticate: Bearer error="insufficient_scope", scope="files:read files:write", resource_metadata="https://app.example/.well-known/oauth-protected-resource/mcp"`, naming the same metadata as the 401, so the client can ask the person to approve the scopes and retry. Return it from a minimal API endpoint, an endpoint filter or an MVC action, or call `ExecuteAsync(httpContext)` on it from middleware. It throws `ArgumentException` for no scopes or for a value that is not a scope token (printable ASCII without spaces, quotes or backslashes), and `InvalidOperationException` when it runs in an app without `AddEasyReasyOAuthServer`.
+
 #### Clients
 
-- **Dynamic client registration.** `redirect_uris` (1 to 10) must each be an absolute https URL, an http URL on a loopback host (`127.0.0.1`, `[::1]`, `localhost`), or an app's private-use scheme (`com.example.app:/callback`, `cursor://...`); never `javascript:`, `data:`, `file:` or another scheme the browser handles itself, never with a fragment or userinfo. `token_endpoint_auth_method` is `none` (a public client, as MCP clients register), `client_secret_basic` or `client_secret_post` (the names are constants on `OAuthClientAuthenticationMethodNames`); a registration naming none gets `client_secret_basic`, RFC 7591's default, and a secret. `grant_types` and `response_types`, when sent, must include `authorization_code` and `code`; other values are dropped. `client_name` is at most 200 characters. The body is at most 16 KiB. Registration is anonymous: rate limit it with `oauth.Registration?.RequireRateLimiting(...)` on the builder `AddOAuthServerEndpoints` returns if you need to.
-- **Client ID metadata documents.** A `client_id` that is an https URL with a path is fetched at the authorization endpoint, with no redirects followed (even when the application replaces the client's `SocketsHttpHandler` or `HttpClientHandler`), no cookies sent, no proxy, a 5-second timeout over the whole exchange, body included, and a 5 KiB cap, and only from a public address: the connection is refused when the host resolves to a loopback, private, link-local or other special-use address. The document's `client_id` must equal the URL exactly, its `redirect_uris` must hold the request's redirect URI, and it must be public (`token_endpoint_auth_method` absent or `none`; no secret). A usable document is kept for 5 minutes, as the draft recommends, so a client's repeated authorizations fetch it once; a refused one is not kept, so a client fixing its document can retry at once. At most 1,000 are kept at a time, since anyone can name a client id. Nothing is stored: the pending request keeps the name for the consent page. The fetch uses the named client `OAuthServerServiceCollectionExtensions.MetadataDocumentHttpClientName`. The address check runs on the connection itself, so giving that client a proxy or replacing its primary handler removes the guard.
+**Which registration to offer.** The MCP spec prefers client ID metadata documents and deprecates dynamic client registration, so the server takes metadata documents by default and leaves registration off. A client that registers by metadata document needs nothing more: this server's metadata says `client_id_metadata_document_supported: true` and lists `none` in `token_endpoint_auth_methods_supported`, which is what such a client looks for, and a native client's http loopback redirect URI matches on any port, as its listener's port changes from run to run. [Claude's connector authentication docs](https://claude.com/docs/connectors/building/authentication) say which registration each of Claude's apps uses. Turn on `AllowDynamicClientRegistration` for a client that can only register dynamically.
+
+- **Dynamic client registration** (with `AllowDynamicClientRegistration`). `redirect_uris` (1 to 10) must each be an absolute https URL, an http URL on a loopback host (`127.0.0.1`, `[::1]`, `localhost`), or an app's private-use scheme (`com.example.app:/callback`, `cursor://...`); never `javascript:`, `data:`, `file:` or another scheme the browser handles itself, never with a fragment or userinfo. `token_endpoint_auth_method` is `none` (a public client, as MCP clients register), `client_secret_basic` or `client_secret_post` (the names are constants on `OAuthClientAuthenticationMethodNames`); a registration naming none gets `client_secret_basic`, RFC 7591's default, and a secret. `grant_types` and `response_types`, when sent, must include `authorization_code` and `code`; other values are dropped. `client_name` is at most 200 characters. The body is at most 16 KiB. Registration is anonymous: rate limit it with `oauth.Registration?.RequireRateLimiting(...)` on the builder `AddOAuthServerEndpoints` returns if you need to.
+- **Client ID metadata documents.** A `client_id` that is an https URL with a path is fetched at the authorization endpoint, with no redirects followed (even when the application replaces the client's `SocketsHttpHandler` or `HttpClientHandler`), no cookies sent, no proxy, a 5-second timeout over the whole exchange, body included, and a 5 KiB cap, and only from a public address: the connection is refused when the host resolves to a loopback, private, link-local or other special-use address. The document's `client_id` must equal the URL exactly, its `redirect_uris` must hold the request's redirect URI, and it must be public (`token_endpoint_auth_method` absent or `none`; no secret). A usable document is kept as its HTTP cache headers say, as the MCP spec asks, so a client's repeated authorizations fetch it once: not at all for `Cache-Control: no-store`, `no-cache` or `max-age=0`, a `Cache-Control` that does not parse, or an `Expires` already past or not a date; for its `max-age`, or else its `Expires` less its `Date`, less any `Age`, up to one hour; and for 5 minutes when it has no cache headers. A refused one is not kept, so a client fixing its document can retry at once. At most 1,000 are kept at a time, since anyone can name a client id. Nothing is stored: the pending request keeps the name for the consent page. The fetch uses the named client `OAuthServerServiceCollectionExtensions.MetadataDocumentHttpClientName`. The address check runs on the connection itself, so giving that client a proxy or replacing its primary handler removes the guard.
 - **Redirect URI matching** is exact string comparison, except that an http loopback URI matches on any port (RFC 8252 section 7.3).
 
 #### Refusals
@@ -1833,7 +1872,7 @@ A client's refresh is reported to `OnOAuthTokenAsync` only, never to the first-p
 
 #### Testing your server
 
-EasyReasy.Auth.Testing's `OAuthTestClient` drives the whole flow over your test host's `HttpClient`, and `InMemoryOAuthServerStore` stands in for your store. See its README.
+EasyReasy.Auth.Testing's `OAuthTestClient` drives the whole flow over your test host's `HttpClient`, `InMemoryOAuthServerStore` stands in for your store, and `OAuthTestMetadataDocuments` serves the metadata documents a test connects clients by. `OAuthTestClient.RegisterAsync` registers dynamically instead, and needs `AllowDynamicClientRegistration = true`. See its README.
 
 #### Not covered
 
@@ -1935,7 +1974,7 @@ if (response.IsTooLong) { /* refuse it */ }
 string body = response.ReadBodyAsText(); // UTF-8, a leading byte-order mark dropped
 ```
 
-`SendAsync` bounds the whole exchange, body included, by the client's `Timeout`, which alone stops applying once the headers arrive, and keeps the body only up to the limit; a `Content-Length` over it is refused unread. A timeout is a `TaskCanceledException` whose inner exception is a `TimeoutException`, and a connection that drops while the body is read is an `HttpRequestException`, as when the server cannot be reached. `Body` and `ReadBodyAsText` throw an `InvalidOperationException` naming the address and the limit for a body that was too long. `FollowNoRedirects` turns `AllowAutoRedirect` off on the client's `SocketsHttpHandler` or `HttpClientHandler`, whichever the client is built with, and runs after the application's own configuration, so a handler set later (for a proxy) cannot turn redirects back on.
+`SendAsync` bounds the whole exchange, body included, by the client's `Timeout`, which alone stops applying once the headers arrive, and keeps the body only up to the limit; a `Content-Length` over it is refused unread. A timeout is a `TaskCanceledException` whose inner exception is a `TimeoutException`, and a connection that drops while the body is read is an `HttpRequestException`, as when the server cannot be reached. `Body` and `ReadBodyAsText` throw an `InvalidOperationException` naming the address and the limit for a body that was too long. `Headers` and `ContentHeaders` are the response's headers (`Cache-Control`, `Date`, `Expires`...), kept for reading after the exchange, whether or not the body was. `FollowNoRedirects` turns `AllowAutoRedirect` off on the client's `SocketsHttpHandler` or `HttpClientHandler`, whichever the client is built with, and runs after the application's own configuration, so a handler set later (for a proxy) cannot turn redirects back on.
 
 #### `ArgumentProblems` and the startup check
 
@@ -2101,7 +2140,7 @@ The progressive delay middleware helps protect your API from brute-force attacks
 - **WebAuthn/FIDO2 second factor and passkey sign-in**: Registration and authentication ceremonies verified server-side (attestation `none`, ES256/RS256), with result objects naming the individual check that declined a ceremony and the signature-counter rule platform authenticators need, and usernameless passkey sign-in as a separate mode that verifies the user handle
 - **WebSocket authentication**: `QueryStringTokenPaths` lets listed paths read the token from the `access_token` query string, validated exactly as a header token, with the header taking precedence
 - **Cookie tokens for files in a new tab**: `CookieTokenPaths` lets listed paths read the token from the `__Secure-access_token` cookie on `GET` and `HEAD`, after the header and the query string; the built-in login, refresh and logout endpoints and each provider package's sign-in endpoint set and clear it
-- **OAuth 2.1 authorization server**: `AddEasyReasyOAuthServer` and `AddOAuthServerEndpoints` serve discovery, registration, authorization, token and revocation endpoints for MCP clients, with consent and grants decided by your `IOAuthGrantHandler` and rows kept by your `IOAuthServerStore`; client tokens are the library's own JWTs carrying `client_id`
+- **OAuth 2.1 authorization server**: `AddEasyReasyOAuthServer` and `AddOAuthServerEndpoints` serve discovery, authorization, token and revocation endpoints for MCP clients (and registration, when you turn it on), take clients by metadata document, with consent and grants decided by your `IOAuthGrantHandler` and rows kept by your `IOAuthServerStore`; client tokens are the library's own JWTs carrying `client_id`
 - **Claims injection middleware**: Makes user/tenant IDs available in `HttpContext.Items`
 - **Role access**: Retrieve all roles for the current user via `GetRoles()`
 - **Claim access**: Retrieve any claim value by key or enum via `GetClaimValue()`
@@ -2132,6 +2171,34 @@ The progressive delay middleware helps protect your API from brute-force attacks
 ---
 
 For more details, see XML comments in the code or explore the source. This library is designed to be easy to use and secure enough for most uses cases by default.
+
+## Migration from 5.21.0
+
+Version 5.22.0 brings the OAuth 2.1 authorization server in line with the MCP authorization spec, revision 2026-07-28. One default changes, and it reaches only an app that registers the server: dynamic client registration is now off. `Microsoft.Bcl.Cryptography` is held at a version GHSA-jhxf-6qff-p2jg does not flag. Nothing is removed.
+
+### Changed: `AllowDynamicClientRegistration` defaults to false
+- **The spec deprecates dynamic client registration** in favour of client ID metadata documents, which the server accepts by default (see [Clients](#clients) for what such a client needs, and which of Claude's apps use them). With the new default, `/oauth/register` is not mapped, the metadata lists no `registration_endpoint`, and `OAuthServerEndpoints.Registration` is null. A client that registered before keeps working: its row is in your store, and the token, refresh and revocation endpoints still take it. A client that can only register dynamically cannot connect anew until you set `AllowDynamicClientRegistration = true`. Neither can a test that calls `OAuthTestClient.RegisterAsync`: set it in the test host's options too, or connect the client by metadata document with EasyReasy.Auth.Testing's `OAuthTestMetadataDocuments`.
+
+### New: `OAuthResults.InsufficientScope`
+- **The 403 for a token that lacks a scope**, with `WWW-Authenticate: Bearer error="insufficient_scope", scope="...", resource_metadata="..."` naming the same metadata as the 401, so a client can ask for the scopes and retry. Your application decides that a token lacks a scope; the server still puts no granted scope on a token. See [Calling with a client's token](#calling-with-a-clients-token).
+
+### New: `OAuthConnectionDefaults.AuthenticationScheme`
+- **The connection token's scheme name, now public**, to authenticate a connection's token from code of your own: `httpContext.AuthenticateAsync(OAuthConnectionDefaults.AuthenticationScheme)`. The scheme itself is unchanged.
+
+### New: `IOAuthConnectionTokenCheck`
+- **Tells a connection's access token from any other bearer token** by its signature, so a handler of your own can route a request to `OAuthConnectionDefaults.AuthenticationScheme` or to its own scheme without reading the token unvalidated. `AddEasyReasyAuth` registers it. See [Calling with a client's token](#calling-with-a-clients-token).
+
+### New: `OAuthServerOptions.FindProblems`
+- **The options' validation as a list of problems**, the same check `AddEasyReasyOAuthServer` runs before it throws, so you can check options without registering a server. Its messages are unchanged.
+
+### Changed: a client metadata document is cached by its HTTP cache headers
+- **The document is kept as its response's cache headers say**, where every usable one was kept 5 minutes: not at all for `no-store`, `no-cache`, `max-age=0`, a `Cache-Control` that does not parse, or an `Expires` already past or not a date, for its stated lifetime up to one hour, and 5 minutes still when it has no cache headers. A client whose document says not to keep it is fetched on each authorization.
+
+### Changed: `Microsoft.Bcl.Cryptography` is held at 10.0.16
+- **The IdentityModel packages bring `Microsoft.Bcl.Cryptography` at a version GHSA-jhxf-6qff-p2jg (CVE-2026-128145) flags**, so this package references it at 10.0.16, the first release the advisory does not flag, and your restore gives no audit warning for it. If you reference it yourself, use 10.0.16 or later. The fix also needs the .NET runtime at 10.0.16 or later, since the runtime carries the affected code.
+
+### New: `BoundedHttpResponse.Headers` and `ContentHeaders`
+- **The response's headers**, such as `Cache-Control`, `Date` and `Expires`, readable after `BoundedHttpExchange.SendAsync` returns. The exchange is otherwise unchanged.
 
 ## Migration from 5.20.0
 

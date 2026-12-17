@@ -2,7 +2,8 @@ namespace EasyReasy.Auth
 {
     /// <summary>
     /// Options for the OAuth 2.1 authorization server, passed to
-    /// <see cref="OAuthServerServiceCollectionExtensions.AddEasyReasyOAuthServer{TStore, THandler}"/> and validated there.
+    /// <see cref="OAuthServerServiceCollectionExtensions.AddEasyReasyOAuthServer{TStore, THandler}"/> and validated there
+    /// by <see cref="FindProblems"/>.
     /// A record, so a variant (per environment, or in a test) is written as a copy <c>with</c> what differs.
     /// </summary>
     public sealed record OAuthServerOptions
@@ -81,10 +82,12 @@ namespace EasyReasy.Auth
         public TimeSpan? UnusedClientLifetime { get; init; }
 
         /// <summary>
-        /// Whether clients can register themselves at the registration endpoint (RFC 7591). Default true. When false,
+        /// Whether clients can register themselves at the registration endpoint (RFC 7591). Default false: the MCP
+        /// authorization spec deprecates dynamic client registration in favour of client ID metadata documents
+        /// (<see cref="AllowClientIdMetadataDocuments"/>). Turn it on for a client that can only register. When false,
         /// the endpoint is not mapped and the metadata lists no <c>registration_endpoint</c>.
         /// </summary>
-        public bool AllowDynamicClientRegistration { get; init; } = true;
+        public bool AllowDynamicClientRegistration { get; init; }
 
         /// <summary>
         /// Whether a client can identify itself by the https URL of a client ID metadata document, which the server
@@ -92,5 +95,100 @@ namespace EasyReasy.Auth
         /// <c>client_id_metadata_document_supported: false</c>.
         /// </summary>
         public bool AllowClientIdMetadataDocuments { get; init; } = true;
+
+        /// <summary>
+        /// Every problem with these options, the same check
+        /// <see cref="OAuthServerServiceCollectionExtensions.AddEasyReasyOAuthServer{TStore, THandler}"/> runs before it
+        /// registers anything, so an application can check its options without registering a server.
+        /// </summary>
+        /// <returns>One message per problem; empty when the options are valid.</returns>
+        public IReadOnlyList<string> FindProblems()
+        {
+            return Validate().Problems;
+        }
+
+        /// <summary>
+        /// Every problem with these options, and the issuer and resource as parsed when there is none, for
+        /// <see cref="OAuthServerSettings.Create"/> to build its settings from.
+        /// </summary>
+        /// <returns>The problems, and the parsed URLs when there is none.</returns>
+        internal OAuthServerOptionsValidation Validate()
+        {
+            List<string> problems = new List<string>();
+
+            if (!OAuthUrl.TryParseSecureContextUrl(IssuerUrl, out Uri? issuer)
+                || OAuthUrl.PathWithoutTrailingSlash(issuer).Length > 0
+                || !string.IsNullOrEmpty(issuer.Query)
+                || OAuthUrl.HasFragment(IssuerUrl))
+            {
+                problems.Add($"{nameof(IssuerUrl)} '{IssuerUrl}' must be an absolute https URL (or http on a loopback host) with no path, query or fragment.");
+                issuer = null;
+            }
+
+            if (!OAuthUrl.TryParseSecureContextUrl(Resource, out Uri? resource)
+                || !string.IsNullOrEmpty(resource.Query)
+                || OAuthUrl.HasFragment(Resource))
+            {
+                problems.Add($"{nameof(Resource)} '{Resource}' must be an absolute https URL (or http on a loopback host) with no query or fragment.");
+                resource = null;
+            }
+            else if (issuer != null && OAuthUrl.Origin(resource) != OAuthUrl.Origin(issuer))
+            {
+                problems.Add($"{nameof(Resource)} '{Resource}' must be on the same origin as {nameof(IssuerUrl)} '{IssuerUrl}': the tokens this server issues are only accepted by this server.");
+                resource = null;
+            }
+
+            if (!IsAllowedConsentPageUrl(ConsentPageUrl))
+            {
+                problems.Add($"{nameof(ConsentPageUrl)} '{ConsentPageUrl}' must be an absolute https URL (or http on a loopback host) or a path starting with '/', without a fragment.");
+            }
+
+            if (ScopesSupported == null || !ScopesSupported.All(OAuthScope.IsValidToken))
+            {
+                problems.Add($"{nameof(ScopesSupported)} must hold only {OAuthScope.TokenRule}.");
+            }
+
+            AddIfNotPositive(problems, AccessTokenLifetime, nameof(AccessTokenLifetime));
+            AddIfNotPositive(problems, RefreshTokenLifetime, nameof(RefreshTokenLifetime));
+            AddIfNotPositive(problems, AuthorizationCodeLifetime, nameof(AuthorizationCodeLifetime));
+            AddIfNotPositive(problems, AuthorizationRequestLifetime, nameof(AuthorizationRequestLifetime));
+            AddIfNotPositive(problems, SweepInterval, nameof(SweepInterval));
+            if (SweepInterval > StoreSweep.MaxInterval)
+            {
+                problems.Add($"{nameof(SweepInterval)} must be at most {StoreSweep.MaxInterval.TotalDays} days, a timer's longest period; got {SweepInterval}.");
+            }
+
+            if (UnusedClientLifetime != null)
+            {
+                AddIfNotPositive(problems, UnusedClientLifetime.Value, nameof(UnusedClientLifetime));
+            }
+
+            OAuthServerUrls? urls = problems.Count == 0 && issuer != null && resource != null ? new OAuthServerUrls(issuer, resource) : null;
+            return new OAuthServerOptionsValidation(problems, urls);
+        }
+
+        private static bool IsAllowedConsentPageUrl(string? consentPageUrl)
+        {
+            if (string.IsNullOrEmpty(consentPageUrl) || OAuthUrl.HasFragment(consentPageUrl))
+            {
+                return false;
+            }
+
+            // "//host/path" is a scheme-relative URL to another host, not a path.
+            if (consentPageUrl.StartsWith('/'))
+            {
+                return !consentPageUrl.StartsWith("//", StringComparison.Ordinal) && !consentPageUrl.StartsWith("/\\", StringComparison.Ordinal);
+            }
+
+            return OAuthUrl.TryParseSecureContextUrl(consentPageUrl, out _);
+        }
+
+        private static void AddIfNotPositive(List<string> problems, TimeSpan value, string name)
+        {
+            if (value <= TimeSpan.Zero)
+            {
+                problems.Add($"{name} must be positive; got {value}.");
+            }
+        }
     }
 }

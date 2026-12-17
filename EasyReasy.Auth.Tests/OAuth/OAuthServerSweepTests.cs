@@ -29,7 +29,7 @@ namespace EasyReasy.Auth.Tests
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
             OAuthTestRegisteredClient old = await server.OAuth.RegisterAsync(HostedOAuthServer.DefaultRedirectUri);
-            server.Clock.Advance(HostedOAuthServer.DefaultOptions().RefreshTokenLifetime + TimeSpan.FromMinutes(1));
+            server.Clock.Advance(HostedOAuthServer.TestOptions().RefreshTokenLifetime + TimeSpan.FromMinutes(1));
             OAuthTestRegisteredClient fresh = await server.OAuth.RegisterAsync(HostedOAuthServer.DefaultRedirectUri);
 
             await SweepAsync(server);
@@ -43,7 +43,7 @@ namespace EasyReasy.Auth.Tests
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
             await server.OAuth.RegisterAsync(HostedOAuthServer.DefaultRedirectUri);
-            server.Clock.Advance(HostedOAuthServer.DefaultOptions().RefreshTokenLifetime - TimeSpan.FromMinutes(1));
+            server.Clock.Advance(HostedOAuthServer.TestOptions().RefreshTokenLifetime - TimeSpan.FromMinutes(1));
 
             await SweepAsync(server);
 
@@ -53,7 +53,7 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public async Task SweepOnceAsync_UnusedClientLifetimeSet_DeletesAClientRegisteredThatLongAgo()
         {
-            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(HostedOAuthServer.DefaultOptions() with { UnusedClientLifetime = TimeSpan.FromDays(1) });
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(HostedOAuthServer.TestOptions() with { UnusedClientLifetime = TimeSpan.FromDays(1) });
             await server.OAuth.RegisterAsync(HostedOAuthServer.DefaultRedirectUri);
             server.Clock.Advance(TimeSpan.FromDays(2));
 
@@ -69,7 +69,7 @@ namespace EasyReasy.Auth.Tests
             HostedOAuthServer.ConnectedClient connected = await server.ConnectPublicClientAsync();
             await server.OAuth.AuthorizeAsync(connected.Client, HostedOAuthServer.Resource);
             // Past the request's lifetime, and so the shorter code's, but well inside the refresh token's.
-            server.Clock.Advance(HostedOAuthServer.DefaultOptions().AuthorizationRequestLifetime + TimeSpan.FromMinutes(1));
+            server.Clock.Advance(HostedOAuthServer.TestOptions().AuthorizationRequestLifetime + TimeSpan.FromMinutes(1));
 
             await SweepAsync(server);
 
@@ -92,7 +92,7 @@ namespace EasyReasy.Auth.Tests
             await using ServiceProvider provider = services.BuildServiceProvider();
             OAuthServerSweep sweep = new OAuthServerSweep(
                 provider.GetRequiredService<IServiceScopeFactory>(),
-                OAuthServerSettings.Create(HostedOAuthServer.DefaultOptions()),
+                OAuthServerSettings.Create(HostedOAuthServer.TestOptions()),
                 TimeProvider.System,
                 NullLogger<OAuthServerSweep>.Instance);
 
@@ -104,9 +104,9 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public async Task ExecuteAsync_IntervalPasses_SweepsWithoutACall()
         {
-            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(HostedOAuthServer.DefaultOptions() with { SweepInterval = ShortInterval });
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(HostedOAuthServer.TestOptions() with { SweepInterval = ShortInterval });
             await server.OAuth.RegisterAsync(HostedOAuthServer.DefaultRedirectUri);
-            server.Clock.Advance(HostedOAuthServer.DefaultOptions().RefreshTokenLifetime + TimeSpan.FromMinutes(1));
+            server.Clock.Advance(HostedOAuthServer.TestOptions().RefreshTokenLifetime + TimeSpan.FromMinutes(1));
 
             await WaitUntilAsync(() => server.Store.Clients.Count == 0, "the timer's sweep to delete the old client");
         }
@@ -118,7 +118,7 @@ namespace EasyReasy.Auth.Tests
         {
             RecordingLoggerProvider logs = new RecordingLoggerProvider();
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(
-                HostedOAuthServer.DefaultOptions() with { SweepInterval = ShortInterval },
+                HostedOAuthServer.TestOptions() with { SweepInterval = ShortInterval },
                 setup: new HostedOAuthServerSetup { LoggerProvider = logs });
             server.Interceptor.FailNextDeleteExpired((Exception)Activator.CreateInstance(failureType)!);
 
@@ -144,7 +144,7 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public async Task ExecuteAsync_SweepIntervalAtItsLongest_StartsTheTimer()
         {
-            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(HostedOAuthServer.DefaultOptions() with { SweepInterval = StoreSweep.MaxInterval });
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync(HostedOAuthServer.TestOptions() with { SweepInterval = StoreSweep.MaxInterval });
 
             Assert.IsNotNull(HostedSweep(server).ExecuteTask);
             Assert.IsFalse(HostedSweep(server).ExecuteTask!.IsCompleted);

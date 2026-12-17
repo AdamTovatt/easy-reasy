@@ -83,7 +83,7 @@ namespace EasyReasy.Auth.Tests
             builder.Services.AddSingleton<IAuthRequestValidationService>(new StubValidationService(succeed: false));
             builder.Services.AddSingleton<IRefreshTokenStore>(new FakeRefreshTokenStore());
             builder.Services.AddSingleton<IRefreshTokenService>(provider => new RefreshTokenService(provider.GetRequiredService<IRefreshTokenStore>()));
-            builder.Services.AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(HostedOAuthServer.DefaultOptions());
+            builder.Services.AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(HostedOAuthServer.TestOptions());
 
             WebApplication app = builder.Build();
             app.UseEasyReasyAuth(options => options.Enabled = false);

@@ -35,6 +35,45 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
+        public void FindProblems_ValidOptions_IsEmpty()
+        {
+            Assert.AreEqual(0, HostedOAuthServer.TestOptions().FindProblems().Count);
+        }
+
+        [TestMethod]
+        public void FindProblems_InvalidOptions_ListsEachProblemOnce()
+        {
+            OAuthServerOptions options = new OAuthServerOptions
+            {
+                IssuerUrl = "https://app.example/tenant",
+                Resource = "https://app.example/mcp?x=1",
+                ConsentPageUrl = "//evil.example/consent",
+                SweepInterval = TimeSpan.FromDays(50),
+            };
+
+            IReadOnlyList<string> problems = options.FindProblems();
+
+            string[] expectedOptions = [nameof(OAuthServerOptions.IssuerUrl), nameof(OAuthServerOptions.Resource), nameof(OAuthServerOptions.ConsentPageUrl), nameof(OAuthServerOptions.SweepInterval)];
+            Assert.AreEqual(expectedOptions.Length, problems.Count, string.Join("\n", problems));
+            foreach (string option in expectedOptions)
+            {
+                Assert.AreEqual(1, problems.Count(problem => problem.StartsWith(option + " ", StringComparison.Ordinal)), option);
+            }
+        }
+
+        [TestMethod]
+        public void AddEasyReasyOAuthServer_InvalidOptions_ThrowsWhatFindProblemsFinds()
+        {
+            OAuthServerOptions options = HostedOAuthServer.TestOptions() with { ConsentPageUrl = "consent", RefreshTokenLifetime = TimeSpan.Zero };
+            Assert.AreEqual(2, options.FindProblems().Count, "Precondition: the options have two problems, so the test cannot pass on valid ones.");
+
+            ArgumentException exception = Assert.ThrowsException<ArgumentException>(
+                () => new ServiceCollection().AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(options));
+
+            Assert.AreEqual(ArgumentProblems.CreateException(options.FindProblems(), nameof(OAuthServerOptions), "options").Message, exception.Message);
+        }
+
+        [TestMethod]
         [DataRow("http://app.example", DisplayName = "http off loopback")]
         [DataRow("https://app.example?x=1", DisplayName = "query")]
         [DataRow("https://app.example#x", DisplayName = "fragment")]
@@ -60,7 +99,7 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public void AddEasyReasyOAuthServer_SweepIntervalAndUnusedClientLifetimeNotPositive_ReportsBoth()
         {
-            OAuthServerOptions options = HostedOAuthServer.DefaultOptions() with { SweepInterval = TimeSpan.Zero, UnusedClientLifetime = TimeSpan.FromDays(-1) };
+            OAuthServerOptions options = HostedOAuthServer.TestOptions() with { SweepInterval = TimeSpan.Zero, UnusedClientLifetime = TimeSpan.FromDays(-1) };
 
             ArgumentException exception = Assert.ThrowsException<ArgumentException>(
                 () => new ServiceCollection().AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(options));
@@ -72,7 +111,7 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public void AddEasyReasyOAuthServer_SweepIntervalOverAPeriodicTimersLongest_IsReportedAtRegistration()
         {
-            OAuthServerOptions options = HostedOAuthServer.DefaultOptions() with { SweepInterval = TimeSpan.FromDays(50) };
+            OAuthServerOptions options = HostedOAuthServer.TestOptions() with { SweepInterval = TimeSpan.FromDays(50) };
 
             ArgumentException exception = Assert.ThrowsException<ArgumentException>(
                 () => new ServiceCollection().AddEasyReasyOAuthServer<InMemoryOAuthServerStore, FakeOAuthGrantHandler>(options));

@@ -11,8 +11,11 @@ namespace EasyReasy.Auth
     /// of from a registration.
     /// </summary>
     /// <remarks>
-    /// A usable document is kept for <see cref="CacheLifetime"/>, as the draft recommends, so a client's repeated
-    /// authorizations fetch it once. A failure is not kept, so a client fixing its document is not made to wait.
+    /// A usable document is kept as its cache headers allow, as the MCP authorization spec asks, so a client's repeated
+    /// authorizations fetch it once: not at all for <c>no-store</c>, <c>no-cache</c> or <c>max-age=0</c>, for the
+    /// lifetime the headers give up to <see cref="MaxCacheLifetime"/>, and for <see cref="DefaultCacheLifetime"/> when
+    /// they say nothing (<see cref="HttpFreshness.RemainingLifetime"/> reads them). A failure is not kept, so a client
+    /// fixing its document is not made to wait.
     /// </remarks>
     internal sealed class OAuthClientMetadataDocumentFetcher
     {
@@ -22,9 +25,15 @@ namespace EasyReasy.Auth
         public const int MaxDocumentBytes = 5 * 1024;
 
         /// <summary>
-        /// How long a usable document is kept before it is fetched again.
+        /// How long a usable document whose response has no cache headers is kept before it is fetched again.
         /// </summary>
-        public static readonly TimeSpan CacheLifetime = TimeSpan.FromMinutes(5);
+        public static readonly TimeSpan DefaultCacheLifetime = TimeSpan.FromMinutes(5);
+
+        /// <summary>
+        /// The longest a usable document is kept, whatever its cache headers allow, so a client's changed document (a
+        /// redirect URI removed, a name changed) is read within the hour.
+        /// </summary>
+        public static readonly TimeSpan MaxCacheLifetime = TimeSpan.FromHours(1);
 
         /// <summary>
         /// The most documents kept at once. Client ids are chosen by anonymous callers, so the cache is bounded: when it
@@ -62,13 +71,26 @@ namespace EasyReasy.Auth
                 return OAuthClientMetadataDocumentResult.Succeeded(cached.Metadata);
             }
 
-            OAuthClientMetadataDocumentResult result = await FetchUncachedAsync(clientId, cancellationToken);
-            if (result.IsUsable)
+            FetchedDocument fetched = await FetchUncachedAsync(clientId, cancellationToken);
+            TimeSpan cacheLifetime = CacheLifetimeFor(fetched.FreshnessLifetime);
+            // Nothing kept means nothing replaced: an expired entry left for this client is never used, and Keep sweeps
+            // expired entries out when the cache fills.
+            if (fetched.Result.IsUsable && cacheLifetime > TimeSpan.Zero)
             {
-                Keep(clientId, new CachedDocument(result.Metadata, now.Add(CacheLifetime)), now);
+                Keep(clientId, new CachedDocument(fetched.Result.Metadata, now.Add(cacheLifetime)), now);
             }
 
-            return result;
+            return fetched.Result;
+        }
+
+        private static TimeSpan CacheLifetimeFor(TimeSpan? freshnessLifetime)
+        {
+            if (freshnessLifetime is not TimeSpan lifetime)
+            {
+                return DefaultCacheLifetime;
+            }
+
+            return lifetime < MaxCacheLifetime ? lifetime : MaxCacheLifetime;
         }
 
         private void Keep(string clientId, CachedDocument document, DateTimeOffset now)
@@ -92,7 +114,7 @@ namespace EasyReasy.Auth
             _cache[clientId] = document;
         }
 
-        private async Task<OAuthClientMetadataDocumentResult> FetchUncachedAsync(string clientId, CancellationToken cancellationToken)
+        private async Task<FetchedDocument> FetchUncachedAsync(string clientId, CancellationToken cancellationToken)
         {
             HttpClient client = _httpClientFactory.CreateClient(OAuthServerServiceCollectionExtensions.MetadataDocumentHttpClientName);
 
@@ -107,9 +129,14 @@ namespace EasyReasy.Auth
             }
             catch (Exception exception) when (exception is HttpRequestException || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
             {
-                return OAuthClientMetadataDocumentResult.Failed($"The client ID metadata document could not be fetched: {exception.Message}");
+                return new FetchedDocument(OAuthClientMetadataDocumentResult.Failed($"The client ID metadata document could not be fetched: {exception.Message}"), null);
             }
 
+            return new FetchedDocument(Read(clientId, response), HttpFreshness.RemainingLifetime(response, _timeProvider.GetUtcNow()));
+        }
+
+        private static OAuthClientMetadataDocumentResult Read(string clientId, BoundedHttpResponse response)
+        {
             // Redirects are not followed (the draft forbids it), so a 3xx lands here as any other non-200.
             if (response.StatusCode != HttpStatusCode.OK)
             {
@@ -164,5 +191,11 @@ namespace EasyReasy.Auth
         }
 
         private sealed record CachedDocument(OAuthClientMetadata Metadata, DateTimeOffset ExpiresAt);
+
+        /// <summary>
+        /// A fetch's outcome, with how long its response may be reused by its cache headers (null when they said nothing
+        /// or no response came).
+        /// </summary>
+        private sealed record FetchedDocument(OAuthClientMetadataDocumentResult Result, TimeSpan? FreshnessLifetime);
     }
 }
