@@ -200,6 +200,7 @@ namespace EasyReasy.Auth
                 RefreshClaimsContext context = new RefreshClaimsContext(
                     storedToken.Subject,
                     storedToken.AuthType,
+                    storedToken.FamilyId,
                     claims,
                     roles,
                     httpContext);

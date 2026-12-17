@@ -491,16 +491,44 @@ Register an `IRefreshClaimsResolver` and the library calls it on every refresh, 
 
 The intended pattern is **re-derive from the current user state on every refresh**, not "take what's stored and patch it." Anything the resolver outputs replaces the stored claims and roles on both the new access token and the new stored refresh row, so any value you want to ride forward must be returned each time.
 
+The context carries the `Subject` and `AuthType` the session was issued to, its `StoredClaims` and `StoredRoles`, the `HttpContext` (null outside a request) and `FamilyId`: the family of the refresh token that just validated, never null or empty. The family is the session, the same id the access token carries as its `family_id` claim, so a rule kept per session, such as an idle timeout, is judged here and refuses the refresh before the token is spent. The example below does both: it refuses a session that has gone idle, then re-derives the claims from the current user.
+
 ```csharp
 public class PolicyAwareRefreshResolver : IRefreshClaimsResolver
 {
-    private readonly IUserRepository _users;
+    private static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(30);
 
-    public PolicyAwareRefreshResolver(IUserRepository users) { _users = users; }
+    private readonly IUserRepository _users;
+    // Last activity per family: recorded by your own middleware from the family_id claim of each
+    // signed-in request, and by this resolver on a family's first refresh.
+    private readonly ISessionActivity _activity;
+    private readonly TimeProvider _timeProvider;
+
+    public PolicyAwareRefreshResolver(IUserRepository users, ISessionActivity activity, TimeProvider timeProvider)
+    {
+        _users = users;
+        _activity = activity;
+        _timeProvider = timeProvider;
+    }
 
     public async Task<RefreshClaimsDecision> ResolveAsync(
         RefreshClaimsContext context, CancellationToken cancellationToken)
     {
+        // A family with no activity yet has just signed in (a sign-in request carries no family_id
+        // claim), so its first refresh starts the clock instead of being refused.
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        DateTimeOffset? lastActivity = await _activity.GetLastActivityAsync(context.FamilyId, cancellationToken);
+        if (lastActivity == null)
+        {
+            await _activity.RecordAsync(context.FamilyId, now, cancellationToken);
+        }
+        else if (now - lastActivity.Value > IdleTimeout)
+        {
+            // Refused before its token is consumed: no new token is issued, and the audit logger
+            // records a DeniedByResolver refresh.
+            return RefreshClaimsDecision.Deny();
+        }
+
         User? user = await _users.GetByIdAsync(context.Subject, cancellationToken);
         if (user == null || user.IsDisabled)
         {
@@ -515,7 +543,7 @@ public class PolicyAwareRefreshResolver : IRefreshClaimsResolver
             new Claim(EasyReasyClaimTypes.TenantId, user.TenantId),
             new Claim("email", user.Email),
         };
-        if (user.PasswordExpiresAt <= DateTime.UtcNow)
+        if (user.PasswordExpiresAt <= now)
         {
             claims.Add(new Claim("pwd_expired", "true"));
         }
@@ -2104,6 +2132,16 @@ The progressive delay middleware helps protect your API from brute-force attacks
 ---
 
 For more details, see XML comments in the code or explore the source. This library is designed to be easy to use and secure enough for most uses cases by default.
+
+## Migration from 5.20.0
+
+Version 5.21.0 gives `IRefreshClaimsResolver` the family of the refresh token it judges (section 8). Refreshes behave exactly as before.
+
+### New: `RefreshClaimsContext.FamilyId`
+The family of the refresh token that just validated, never null or empty, on every refresh: the body routes, the refresh-token cookie routes and helpers, and a direct `RefreshAsync`. A resolver can refuse a session by its family, for example one that has gone idle, before the token is consumed.
+
+### Changed: the `RefreshClaimsContext` constructor takes `familyId`
+It is a required parameter after `authType`, and an empty one throws. Only code that builds a context itself changes, which outside the package is usually a test of a resolver: pass a family id, such as `new RefreshClaimsContext("user-1", "user", "family-1", claims, roles, httpContext: null)`.
 
 ## Migration from 5.19.0
 

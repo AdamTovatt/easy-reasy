@@ -52,11 +52,13 @@ namespace EasyReasy.Auth.Tests
         /// <param name="auditLogger">The audit logger to register, or none.</param>
         /// <param name="progressiveDelay">The brute-force delay's options; off by default, so requests are not slowed.</param>
         /// <param name="configureCookieEndpoints">Configures the builders the cookie routes' mapping returns.</param>
+        /// <param name="claimsResolver">The resolver the refresh token service calls on every refresh, or none.</param>
         public static async Task<RefreshTokenCookieTestApp> StartAsync(
             IReadOnlyList<string>? cookieTokenPaths = null,
             RecordingAuditLogger? auditLogger = null,
             Action<ProgressiveDelayOptions>? progressiveDelay = null,
-            Action<RefreshTokenCookieEndpoints>? configureCookieEndpoints = null)
+            Action<RefreshTokenCookieEndpoints>? configureCookieEndpoints = null,
+            IRefreshClaimsResolver? claimsResolver = null)
         {
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();
@@ -73,7 +75,7 @@ namespace EasyReasy.Auth.Tests
             builder.Services.AddSingleton<IAuthRequestValidationService>(new SessionStartingValidationService());
             builder.Services.AddSingleton<IRefreshTokenStore>(store);
             builder.Services.AddSingleton<IRefreshTokenService>(provider => new RefreshTokenService(
-                store, RefreshTokenLifetime, accessTokenLifetime: null, provider.GetService<IAuthAuditLogger>(), claimsResolver: null, ConcurrentSessionPolicy.AllowMultiple, clock));
+                store, RefreshTokenLifetime, accessTokenLifetime: null, provider.GetService<IAuthAuditLogger>(), claimsResolver, ConcurrentSessionPolicy.AllowMultiple, clock));
 
             if (auditLogger != null)
             {
