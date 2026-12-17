@@ -319,6 +319,25 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
+        public async Task RefreshAsync_WithResolver_ShouldPassFamilyIdOnContext()
+        {
+            FakeRefreshClaimsResolver resolver = AllowReturning(Array.Empty<Claim>(), Array.Empty<string>());
+            RefreshTokenService service = BuildService(resolver);
+
+            RefreshTokenCreationResult first = await service.CreateRefreshTokenWithFamilyAsync("user-1", "user", null, null);
+            RefreshTokenCreationResult second = await service.CreateRefreshTokenWithFamilyAsync("user-1", "user", null, null);
+
+            RefreshResult rotated = await service.RefreshAsync(first.RawToken, _jwtTokenService);
+            await service.RefreshAsync(rotated.AuthResponse!.RefreshToken!, _jwtTokenService);
+            await service.RefreshAsync(second.RawToken, _jwtTokenService);
+
+            // The rotated token keeps its family; a second session has its own.
+            CollectionAssert.AreEqual(
+                new[] { first.FamilyId, first.FamilyId, second.FamilyId },
+                resolver.Calls.Select(context => context.FamilyId).ToArray());
+        }
+
+        [TestMethod]
         public async Task RefreshAsync_WithNullHttpContext_ShouldStillInvokeResolver()
         {
             FakeRefreshClaimsResolver resolver = AllowReturning(Array.Empty<Claim>(), Array.Empty<string>());

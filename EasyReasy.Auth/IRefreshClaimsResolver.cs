@@ -39,7 +39,7 @@ namespace EasyReasy.Auth
         /// <summary>
         /// Re-evaluates claims and roles for a refresh request, or denies the refresh.
         /// </summary>
-        /// <param name="context">The refresh context, including the originally stored claims and roles.</param>
+        /// <param name="context">What is known about the refresh token that just validated and its request.</param>
         /// <param name="cancellationToken">A token to cancel the operation.</param>
         /// <returns>
         /// A <see cref="RefreshClaimsDecision"/> describing the resolver's verdict. Exceptions
