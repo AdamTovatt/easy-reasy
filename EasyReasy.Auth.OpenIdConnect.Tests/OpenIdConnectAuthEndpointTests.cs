@@ -28,6 +28,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
                 refreshTokenCookie: RefreshTokenCookieProviderSupport.CreateOptions());
             SessionStartResult session = await RefreshTokenCookieProviderSupport.StartSessionAsync(host.App.Services, "user-7");
             host.Handler.ResponseToReturn = session.AuthResponse;
+            RefreshTokenCookieProviderSupport.SendFromTheAllowedOrigin(host.Client);
 
             HttpResponseMessage response = await host.SignInAsync(host.CreateBrowser());
 

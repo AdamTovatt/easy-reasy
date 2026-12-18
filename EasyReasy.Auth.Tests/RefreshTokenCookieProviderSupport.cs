@@ -38,6 +38,15 @@ namespace EasyReasy.Auth.Tests
         }
 
         /// <summary>
+        /// Makes <paramref name="client"/> send <see cref="AllowedOrigin"/> as its <c>Origin</c> on every request, as a
+        /// browser does on a page of that origin, so a sign-in marked for the cookie lets it through.
+        /// </summary>
+        public static void SendFromTheAllowedOrigin(HttpClient client)
+        {
+            client.DefaultRequestHeaders.Add("Origin", AllowedOrigin);
+        }
+
+        /// <summary>
         /// Registers a <see cref="RefreshTokenService"/> over a <see cref="FakeRefreshTokenStore"/> on
         /// <paramref name="clock"/>. The cookie reads a provider session's expiry from the store, so the session must
         /// be a stored one.
@@ -58,6 +67,16 @@ namespace EasyReasy.Auth.Tests
         {
             return services.GetRequiredService<IRefreshTokenService>()
                 .StartSessionAsync(services.GetRequiredService<IJwtTokenService>(), subject, "user", [], []);
+        }
+
+        /// <summary>
+        /// Asserts a sign-in marked for the cookie was refused by its gate: 403, not to be stored, and no cookie set.
+        /// </summary>
+        public static void AssertRefusedByTheGate(HttpResponseMessage response)
+        {
+            Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.AreEqual("no-store", response.Headers.CacheControl?.ToString());
+            Assert.IsFalse(response.Headers.Contains("Set-Cookie"));
         }
 
         /// <summary>

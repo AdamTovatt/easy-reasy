@@ -186,6 +186,36 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
+        public async Task RefreshAsync_WithResolverDenyingWithAReason_ReturnsTheRefusalWithoutConsumingTheToken()
+        {
+            FakeRefreshClaimsResolver resolver = new FakeRefreshClaimsResolver(_ => RefreshClaimsDecision.Deny("session_idle"));
+            RefreshTokenService service = BuildService(resolver);
+            string rawToken = await service.CreateRefreshTokenAsync("user-1", "user", null, null);
+            string expectedFamilyId = _store.Tokens[SecureToken.Hash(rawToken)].FamilyId;
+
+            RefreshResult result = await service.RefreshAsync(rawToken, _jwtTokenService);
+
+            Assert.IsFalse(result.Success);
+            Assert.AreEqual(RefreshFailureReason.DeniedByResolver, result.FailureReason);
+            Assert.AreEqual("session_idle", result.Refusal?.Reason);
+            Assert.AreEqual("user-1", result.Subject);
+            Assert.AreEqual(expectedFamilyId, result.FamilyId);
+            Assert.IsNull(_store.Tokens[SecureToken.Hash(rawToken)].ConsumedAt);
+        }
+
+        [TestMethod]
+        public async Task RefreshAsync_WithResolverDenyingWithoutAReason_ReturnsNoRefusal()
+        {
+            RefreshTokenService service = BuildService(Denying());
+            string rawToken = await service.CreateRefreshTokenAsync("user-1", "user", null, null);
+
+            RefreshResult result = await service.RefreshAsync(rawToken, _jwtTokenService);
+
+            Assert.AreEqual(RefreshFailureReason.DeniedByResolver, result.FailureReason);
+            Assert.IsNull(result.Refusal);
+        }
+
+        [TestMethod]
         public async Task RefreshAsync_WithResolverDenying_ShouldNotConsumeStoredToken()
         {
             FakeRefreshClaimsResolver resolver = Denying();

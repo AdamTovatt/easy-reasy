@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Builder;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -98,7 +97,7 @@ namespace EasyReasy.Auth.Tests
         {
             // A signed-out page checking for a session on each load, or a page of a refused origin, tries no
             // credential, so neither may push a shared address into the delay; a refused token does.
-            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(progressiveDelay: SlowAfterOneFailure);
+            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(progressiveDelay: RefreshTokenCookieTestApp.SlowAfterOneFailure);
 
             for (int attempt = 0; attempt < 3; attempt++)
             {
@@ -108,9 +107,9 @@ namespace EasyReasy.Auth.Tests
                 Assert.AreEqual(HttpStatusCode.Forbidden, refusedOrigin.StatusCode);
             }
 
-            TimeSpan uncounted = await TimeAsync(() => host.PostAsync(Refresh));
+            TimeSpan uncounted = await RefreshTokenCookieTestApp.TimeAsync(() => host.PostAsync(Refresh));
             using HttpResponseMessage refusedToken = await host.PostAsync(Refresh, refreshTokenCookie: "unknown-refresh-token");
-            TimeSpan counted = await TimeAsync(() => host.PostAsync(Refresh));
+            TimeSpan counted = await RefreshTokenCookieTestApp.TimeAsync(() => host.PostAsync(Refresh));
 
             Assert.IsTrue(uncounted < TimeSpan.FromMilliseconds(500), $"Took {uncounted}.");
             Assert.AreEqual(HttpStatusCode.Unauthorized, refusedToken.StatusCode);
@@ -120,12 +119,12 @@ namespace EasyReasy.Auth.Tests
         [TestMethod]
         public async Task CookieRefresh_DelayOnAndRefreshSucceeds_ClearsTheCount()
         {
-            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(progressiveDelay: SlowAfterOneFailure);
+            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(progressiveDelay: RefreshTokenCookieTestApp.SlowAfterOneFailure);
             string token = await host.StartSessionAsync();
             using HttpResponseMessage refusedToken = await host.PostAsync(Refresh, refreshTokenCookie: "unknown-refresh-token");
 
             using HttpResponseMessage refreshed = await host.PostAsync(Refresh, refreshTokenCookie: token);
-            TimeSpan afterSuccess = await TimeAsync(() => host.PostAsync(Refresh));
+            TimeSpan afterSuccess = await RefreshTokenCookieTestApp.TimeAsync(() => host.PostAsync(Refresh));
 
             Assert.AreEqual(HttpStatusCode.Unauthorized, refusedToken.StatusCode);
             Assert.AreEqual(HttpStatusCode.OK, refreshed.StatusCode);
@@ -220,6 +219,65 @@ namespace EasyReasy.Auth.Tests
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
             AssertFreshRefreshCookie(response);
             await AssertBrowserBodyAsync(response);
+        }
+
+        [TestMethod]
+        [DataRow("https://evil.example.com")]
+        [DataRow("https://sub.app.example.com")]
+        [DataRow("http://app.example.com")]
+        [DataRow("null")]
+        [DataRow(null)]
+        public async Task CookieLogin_OriginNotAllowed_Answers403BeforeCheckingTheCredentials(string? origin)
+        {
+            // A cookie set for a page outside the list could never be read back, so its session would end at the
+            // first refresh: the sign-in refuses before a credential is tried, a session started or a hook fired.
+            RecordingAuditLogger auditLogger = new RecordingAuditLogger();
+            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(auditLogger: auditLogger);
+
+            using HttpResponseMessage response = await host.PostAsync(Login, origin: origin, json: RefreshTokenCookieTestApp.LoginBody);
+
+            RefreshTokenCookieProviderSupport.AssertRefusedByTheGate(response);
+            host.AssertNoSessionStarted(auditLogger);
+        }
+
+        [TestMethod]
+        [DataRow("https://evil.example.com")]
+        [DataRow(null)]
+        public async Task ProviderSignIn_MarkedForTheCookieAndOriginNotAllowed_Answers403BeforeTheProviderRuns(string? origin)
+        {
+            RecordingAuditLogger auditLogger = new RecordingAuditLogger();
+            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync(auditLogger: auditLogger);
+
+            using HttpResponseMessage response = await host.PostAsync(RefreshTokenCookieTestApp.ProviderCookiePath, origin: origin);
+
+            RefreshTokenCookieProviderSupport.AssertRefusedByTheGate(response);
+            host.AssertNoSessionStarted(auditLogger);
+        }
+
+        [TestMethod]
+        public async Task ProviderSignIn_NotMarkedForTheCookieAndNoOrigin_StillAnswersWithTheRefreshToken()
+        {
+            // The gate belongs to the cookie transport: a native client's body sign-in sends no Origin.
+            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync();
+
+            using HttpResponseMessage response = await host.PostAsync(RefreshTokenCookieTestApp.ProviderBodyPath, origin: null);
+
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.AreEqual(1, host.Store.Tokens.Count);
+        }
+
+        [TestMethod]
+        [DataRow("https://evil.example.com")]
+        [DataRow(null)]
+        public async Task OwnSignIn_OriginNotAllowed_CanSetRefreshTokenCookieRefusesBeforeTheSessionStarts(string? origin)
+        {
+            await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync();
+
+            using HttpResponseMessage response = await host.PostAsync(RefreshTokenCookieTestApp.OwnSignInPath, origin: origin);
+
+            Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.AreEqual(0, RefreshTokenCookieTestApp.SetCookieHeaders(response).Length);
+            host.AssertNoSessionStarted();
         }
 
         [TestMethod]
@@ -421,24 +479,6 @@ namespace EasyReasy.Auth.Tests
             Assert.IsFalse(string.IsNullOrEmpty(value));
             Assert.AreEqual($"__Secure-refresh_token={value}{RefreshTokenCookieProviderSupport.FreshCookieAttributes}", cookie);
             return value;
-        }
-
-        /// <summary>
-        /// The brute-force delay with no free failures and a one-second step, so one counted failure is told apart
-        /// from none well clear of timer overshoot.
-        /// </summary>
-        private static void SlowAfterOneFailure(ProgressiveDelayOptions options)
-        {
-            options.FreeFailures = 0;
-            options.DelayIncrement = TimeSpan.FromSeconds(1);
-            options.MaxDelay = TimeSpan.FromSeconds(1);
-        }
-
-        private static async Task<TimeSpan> TimeAsync(Func<Task<HttpResponseMessage>> send)
-        {
-            Stopwatch stopwatch = Stopwatch.StartNew();
-            using HttpResponseMessage response = await send();
-            return stopwatch.Elapsed;
         }
 
         /// <summary>

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 
 namespace EasyReasy.Auth.Client.Tests
 {
@@ -105,6 +106,17 @@ namespace EasyReasy.Auth.Client.Tests
         public static HttpResponseMessage CreateStatusResponse(HttpStatusCode statusCode)
         {
             return new HttpResponseMessage(statusCode) { Content = new StringContent(StatusResponseBody) };
+        }
+
+        /// <summary>
+        /// Builds a response with the given status and an <c>application/problem+json</c> body.
+        /// </summary>
+        /// <param name="statusCode">The status.</param>
+        /// <param name="problemJson">The problem details body.</param>
+        /// <returns>The response.</returns>
+        public static HttpResponseMessage CreateProblemResponse(HttpStatusCode statusCode, string problemJson)
+        {
+            return new HttpResponseMessage(statusCode) { Content = new StringContent(problemJson, Encoding.UTF8, "application/problem+json") };
         }
     }
 }

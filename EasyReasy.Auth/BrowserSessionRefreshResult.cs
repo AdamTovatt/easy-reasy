@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 
 namespace EasyReasy.Auth
@@ -13,10 +14,11 @@ namespace EasyReasy.Auth
     /// </remarks>
     public sealed class BrowserSessionRefreshResult
     {
-        private BrowserSessionRefreshResult(BrowserSessionRefreshStatus status, BrowserSessionResponse? session)
+        private BrowserSessionRefreshResult(BrowserSessionRefreshStatus status, BrowserSessionResponse? session, RefreshRefusal? refusal)
         {
             Status = status;
             Session = session;
+            Refusal = refusal;
         }
 
         /// <summary>
@@ -36,8 +38,15 @@ namespace EasyReasy.Auth
         public bool Success => Status == BrowserSessionRefreshStatus.Refreshed;
 
         /// <summary>
+        /// Why the <see cref="IRefreshClaimsResolver"/> denied the refresh, when it said so with
+        /// <see cref="RefreshClaimsDecision.Deny(string)"/>; <c>null</c> for every other outcome.
+        /// </summary>
+        public RefreshRefusal? Refusal { get; }
+
+        /// <summary>
         /// The response for this outcome: <c>200 OK</c> with <see cref="Session"/>, or the status each
-        /// <see cref="BrowserSessionRefreshStatus"/> value names.
+        /// <see cref="BrowserSessionRefreshStatus"/> value names. A refused refresh is answered by
+        /// <see cref="RefreshResult.ToRefusalHttpResult"/>, as the body refresh is.
         /// </summary>
         /// <returns>The result to return from the endpoint.</returns>
         public IResult ToHttpResult()
@@ -47,18 +56,38 @@ namespace EasyReasy.Auth
                 BrowserSessionRefreshStatus.Refreshed => Results.Ok(Session),
                 BrowserSessionRefreshStatus.RequestRefused => Results.StatusCode(StatusCodes.Status403Forbidden),
                 BrowserSessionRefreshStatus.NoSession => Results.BadRequest(),
-                _ => Results.Unauthorized(),
+                BrowserSessionRefreshStatus.RefreshRefused => RefreshResult.RefusalHttpResult(Refusal),
+                _ => throw new UnreachableException($"{Status} is not a {nameof(BrowserSessionRefreshStatus)}."),
             };
         }
 
         internal static BrowserSessionRefreshResult Refreshed(BrowserSessionResponse session)
         {
-            return new BrowserSessionRefreshResult(BrowserSessionRefreshStatus.Refreshed, session);
+            return new BrowserSessionRefreshResult(BrowserSessionRefreshStatus.Refreshed, session, refusal: null);
         }
 
-        internal static BrowserSessionRefreshResult Refused(BrowserSessionRefreshStatus status)
+        /// <summary>
+        /// The outcome of a request that is not a <c>POST</c> from an allowed origin, refused before the service was asked.
+        /// </summary>
+        internal static BrowserSessionRefreshResult RequestRefused()
         {
-            return new BrowserSessionRefreshResult(status, session: null);
+            return new BrowserSessionRefreshResult(BrowserSessionRefreshStatus.RequestRefused, session: null, refusal: null);
+        }
+
+        /// <summary>
+        /// The outcome of a request that carries no cookie, refused before the service was asked.
+        /// </summary>
+        internal static BrowserSessionRefreshResult NoSession()
+        {
+            return new BrowserSessionRefreshResult(BrowserSessionRefreshStatus.NoSession, session: null, refusal: null);
+        }
+
+        /// <summary>
+        /// The outcome of a refresh the service refused, with the resolver's refusal when it gave a reason.
+        /// </summary>
+        internal static BrowserSessionRefreshResult RefreshRefused(RefreshRefusal? refusal)
+        {
+            return new BrowserSessionRefreshResult(BrowserSessionRefreshStatus.RefreshRefused, session: null, refusal);
         }
     }
 }

@@ -209,7 +209,7 @@ namespace EasyReasy.Auth
 
                 if (decision.IsDenied)
                 {
-                    return RefreshResult.Failed(RefreshFailureReason.DeniedByResolver, storedToken.Subject, storedToken.FamilyId);
+                    return RefreshResult.Denied(decision.Refusal, storedToken.Subject, storedToken.FamilyId);
                 }
 
                 claims = decision.Claims;

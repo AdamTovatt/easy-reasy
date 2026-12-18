@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using static EasyReasy.Auth.Client.Tests.ClientTestFactory;
 
 namespace EasyReasy.Auth.Client.Tests
@@ -47,6 +48,48 @@ namespace EasyReasy.Auth.Client.Tests
             // Assert — a log line says which it was, and a refusal names its status.
             Assert.AreNotEqual(missing.Message, refused.Message);
             StringAssert.Contains(refused.Message, "404 NotFound");
+        }
+
+        [TestMethod]
+        public async Task GetAsync_PreAuthorized_RefreshRefusedWithAReason_ThrowsSessionNotRenewableCarryingIt()
+        {
+            // Arrange — the answer an EasyReasy.Auth server gives a refresh its claims resolver denied with a reason.
+            FakeHttpHandler handler = new FakeHttpHandler();
+            handler.EnqueueResponse(CreateProblemResponse(
+                HttpStatusCode.Unauthorized,
+                "{\"type\":\"https://tools.ietf.org/html/rfc9110#section-15.5.2\",\"title\":\"Unauthorized\",\"status\":401,\"reason\":\"session_idle\"}"));
+            using AuthorizedHttpClient client = CreateExpiredPreAuthorizedClient(handler, "refused-refresh");
+
+            // Act
+            SessionNotRenewableException exception = await Assert.ThrowsExceptionAsync<SessionNotRenewableException>(() => client.GetAsync("api/test"));
+
+            // Assert
+            Assert.AreEqual("session_idle", exception.Reason);
+            StringAssert.Contains(exception.Message, "reason session_idle");
+            Assert.AreEqual(HttpStatusCode.Unauthorized, (exception.InnerException as HttpRequestException)?.StatusCode);
+        }
+
+        [TestMethod]
+        [DataRow(HttpStatusCode.Unauthorized, "application/problem+json", "{\"status\":401}", DisplayName = "problem without a reason")]
+        [DataRow(HttpStatusCode.Unauthorized, "application/problem+json", "{\"reason\":\"  \"}", DisplayName = "blank reason")]
+        [DataRow(HttpStatusCode.Unauthorized, "application/problem+json", "{\"reason\":42}", DisplayName = "reason not a string")]
+        [DataRow(HttpStatusCode.Unauthorized, "application/problem+json", "[\"session_idle\"]", DisplayName = "not an object")]
+        [DataRow(HttpStatusCode.Unauthorized, "application/problem+json", "{\"reason\":\"session_idle\"", DisplayName = "cut-off JSON")]
+        [DataRow(HttpStatusCode.Unauthorized, "application/json", "{\"reason\":\"session_idle\"}", DisplayName = "not problem details")]
+        [DataRow(HttpStatusCode.Forbidden, "application/problem+json", "{\"reason\":\"session_idle\"}", DisplayName = "not a 401")]
+        public async Task GetAsync_PreAuthorized_RefreshRefusedWithoutAReadableReason_ThrowsSessionNotRenewableWithoutOne(HttpStatusCode refusal, string mediaType, string body)
+        {
+            // Arrange
+            FakeHttpHandler handler = new FakeHttpHandler();
+            handler.EnqueueResponse(new HttpResponseMessage(refusal) { Content = new StringContent(body, Encoding.UTF8, mediaType) });
+            using AuthorizedHttpClient client = CreateExpiredPreAuthorizedClient(handler, "refused-refresh");
+
+            // Act
+            SessionNotRenewableException exception = await Assert.ThrowsExceptionAsync<SessionNotRenewableException>(() => client.GetAsync("api/test"));
+
+            // Assert — still a spent session, only without a reason.
+            Assert.IsNull(exception.Reason);
+            Assert.AreEqual(refusal, (exception.InnerException as HttpRequestException)?.StatusCode);
         }
 
         [DataTestMethod]
@@ -108,12 +151,19 @@ namespace EasyReasy.Auth.Client.Tests
             SessionNotRenewableException withoutArguments = new SessionNotRenewableException();
             SessionNotRenewableException withMessage = new SessionNotRenewableException("spent");
             SessionNotRenewableException withInner = new SessionNotRenewableException("spent", inner);
+            SessionNotRenewableException withReason = new SessionNotRenewableException("spent", "session_idle", inner);
 
             // Assert
             Assert.IsNull(withoutArguments.InnerException);
             Assert.AreEqual("spent", withMessage.Message);
             Assert.AreEqual("spent", withInner.Message);
             Assert.AreSame(inner, withInner.InnerException);
+            Assert.IsNull(withoutArguments.Reason);
+            Assert.IsNull(withMessage.Reason);
+            Assert.IsNull(withInner.Reason);
+            Assert.AreEqual("spent", withReason.Message);
+            Assert.AreEqual("session_idle", withReason.Reason);
+            Assert.AreSame(inner, withReason.InnerException);
         }
 
         #endregion

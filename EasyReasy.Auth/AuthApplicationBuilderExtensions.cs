@@ -269,6 +269,9 @@ namespace EasyReasy.Auth
         /// <remarks>
         /// When <see cref="EasyReasyAuthOptions.CookieTokenPaths"/> is non-empty, a successful refresh replaces the
         /// access-token cookie and a failed one clears it. The JSON response is unchanged.
+        /// <para>
+        /// A refused refresh is answered by <see cref="RefreshResult.ToRefusalHttpResult"/>.
+        /// </para>
         /// </remarks>
         /// <param name="app">The web application.</param>
         /// <returns>The web application for chaining.</returns>
@@ -293,8 +296,11 @@ namespace EasyReasy.Auth
                     httpContext.ClearAccessTokenCookie();
                 }
 
-                return Results.Unauthorized();
-            }).AllowAnonymous();
+                return result.ToRefusalHttpResult();
+            }).AllowAnonymous()
+                .Produces<AuthResponse>(StatusCodes.Status200OK)
+                .ProducesValidationProblem(StatusCodes.Status400BadRequest)
+                .ProducesProblem(StatusCodes.Status401Unauthorized); // bare, or with the resolver's reason
 
             return app;
         }
@@ -352,16 +358,19 @@ namespace EasyReasy.Auth
         /// <item><description><c>POST {Path}/refresh</c> takes no body: it rotates the token in the cookie through
         /// <see cref="IRefreshTokenService.RefreshAsync"/>, rewrites the cookie and answers with a
         /// <see cref="BrowserSessionResponse"/>; it answers each refusal as <see cref="BrowserSessionRefreshStatus"/>
-        /// describes: 403, 400 without the cookie, or 401.</description></item>
+        /// describes: 403, 400 without the cookie, or 401 through
+        /// <see cref="RefreshResult.ToRefusalHttpResult"/>.</description></item>
         /// <item><description><c>POST {Path}/logout</c> takes no body: it revokes the cookie's family through
         /// <see cref="IRefreshTokenService.LogoutAsync"/>, expires the cookie and always answers 204.</description></item>
         /// </list>
-        /// Refresh and sign-out honour the cookie only on a <c>POST</c> whose <c>Origin</c> is one of
-        /// <see cref="RefreshTokenCookieOptions.AllowedOrigins"/>; another request gets a 403 or 204, changes nothing
-        /// and fires no audit hook. A refresh without the cookie, or refused by the service, expires the cookie. When
-        /// <see cref="EasyReasyAuthOptions.CookieTokenPaths"/> is non-empty, the access-token cookie is set and cleared
-        /// alongside, as on the body routes. The cookie's token rotates and is checked for reuse like any refresh token, so tabs sharing the
-        /// cookie must not refresh at the same time: the second would present a used token and end the session.
+        /// All three honour only a <c>POST</c> whose <c>Origin</c> is one of
+        /// <see cref="RefreshTokenCookieOptions.AllowedOrigins"/>; another request gets a 403 (sign-in and refresh) or
+        /// 204 (sign-out), changes nothing and fires no audit hook. The sign-in refuses it before checking the
+        /// credentials, since a cookie set for another page could never be read back. A refresh without the cookie, or
+        /// refused by the service, expires the cookie. When <see cref="EasyReasyAuthOptions.CookieTokenPaths"/> is
+        /// non-empty, the access-token cookie is set and cleared alongside, as on the body routes. The cookie's token
+        /// rotates and is checked for reuse like any refresh token, so tabs sharing the cookie must not refresh at the
+        /// same time: the second would present a used token and end the session.
         /// </remarks>
         /// <param name="app">The web application.</param>
         /// <param name="allowUsernamePassword">Whether to map the username/password sign-in. Default is true. Without
@@ -408,19 +417,22 @@ namespace EasyReasy.Auth
                 throw new InvalidOperationException(string.Join("\n", errors));
             }
 
-            // One group under the cookie's path, so the routes sit under it, carry the library's tag and keep the
-            // refresh token in the cookie by construction.
+            // One group under the cookie's path, so the routes sit under it and carry the library's tag and the
+            // cookie's own. Only the sign-in starts a session, so only it is marked for the cookie and gated: the
+            // refresh and sign-out read the cookie under the same rule and answer a refused request themselves.
             RouteGroupBuilder session = LibraryRouteMetadata.MapGroup(app, path.Value ?? "")
                 .AllowAnonymous()
-                .WithRefreshTokenCookie();
+                .WithMetadata(RefreshTokenCookieOwnRouteMetadata.Instance);
 
             // A lambda for the display name, as on the body login.
             RouteHandlerBuilder? login = allowUsernamePassword
                 ? session.MapPost("/login", async (LoginAuthRequest request, IAuthRequestValidationService validationService, IJwtTokenService jwtTokenService, HttpContext httpContext) =>
                     await HandleLoginAsync(request, validationService, jwtTokenService, httpContext))
+                    .WithRefreshTokenCookie()
                     .Produces<BrowserSessionResponse>(StatusCodes.Status200OK)
                     .ProducesValidationProblem(StatusCodes.Status400BadRequest)
                     .Produces(StatusCodes.Status401Unauthorized)
+                    .Produces(StatusCodes.Status403Forbidden)
                 : null;
 
             RouteHandlerBuilder refresh = session.MapPost("/refresh", async (IJwtTokenService jwtTokenService, HttpContext httpContext) =>
@@ -431,7 +443,7 @@ namespace EasyReasy.Auth
             })
                 .Produces<BrowserSessionResponse>(StatusCodes.Status200OK)
                 .Produces(StatusCodes.Status400BadRequest)
-                .Produces(StatusCodes.Status401Unauthorized)
+                .ProducesProblem(StatusCodes.Status401Unauthorized) // bare, or with the resolver's reason
                 .Produces(StatusCodes.Status403Forbidden);
 
             RouteHandlerBuilder logout = session.MapPost("/logout", async (HttpContext httpContext) =>

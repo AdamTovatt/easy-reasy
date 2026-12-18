@@ -7,13 +7,14 @@ namespace EasyReasy.Auth
 {
     /// <summary>
     /// The <c>__Secure-refresh_token</c> cookie: keeps a browser session's refresh token where no script can read it,
-    /// scoped to <see cref="RefreshTokenCookieOptions.Path"/>, and hands it out only to a <c>POST</c> from an allowed
-    /// origin.
+    /// scoped to <see cref="RefreshTokenCookieOptions.Path"/>, and read or written only on a <c>POST</c> from an
+    /// allowed origin.
     /// </summary>
     /// <remarks>
-    /// The cross-site request check lives inside <see cref="TryReadToken"/>, so every reader gets it, an application's
-    /// own endpoint included: there is no way to read the token without it. <see cref="AuthServiceCollectionExtensions"/>
-    /// registers one instance, disabled when the option is off.
+    /// The cross-site request check is <see cref="MayServe"/>, which <see cref="TryReadToken"/>, <see cref="Write"/>
+    /// and <see cref="Clear"/> all call, so every reader and writer gets it, an application's own endpoint included: there is no way to read
+    /// or write the token without it. <see cref="AuthServiceCollectionExtensions"/> registers one instance, disabled
+    /// when the option is off.
     /// </remarks>
     internal sealed class RefreshTokenCookie
     {
@@ -95,15 +96,53 @@ namespace EasyReasy.Auth
         internal PathString? Path { get; }
 
         /// <summary>
-        /// Reads the refresh token of a request the cookie may serve: a <c>POST</c> carrying exactly one
-        /// <c>Origin</c> header, naming an allowed origin.
+        /// Whether the cookie may serve <paramref name="request"/>, to be read or written: the option is on, and the
+        /// request is a <c>POST</c> carrying exactly one <c>Origin</c> header, naming an allowed origin. The one home of
+        /// that rule, for the cookie's read and write, the sign-in gate and
+        /// <see cref="RefreshTokenCookieHttpContextExtensions.CanSetRefreshTokenCookie"/>.
         /// </summary>
         /// <remarks>
         /// <c>SameSite=Strict</c> keeps the cookie off requests from other sites, but a same-site page (a sibling
         /// subdomain counts) can still make the browser send it. A browser always sends <c>Origin</c> on a
         /// <c>POST</c>, and a page cannot forge it, so naming the allowed pages here refuses those too. Only
-        /// <c>POST</c>, because a refresh and a sign-out change state, and a <c>GET</c> may carry no <c>Origin</c>.
+        /// <c>POST</c>, because a sign-in, a refresh and a sign-out change state, and a <c>GET</c> may carry no
+        /// <c>Origin</c>. Writing is held to the same rule as reading, since a cookie written for a page outside the
+        /// list could never be read back: its session would die at the first refresh.
         /// </remarks>
+        /// <param name="request">The request to check.</param>
+        internal bool MayServe(HttpRequest request)
+        {
+            if (!IsEnabled || !HttpMethods.IsPost(request.Method))
+            {
+                return false;
+            }
+
+            StringValues origins = request.Headers[HeaderNames.Origin];
+
+            return origins.Count == 1
+                && BrowserOrigin.TryNormalize(origins[0], out string origin)
+                && _allowedOrigins.Contains(origin);
+        }
+
+        /// <summary>
+        /// Throws unless the cookie may serve <paramref name="request"/>, so no path writes it for a request
+        /// <see cref="MayServe"/> refuses, even one whose endpoint was not gated.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">Thrown when <see cref="MayServe"/> refuses the request.</exception>
+        private void ThrowUnlessMayServe(HttpRequest request)
+        {
+            if (!MayServe(request))
+            {
+                throw new InvalidOperationException(
+                    $"The refresh-token cookie is written only on a POST carrying exactly one Origin header that is one of {OptionName}.{nameof(RefreshTokenCookieOptions.AllowedOrigins)}, " +
+                    "since a cookie set for another page could never be read back and its session would end at the first refresh. " +
+                    $"Check {nameof(RefreshTokenCookieHttpContextExtensions.CanSetRefreshTokenCookie)} before starting the session, and refuse the request when it is false.");
+            }
+        }
+
+        /// <summary>
+        /// Reads the refresh token of a request the cookie may serve, as <see cref="MayServe"/> decides.
+        /// </summary>
         /// <param name="request">The request to read.</param>
         /// <param name="token">The token when the request carries the cookie exactly once, otherwise <c>null</c>.</param>
         /// <returns><c>false</c> when the cookie must not serve the request, which then must change nothing.</returns>
@@ -127,16 +166,7 @@ namespace EasyReasy.Auth
                     $"Map the endpoint that refreshes or signs out from the cookie under {OptionName}.{nameof(RefreshTokenCookieOptions.Path)}.");
             }
 
-            if (!HttpMethods.IsPost(request.Method))
-            {
-                return false;
-            }
-
-            StringValues origins = request.Headers[HeaderNames.Origin];
-
-            if (origins.Count != 1
-                || !BrowserOrigin.TryNormalize(origins[0], out string origin)
-                || !_allowedOrigins.Contains(origin))
+            if (!MayServe(request))
             {
                 return false;
             }
@@ -150,17 +180,26 @@ namespace EasyReasy.Auth
         /// Appends the <c>Set-Cookie</c> header carrying <paramref name="refreshToken"/>, living until
         /// <paramref name="expiresAt"/> as measured on <paramref name="timeProvider"/>.
         /// </summary>
-        /// <exception cref="InvalidOperationException">Thrown when the cookie would exceed the size browsers store.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown when the cookie may not serve the request (<see cref="MayServe"/>), or would exceed the size browsers
+        /// store.
+        /// </exception>
         internal void Write(HttpContext context, string refreshToken, DateTimeOffset expiresAt, TimeProvider timeProvider)
         {
+            ThrowUnlessMayServe(context.Request);
             _cookie.Write(context, refreshToken, ScopedSecureCookie.SecondsUntil(expiresAt, timeProvider));
         }
 
         /// <summary>
         /// Appends the <c>Set-Cookie</c> header that expires the cookie at once.
         /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown when the cookie may not serve the request (<see cref="MayServe"/>): another page must not end the
+        /// session either.
+        /// </exception>
         internal void Clear(HttpContext context)
         {
+            ThrowUnlessMayServe(context.Request);
             _cookie.Clear(context);
         }
     }

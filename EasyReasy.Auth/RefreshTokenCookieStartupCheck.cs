@@ -10,8 +10,9 @@ namespace EasyReasy.Auth
     /// <summary>
     /// Checks, when the application starts and every endpoint is mapped, that the endpoints agree with
     /// <see cref="EasyReasyAuthOptions.RefreshTokenCookie"/>: an endpoint marked for the refresh-token cookie needs the
-    /// option and a registered <see cref="IRefreshTokenStore"/>, and no route the library maps, other than the cookie's
-    /// own, may hold, equal or lie inside the cookie's path. Every problem fails the start in one exception.
+    /// option, it and the cookie's own routes (<see cref="RefreshTokenCookieOwnRouteMetadata"/>) need a registered
+    /// <see cref="IRefreshTokenStore"/>, and no route the library maps, other than the cookie's own, may hold, equal or
+    /// lie inside the cookie's path. Every problem fails the start in one exception.
     /// </summary>
     /// <remarks>
     /// Only routes carrying <see cref="LibraryRouteMetadata"/> are compared with the path, since an application's own
@@ -61,20 +62,21 @@ namespace EasyReasy.Auth
         internal static IReadOnlyList<string> FindProblems(IEnumerable<Endpoint> endpoints, RefreshTokenCookie cookie, bool storeRegistered)
         {
             List<string> problems = new List<string>();
-            bool anyMarked = false;
+            bool anyUsesCookie = false;
 
             foreach (RouteEndpoint endpoint in endpoints.OfType<RouteEndpoint>())
             {
                 bool marked = endpoint.Metadata.GetMetadata<RefreshTokenCookieEndpointMetadata>() != null;
+                bool cookieOwnRoute = endpoint.Metadata.GetMetadata<RefreshTokenCookieOwnRouteMetadata>() != null;
                 string route = endpoint.RoutePattern.RawText ?? endpoint.DisplayName ?? "(unnamed)";
-                anyMarked |= marked;
+                anyUsesCookie |= marked || cookieOwnRoute;
 
                 if (marked && !cookie.IsEnabled)
                 {
                     problems.Add($"The endpoint \"{route}\" keeps the refresh token in a cookie, but {RefreshTokenCookie.OptionNotSetProblem}");
                 }
 
-                if (!marked
+                if (!cookieOwnRoute
                     && cookie.Path is PathString cookiePath
                     && endpoint.Metadata.GetMetadata<LibraryRouteMetadata>() != null
                     && TryGetLiteralPath(endpoint.RoutePattern, out PathString routePath)
@@ -86,7 +88,7 @@ namespace EasyReasy.Auth
                 }
             }
 
-            if (anyMarked && !storeRegistered)
+            if (anyUsesCookie && !storeRegistered)
             {
                 problems.Add(
                     $"An endpoint keeps the refresh token in a cookie, which reads the token's expiry from {nameof(IRefreshTokenStore)}, but none is registered. " +

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 
 namespace EasyReasy.Auth.Tests
@@ -21,7 +22,7 @@ namespace EasyReasy.Auth.Tests
         public async Task SetRefreshTokenCookieAsync_Session_WritesEveryAttributeWithPathBaseAndMaxAgeToTheExpiry()
         {
             using ServiceProvider services = BuildServices(storeRegistered: false);
-            DefaultHttpContext context = CreateContext(services, pathBase: "/app");
+            DefaultHttpContext context = CreateRequestContext(services, pathBase: "/app");
 
             await context.SetRefreshTokenCookieAsync(CreateSession("refresh-1", Now.AddHours(2)));
 
@@ -34,7 +35,7 @@ namespace EasyReasy.Auth.Tests
         public async Task SetRefreshTokenCookieAsync_ExpiryAlreadyPassed_MaxAgeIsZero()
         {
             using ServiceProvider services = BuildServices(storeRegistered: false);
-            DefaultHttpContext context = CreateContext(services, pathBase: "");
+            DefaultHttpContext context = CreateRequestContext(services);
 
             await context.SetRefreshTokenCookieAsync(CreateSession("refresh-1", Now.AddSeconds(-30)));
 
@@ -45,7 +46,7 @@ namespace EasyReasy.Auth.Tests
         public async Task SetRefreshTokenCookieAsync_Session_ReturnsTheAccessTokenAndMarksTheRequest()
         {
             using ServiceProvider services = BuildServices(storeRegistered: false);
-            DefaultHttpContext context = CreateContext(services, pathBase: "");
+            DefaultHttpContext context = CreateRequestContext(services);
 
             BrowserSessionResponse body = await context.SetRefreshTokenCookieAsync(CreateSession("refresh-1", Now.AddHours(2)));
 
@@ -68,7 +69,7 @@ namespace EasyReasy.Auth.Tests
                 ExpiresAt = Now.AddMinutes(10).UtcDateTime,
             });
             using ServiceProvider services = BuildServices(storeRegistered: true, store);
-            DefaultHttpContext context = CreateContext(services, pathBase: "");
+            DefaultHttpContext context = CreateRequestContext(services);
             SessionStartResult session = new SessionStartResult { AuthResponse = new AuthResponse("access-1", "x", "refresh-1"), FamilyId = "family-1" };
 
             await context.SetRefreshTokenCookieAsync(session);
@@ -80,7 +81,7 @@ namespace EasyReasy.Auth.Tests
         public async Task SetRefreshTokenCookieAsync_ExpiryNotGivenAndTokenNotStored_ThrowsAndWritesNothing()
         {
             using ServiceProvider services = BuildServices(storeRegistered: true);
-            DefaultHttpContext context = CreateContext(services, pathBase: "");
+            DefaultHttpContext context = CreateRequestContext(services);
             SessionStartResult session = new SessionStartResult { AuthResponse = new AuthResponse("access-1", "x", "refresh-1"), FamilyId = "family-1" };
 
             InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => context.SetRefreshTokenCookieAsync(session));
@@ -93,7 +94,7 @@ namespace EasyReasy.Auth.Tests
         public async Task SetRefreshTokenCookieAsync_ExpiryNotGivenAndNoStoreRegistered_ThrowsNamingTheStoreAndWritesNothing()
         {
             using ServiceProvider services = BuildServices(storeRegistered: false);
-            DefaultHttpContext context = CreateContext(services, pathBase: "");
+            DefaultHttpContext context = CreateRequestContext(services);
             SessionStartResult session = new SessionStartResult { AuthResponse = new AuthResponse("access-1", "x", "refresh-1"), FamilyId = "family-1" };
 
             InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => context.SetRefreshTokenCookieAsync(session));
@@ -106,7 +107,7 @@ namespace EasyReasy.Auth.Tests
         public async Task SetRefreshTokenCookieAsync_RefreshResult_WritesTheNewToken()
         {
             using ServiceProvider services = BuildServices(storeRegistered: false);
-            DefaultHttpContext context = CreateContext(services, pathBase: "");
+            DefaultHttpContext context = CreateRequestContext(services);
             RefreshResult result = RefreshResult.Succeeded(new AuthResponse("access-2", "x", "refresh-2"), "refresh-2", Now.AddHours(1).UtcDateTime);
 
             BrowserSessionResponse body = await context.SetRefreshTokenCookieAsync(result);
@@ -119,7 +120,7 @@ namespace EasyReasy.Auth.Tests
         public async Task SetRefreshTokenCookieAsync_FailedRefreshResult_ThrowsArgumentException()
         {
             using ServiceProvider services = BuildServices(storeRegistered: false);
-            DefaultHttpContext context = CreateContext(services, pathBase: "");
+            DefaultHttpContext context = CreateRequestContext(services);
 
             await Assert.ThrowsExceptionAsync<ArgumentException>(() => context.SetRefreshTokenCookieAsync(RefreshResult.Failed(RefreshFailureReason.TokenNotFound)));
             Assert.AreEqual(0, SetCookieHeaders(context).Length);
@@ -129,7 +130,7 @@ namespace EasyReasy.Auth.Tests
         public async Task SetRefreshTokenCookieAsync_OptionUnset_ThrowsNamingTheHelperAndTheOption()
         {
             using ServiceProvider services = BuildServicesWithoutTheOption();
-            DefaultHttpContext context = CreateContext(services, pathBase: "");
+            DefaultHttpContext context = CreateRequestContext(services);
 
             InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(
                 () => context.SetRefreshTokenCookieAsync(CreateSession("refresh-1", Now.AddHours(1))));
@@ -142,7 +143,7 @@ namespace EasyReasy.Auth.Tests
         public async Task RefreshWithRefreshTokenCookieAsync_OptionUnset_ThrowsNamingTheHelperAndTheOption()
         {
             using ServiceProvider services = BuildServicesWithoutTheOption();
-            DefaultHttpContext context = CreateContext(services, pathBase: "");
+            DefaultHttpContext context = CreateRequestContext(services);
 
             InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(
                 () => context.RefreshWithRefreshTokenCookieAsync(services.GetRequiredService<IJwtTokenService>()));
@@ -155,7 +156,7 @@ namespace EasyReasy.Auth.Tests
         public async Task LogoutWithRefreshTokenCookieAsync_OptionUnset_ThrowsNamingTheHelperAndTheOption()
         {
             using ServiceProvider services = BuildServicesWithoutTheOption();
-            DefaultHttpContext context = CreateContext(services, pathBase: "");
+            DefaultHttpContext context = CreateRequestContext(services);
 
             InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(
                 () => context.LogoutWithRefreshTokenCookieAsync());
@@ -169,7 +170,7 @@ namespace EasyReasy.Auth.Tests
         {
             using ServiceProvider services = BuildServicesWithoutTheOption();
 
-            Assert.IsFalse(CreateContext(services, pathBase: "").IsRefreshTokenCookieEnabled());
+            Assert.IsFalse(CreateRequestContext(services).IsRefreshTokenCookieEnabled());
             Assert.IsFalse(new DefaultHttpContext().IsRefreshTokenCookieEnabled());
         }
 
@@ -178,7 +179,123 @@ namespace EasyReasy.Auth.Tests
         {
             using ServiceProvider services = BuildServices(storeRegistered: false);
 
-            Assert.IsTrue(CreateContext(services, pathBase: "").IsRefreshTokenCookieEnabled());
+            Assert.IsTrue(CreateRequestContext(services).IsRefreshTokenCookieEnabled());
+        }
+
+        [TestMethod]
+        public void CanSetRefreshTokenCookie_OptionUnset_ReturnsFalse()
+        {
+            using ServiceProvider services = BuildServicesWithoutTheOption();
+
+            Assert.IsFalse(CreateRequestContext(services).CanSetRefreshTokenCookie());
+        }
+
+        [TestMethod]
+        public void CanSetRefreshTokenCookie_NoServices_ReturnsFalse()
+        {
+            DefaultHttpContext context = CreateRequestContext();
+
+            Assert.IsFalse(context.CanSetRefreshTokenCookie());
+        }
+
+        [TestMethod]
+        public void CanSetRefreshTokenCookie_PostFromAnAllowedOrigin_ReturnsTrue()
+        {
+            using ServiceProvider services = BuildServices(storeRegistered: false);
+
+            Assert.IsTrue(CreateRequestContext(services).CanSetRefreshTokenCookie());
+        }
+
+        [TestMethod]
+        [DataRow("POST", null)]
+        [DataRow("POST", "null")]
+        [DataRow("POST", "https://evil.example.com")]
+        [DataRow("POST", "https://sub.app.example.com")]
+        [DataRow("POST", "http://app.example.com")]
+        [DataRow("GET", AllowedOrigin)]
+        public void CanSetRefreshTokenCookie_NotAPostFromAnAllowedOrigin_ReturnsFalse(string method, string? origin)
+        {
+            using ServiceProvider services = BuildServices(storeRegistered: false);
+            DefaultHttpContext context = CreateRequestContext(services, method, origin);
+
+            Assert.IsFalse(context.CanSetRefreshTokenCookie());
+        }
+
+        [TestMethod]
+        public void CanSetRefreshTokenCookie_TwoOriginHeaders_ReturnsFalse()
+        {
+            using ServiceProvider services = BuildServices(storeRegistered: false);
+            DefaultHttpContext context = CreateRequestContext(services);
+            context.Request.Headers.Origin = new StringValues([AllowedOrigin, AllowedOrigin]);
+
+            Assert.IsFalse(context.CanSetRefreshTokenCookie());
+        }
+
+        [TestMethod]
+        [DataRow("POST", null)]
+        [DataRow("POST", "https://evil.example.com")]
+        [DataRow("GET", AllowedOrigin)]
+        public async Task SetRefreshTokenCookieAsync_SessionOnARequestTheCookieMayNotServe_ThrowsNamingTheCheckAndWritesNothing(string method, string? origin)
+        {
+            using ServiceProvider services = BuildServices(storeRegistered: false);
+            DefaultHttpContext context = CreateRequestContext(services, method, origin);
+
+            InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(
+                () => context.SetRefreshTokenCookieAsync(CreateSession("refresh-1", Now.AddHours(1))));
+
+            StringAssert.Contains(exception.Message, nameof(RefreshTokenCookieOptions.AllowedOrigins));
+            StringAssert.Contains(exception.Message, nameof(RefreshTokenCookieHttpContextExtensions.CanSetRefreshTokenCookie));
+            Assert.AreEqual(0, SetCookieHeaders(context).Length);
+            Assert.IsFalse(context.HasAuthenticationSucceeded());
+        }
+
+        [TestMethod]
+        public async Task SetRefreshTokenCookieAsync_SessionWithoutARefreshTokenOnARequestTheCookieMayNotServe_ThrowsAndWritesNothing()
+        {
+            // A session without a refresh token would otherwise only expire the cookie, and set the access-token
+            // cookie, for a page the cookie never serves.
+            using ServiceProvider services = BuildServices(storeRegistered: false, cookieTokenPaths: ["/files"]);
+            DefaultHttpContext context = CreateRequestContext(services, origin: "https://evil.example.com");
+            SessionStartResult session = new SessionStartResult { AuthResponse = new AuthResponse("access-1", "x"), FamilyId = "family-1" };
+
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => context.SetRefreshTokenCookieAsync(session));
+
+            Assert.AreEqual(0, SetCookieHeaders(context).Length);
+        }
+
+        [TestMethod]
+        public async Task SetRefreshTokenCookieAsync_RefreshResultOnARequestTheCookieMayNotServe_ThrowsAndWritesNothing()
+        {
+            using ServiceProvider services = BuildServices(storeRegistered: false);
+            DefaultHttpContext context = CreateRequestContext(services, origin: "https://evil.example.com");
+            RefreshResult result = RefreshResult.Succeeded(new AuthResponse("access-2", "x", "refresh-2"), "refresh-2", Now.AddHours(1).UtcDateTime);
+
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => context.SetRefreshTokenCookieAsync(result));
+
+            Assert.AreEqual(0, SetCookieHeaders(context).Length);
+        }
+
+        [TestMethod]
+        public void Write_RequestTheCookieMayNotServe_ThrowsAndWritesNothing()
+        {
+            // The check lives in the cookie's own write, so no caller can set the cookie for such a request.
+            DefaultHttpContext context = CreateRequestContext(origin: "https://evil.example.com");
+
+            Assert.ThrowsException<InvalidOperationException>(
+                () => CreateCookie().Write(context, "refresh-1", Now.AddHours(1), new FakeTimeProvider(Now)));
+
+            Assert.AreEqual(0, SetCookieHeaders(context).Length);
+        }
+
+        [TestMethod]
+        public void Clear_RequestTheCookieMayNotServe_ThrowsAndWritesNothing()
+        {
+            // Expiring the cookie for such a request would let another page end the session.
+            DefaultHttpContext context = CreateRequestContext(origin: "https://evil.example.com");
+
+            Assert.ThrowsException<InvalidOperationException>(() => CreateCookie().Clear(context));
+
+            Assert.AreEqual(0, SetCookieHeaders(context).Length);
         }
 
         [TestMethod]
@@ -214,7 +331,7 @@ namespace EasyReasy.Auth.Tests
         {
             // Writing is not reading: a sign-in may sit anywhere, since the cookie's Path attribute scopes it.
             using ServiceProvider services = BuildServices(storeRegistered: false);
-            DefaultHttpContext context = CreateContext(services, pathBase: "");
+            DefaultHttpContext context = CreateRequestContext(services);
             context.Request.Path = "/own/sign-in";
 
             await context.SetRefreshTokenCookieAsync(CreateSession("refresh-1", Now.AddHours(1)));
@@ -223,10 +340,9 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public void Clear_Always_ExpiresTheCookieOnItsPath()
+        public void Clear_PostFromAnAllowedOrigin_ExpiresTheCookieOnItsPath()
         {
-            DefaultHttpContext context = new DefaultHttpContext();
-            context.Request.PathBase = "/app";
+            DefaultHttpContext context = CreateRequestContext(pathBase: "/app");
 
             CreateCookie().Clear(context);
 
@@ -313,7 +429,7 @@ namespace EasyReasy.Auth.Tests
         public void TryReadToken_TwoOriginHeaders_Refuses()
         {
             HttpRequest request = CreateRequest("POST", SessionPath, origin: null, "__Secure-refresh_token=refresh-1");
-            request.Headers.Origin = new Microsoft.Extensions.Primitives.StringValues([AllowedOrigin, AllowedOrigin]);
+            request.Headers.Origin = new StringValues([AllowedOrigin, AllowedOrigin]);
 
             Assert.IsFalse(CreateCookie().TryReadToken(request, out string? token));
             Assert.IsNull(token);
@@ -396,12 +512,15 @@ namespace EasyReasy.Auth.Tests
             };
         }
 
-        private static ServiceProvider BuildServices(bool storeRegistered, FakeRefreshTokenStore? store = null)
+        private static ServiceProvider BuildServices(bool storeRegistered, FakeRefreshTokenStore? store = null, IReadOnlyList<string>? cookieTokenPaths = null)
         {
             ServiceCollection services = new ServiceCollection();
             services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
             services.AddEasyReasyAuth(Secret, options =>
-                options.RefreshTokenCookie = new RefreshTokenCookieOptions { Path = SessionPath, AllowedOrigins = [AllowedOrigin] });
+            {
+                options.CookieTokenPaths = cookieTokenPaths ?? [];
+                options.RefreshTokenCookie = new RefreshTokenCookieOptions { Path = SessionPath, AllowedOrigins = [AllowedOrigin] };
+            });
 
             if (storeRegistered)
             {
@@ -423,18 +542,36 @@ namespace EasyReasy.Auth.Tests
         /// </summary>
         private static DefaultHttpContext CreateTrustedRequestContext(IServiceProvider services, string path)
         {
-            DefaultHttpContext context = CreateContext(services, pathBase: "");
-            context.Request.Method = "POST";
+            DefaultHttpContext context = CreateRequestContext(services);
             context.Request.Path = path;
-            context.Request.Headers.Origin = AllowedOrigin;
             context.Request.Headers.Cookie = "__Secure-refresh_token=refresh-1";
             return context;
         }
 
-        private static DefaultHttpContext CreateContext(IServiceProvider services, string pathBase)
+        /// <summary>
+        /// A request with <paramref name="method"/> and, unless it is <c>null</c>, <paramref name="origin"/>: by default
+        /// a <c>POST</c> from the allowed origin, which the cookie may serve.
+        /// </summary>
+        private static DefaultHttpContext CreateRequestContext(
+            IServiceProvider? services = null,
+            string method = "POST",
+            string? origin = AllowedOrigin,
+            string pathBase = "")
         {
-            DefaultHttpContext context = new DefaultHttpContext { RequestServices = services };
+            DefaultHttpContext context = new DefaultHttpContext();
+            if (services != null)
+            {
+                context.RequestServices = services;
+            }
+
             context.Request.PathBase = pathBase;
+            context.Request.Method = method;
+
+            if (origin != null)
+            {
+                context.Request.Headers.Origin = origin;
+            }
+
             return context;
         }
 

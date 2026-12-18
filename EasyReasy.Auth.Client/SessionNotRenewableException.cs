@@ -44,5 +44,26 @@ namespace EasyReasy.Auth.Client
             : base(message, innerException)
         {
         }
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="SessionNotRenewableException"/> class with a message, why the
+        /// server refused the refresh token, and the failure that caused it.
+        /// </summary>
+        /// <param name="message">A description of why the session cannot be renewed.</param>
+        /// <param name="reason">The code the server gave for refusing the refresh token, or <c>null</c> when it gave none.</param>
+        /// <param name="innerException">The failure that caused this one, or <c>null</c> when there was none.</param>
+        public SessionNotRenewableException(string message, string? reason, Exception? innerException)
+            : base(message, innerException)
+        {
+            Reason = reason;
+        }
+
+        /// <summary>
+        /// The code the server gave for refusing the refresh token, such as <c>session_idle</c>, or <c>null</c> when it
+        /// gave none. An EasyReasy.Auth server gives one when its refresh claims resolver denied the refresh with a
+        /// reason, as the <c>reason</c> member of a <c>401</c> <c>application/problem+json</c> body; every other
+        /// refusal, and a client that had no refresh token, leaves it <c>null</c>.
+        /// </summary>
+        public string? Reason { get; }
     }
 }

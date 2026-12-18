@@ -227,7 +227,7 @@ namespace EasyReasy.Auth
             {
                 return await RefuseAsync(
                     httpContext,
-                    OAuthTokenResult.Failed(ToTokenFailureReason(result.FailureReason.Value), OAuthGrantType.RefreshToken, clientId, grantId, result.Subject, result.FamilyId),
+                    OAuthTokenResult.RefreshRefused(result, clientId, grantId),
                     new OAuthError(OAuthError.InvalidGrant, "The refresh token is invalid."));
             }
 
@@ -253,20 +253,6 @@ namespace EasyReasy.Auth
                 RefreshToken = authResponse.RefreshToken ?? throw new InvalidOperationException("The refresh token service issued no refresh token."),
             };
             return Results.Json(body, OAuthJson.Options);
-        }
-
-        private static OAuthTokenFailureReason ToTokenFailureReason(RefreshFailureReason reason)
-        {
-            return reason switch
-            {
-                RefreshFailureReason.TokenNotFound => OAuthTokenFailureReason.RefreshTokenNotFound,
-                RefreshFailureReason.TokenExpired => OAuthTokenFailureReason.RefreshTokenExpired,
-                RefreshFailureReason.TokenInvalidated => OAuthTokenFailureReason.RefreshTokenInvalidated,
-                RefreshFailureReason.TheftDetected => OAuthTokenFailureReason.RefreshTokenReused,
-                RefreshFailureReason.DeniedByResolver => OAuthTokenFailureReason.DeniedByHandler,
-                RefreshFailureReason.ResolverError => OAuthTokenFailureReason.HandlerError,
-                _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "Not a refresh failure the token endpoint expects."),
-            };
         }
 
         private async Task<IResult> RefuseAsync(HttpContext httpContext, OAuthTokenResult refusal, OAuthError error)

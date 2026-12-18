@@ -13,8 +13,8 @@
     <PackageIcon>BaseIcon.png</PackageIcon>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <RepositoryUrl>https://github.com/AdamTovatt/easy-reasy</RepositoryUrl>
-    <VersionPrefix>2.1.0</VersionPrefix>
-    <PackageReleaseNotes>A request passed to SendAsync and answered 401 is now sent again after renewal: SendAsync used to resend the same HttpRequestMessage, which .NET refuses, so the retry always threw InvalidOperationException. The retry now sends a copy carrying the headers and options the caller set and the same content object, which is not buffered; a StreamContent over a seekable stream is rewound to where it started, and one over a stream that cannot seek makes the retry throw HttpRequestException, with the consumed stream's InvalidOperationException as InnerException, instead of sending an empty body. The first 401 response is disposed, a 401 after renewal is returned, and GetAsync and PostAsync send through SendAsync with the HttpClient's default HTTP version. Adds AuthorizedHttpClient.IsRefusalStatus, the public refusal rule the client judges sign-in and refresh answers by, and makes HttpStatusText public, the way the client's messages word a status. See https://github.com/AdamTovatt/easy-reasy/blob/auth-client-v$(VersionPrefix)/EasyReasy.Auth.Client/README.md#from-200</PackageReleaseNotes>
+    <VersionPrefix>2.2.0</VersionPrefix>
+    <PackageReleaseNotes>Adds SessionNotRenewableException.Reason: when the server refuses the refresh token with a 401 application/problem+json body whose reason member is a code, as an EasyReasy.Auth server does for a refresh its claims resolver denied with a reason (such as session_idle), the exception carries that code and its message names it. Every other refusal, and a client with no refresh token, leaves it null. Nothing else changes. See https://github.com/AdamTovatt/easy-reasy/blob/auth-client-v$(VersionPrefix)/EasyReasy.Auth.Client/README.md#from-210</PackageReleaseNotes>
     <IncludeSymbols>True</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <GenerateDocumentationFile>True</GenerateDocumentationFile>

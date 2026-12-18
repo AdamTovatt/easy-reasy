@@ -212,6 +212,18 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
+        public async Task Start_CookieEndpointsWithoutSignInOrStore_FailsNamingTheStore()
+        {
+            // Without the sign-in no route is marked for the cookie, yet the refresh may read the expiry from the store.
+            await using WebApplication app = Build("/api/auth/session", storeRegistered: false);
+            app.AddRefreshTokenCookieEndpoints(allowUsernamePassword: false);
+
+            InvalidOperationException exception = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => app.StartAsync());
+
+            StringAssert.Contains(exception.Message, nameof(IRefreshTokenStore));
+        }
+
+        [TestMethod]
         public async Task AddRefreshTokenCookieEndpoints_WithoutSignIn_NeedsNoValidationService()
         {
             WebApplicationBuilder builder = CreateBuilder("/api/auth/session");

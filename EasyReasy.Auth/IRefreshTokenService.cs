@@ -85,7 +85,9 @@ namespace EasyReasy.Auth
         /// When an <see cref="IRefreshClaimsResolver"/> is registered, the implementation
         /// invokes it before the atomic consume to either re-evaluate the claims and roles
         /// that ride onto the new tokens (replacing what was stored at login time) or deny
-        /// the refresh outright with <see cref="RefreshFailureReason.DeniedByResolver"/>.
+        /// the refresh outright with <see cref="RefreshFailureReason.DeniedByResolver"/>. An implementation of its own
+        /// returns a denial as <see cref="RefreshResult.Denied"/> with the decision's
+        /// <see cref="RefreshClaimsDecision.Refusal"/>, so the reason reaches <see cref="RefreshResult.Refusal"/>.
         /// </remarks>
         /// <param name="refreshToken">The raw refresh token from the client.</param>
         /// <param name="jwtTokenService">The JWT token service used to create the new access token.</param>
