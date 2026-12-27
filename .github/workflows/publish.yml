@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - '*-v*'
+      # The npm package's, which publish-npm.yml publishes.
+      - '!plugin-build-v*'
 
 jobs:
   publish:

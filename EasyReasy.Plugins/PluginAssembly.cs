@@ -3,9 +3,10 @@ using System.Reflection;
 namespace EasyReasy.Plugins
 {
     /// <summary>A plugin's server assembly, loaded in a context of its own.</summary>
+    /// <param name="Context">The context.</param>
     /// <param name="Assembly">The assembly.</param>
     /// <param name="Entry">Its one class implementing the host's entry interface.</param>
-    internal sealed record PluginAssembly(Assembly Assembly, Type Entry)
+    internal sealed record PluginAssembly(PluginLoadContext Context, Assembly Assembly, Type Entry)
     {
         /// <summary>Loads the assembly at <paramref name="path"/>, running none of it.</summary>
         /// <param name="pluginId">The plugin it is of.</param>
@@ -24,7 +25,7 @@ namespace EasyReasy.Plugins
                 .ToList();
 
             return entries.Count == 1
-                ? new PluginAssembly(assembly, entries[0])
+                ? new PluginAssembly(context, assembly, entries[0])
                 : throw new PluginRefusedException($"Its server assembly must hold one public class implementing {contract.Name}; it holds {entries.Count}.");
         }
 

@@ -1,12 +1,14 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EasyReasy.Plugins
 {
     /// <summary>
     /// What one host's plugins are, and what it does with them. A <see cref="PluginLoader{TPlugin, TSection, TRegistrations}"/>
-    /// loads plugins by it. Whatever <see cref="ReadSection"/>, <see cref="Register"/> or <see cref="Prepare"/> throws skips
-    /// the plugin it was called for, with the message as part of the reason, and leaves nothing of it behind.
+    /// loads plugins by it. Whatever <see cref="ReadSection"/>, <see cref="Register"/>, <see cref="AccessTo"/> or
+    /// <see cref="Prepare"/> throws as a plugin is loaded skips the plugin it was called for, with the message as part of the
+    /// reason, and leaves nothing of it behind.
     /// </summary>
     /// <typeparam name="TPlugin">The entry interface of the host's contract, which a plugin's server assembly has one public class implementing.</typeparam>
     /// <typeparam name="TSection">The host's own part of <c>plugin.json</c>.</typeparam>
@@ -23,11 +25,35 @@ namespace EasyReasy.Plugins
         public abstract string FolderSetting { get; }
 
         /// <summary>
-        /// The simple names of the assemblies every plugin gets from the host, whatever copy it brings: the framework's
-        /// (<see cref="FrameworkAssemblies.NamesIn"/>), and any other whose types the contract exposes. The assembly of
-        /// <typeparamref name="TPlugin"/> is always one. A plugin built against a later version of one than the host has is refused.
+        /// The simple names of the framework's assemblies, which every plugin gets from the host, whatever copy it brings:
+        /// those embedded in the assembly of the host's own class. Overridden when another project references this package,
+        /// with <see cref="FrameworkAssemblies.NamesIn"/> of that one's.
         /// </summary>
-        public abstract IEnumerable<string> SharedAssemblies { get; }
+        public virtual IEnumerable<string> FrameworkAssemblyNames => FrameworkAssemblies.NamesIn(GetType().Assembly);
+
+        /// <summary>
+        /// The simple names of the assemblies that every plugin gets from the host beside the framework's and that of
+        /// <typeparamref name="TPlugin"/>: any other whose types the contract exposes. A plugin built against a later version
+        /// of a shared assembly than the host has is refused.
+        /// </summary>
+        public virtual IEnumerable<string> SharedAssemblies => [];
+
+        /// <summary>
+        /// Who may call an action of a plugin's controllers. A policy guards it whatever it declares, <c>[AllowAnonymous]</c>
+        /// included; roles, schemes and named policies of an <c>[Authorize]</c> of its own hold too, but a plain one asks for
+        /// this policy rather than the host's default. Null leaves the action as it is written: open to anyone, unless it or
+        /// the host's fallback policy says otherwise.
+        /// <para>
+        /// It is asked as a plugin is loaded and again whenever the server builds its endpoints, so it must have no effects and
+        /// always give the same answer. What it throws once the plugin is loaded fails the server, not the plugin.
+        /// </para>
+        /// <para>It is not asked about the plugin's web UI files, which anyone may read.</para>
+        /// </summary>
+        /// <param name="attributes">
+        /// The attributes on the action's controller and on the action, in that order. The contract may have one of its own, such
+        /// as one that opens an action to anyone.
+        /// </param>
+        public abstract AuthorizationPolicy? AccessTo(IReadOnlyList<Attribute> attributes);
 
         /// <summary>
         /// Reads the host's own part of <c>plugin.json</c>. A <see cref="PluginRefusedException"/> refuses the plugin with

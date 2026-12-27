@@ -109,6 +109,18 @@ namespace EasyReasy.Plugins.Tests
         }
 
         [TestMethod]
+        public void LoadAll_AssemblyTheHostSharesToo_IsTheHostsWhateverThePluginBrings()
+        {
+            _folders.AddSample("sample");
+            SampleHost host = new SampleHost { Shared = ["EasyReasy.EnvironmentVariables"] };
+
+            new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(host).LoadAll(_folders.Root, _mvc, _logger);
+
+            string hostsVersion = typeof(VariableName).Assembly.GetName().Version!.ToString();
+            Assert.AreEqual($"PluginGreeting {{ OwnPackageVersion = {hostsVersion} }}", Greeting().ImplementationInstance!.ToString());
+        }
+
+        [TestMethod]
         public void LoadAll_PluginBringingSharedAssemblies_StillGetsTheHosts()
         {
             // Without its deps.json every library in its folder is one it could load.
@@ -157,7 +169,6 @@ namespace EasyReasy.Plugins.Tests
 
             _mvc.Services.AddHttpClient("the host's, after the plugins'");
             Assert.AreEqual(1, _mvc.Services.Count(descriptor => descriptor.ServiceType == typeof(IHttpClientFactory)));
-            Assert.AreEqual(1, _mvc.Services.Count(descriptor => descriptor.ImplementationType == typeof(PluginRouteProvider)));
         }
 
         [TestMethod]
@@ -342,11 +353,55 @@ namespace EasyReasy.Plugins.Tests
         [TestMethod]
         public void LoadAll_HostServiceWhoseDependencyIsRegisteredLater_IsNotThePluginsFailure()
         {
-            // As one that uses the catalog is, which is registered once LoadAll has answered it.
-            _mvc.Services.AddSingleton<UsesTheCatalog>();
+            _mvc.Services.AddSingleton<UsesALateService>();
             _folders.AddSample("sample");
 
             Assert.AreEqual("sample", LoadAll().Loaded.Single().Manifest.Id);
+        }
+
+        [TestMethod]
+        public void LoadAll_PluginServiceMadeFromOneThatUsesTheCatalog_IsLoadedAndGetsTheCatalog()
+        {
+            AddServiceUsingTheCatalog();
+
+            PluginCatalog<string, IReadOnlyList<string>> catalog = LoadAll();
+
+            Assert.AreEqual("sample", catalog.Loaded.Single().Manifest.Id);
+            using ServiceProvider provider = _mvc.Services.BuildServiceProvider();
+            Assert.AreSame(catalog, provider.GetRequiredService<UsesTheCatalog>().Catalog);
+        }
+
+        [TestMethod]
+        public void Check_PluginServiceMadeFromOneThatUsesTheCatalog_LoadsItAndRegistersNothing()
+        {
+            string folder = AddServiceUsingTheCatalog();
+            ServiceDescriptor[] before = _mvc.Services.ToArray();
+
+            new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(_host).Check(folder, _mvc);
+
+            CollectionAssert.AreEqual(before, _mvc.Services.ToArray());
+        }
+
+        [TestMethod]
+        public void LoadAll_CatalogAskedForWhilePluginsLoad_IsRefusedWithTheReason()
+        {
+            _host.OnPrepare = plugin =>
+            {
+                using ServiceProvider provider = _mvc.Services.BuildServiceProvider();
+                _ = provider.GetRequiredService<PluginCatalog<string, IReadOnlyList<string>>>();
+            };
+            _folders.AddSample("sample");
+
+            Assert.AreEqual("It could not be prepared: The catalog of plugins is made once they are loaded.", LoadAll().Skipped.Single().Reason);
+        }
+
+        [TestMethod]
+        public void LoadAll_AccessToThrows_SkipsThatPluginAloneWithTheReason()
+        {
+            _host.OnAccessTo = attributes => attributes.OfType<OpenToAnyoneAttribute>().Any() ? throw new DatabaseLockedException() : null;
+            _folders.AddSample("sample");
+
+            AssertSkippedAlone("Its controllers could not be built: The database is locked.");
         }
 
         [TestMethod]
@@ -512,6 +567,14 @@ namespace EasyReasy.Plugins.Tests
             return Assert.ThrowsException<PluginRefusedException>(() => Loader().RegisterOnly(folder, _mvc.Services)).Message;
         }
 
+        /// <summary>Has the sample plugin's own registration depend on a service of the host's made from the catalog. Answers its folder.</summary>
+        private string AddServiceUsingTheCatalog()
+        {
+            _mvc.Services.AddSingleton<UsesTheCatalog>();
+            _host.OnServices = services => services.AddSingleton<UsesTheHostsService>();
+            return _folders.AddSample("sample");
+        }
+
         private string AddUi()
         {
             string folder = _folders.Add("markdown", PluginFolders.Manifest("markdown"));
@@ -547,7 +610,7 @@ namespace EasyReasy.Plugins.Tests
         }
 
         /// <summary>
-        /// Asserts that the one plugin there is skipped for a reason starting so and leaves the host as it was, and that a
+        /// Asserts that the one plugin there is skipped for a reason starting so and leaves the host as it was but for the catalog, and that a
         /// plugin after it, by id, loads.
         /// </summary>
         private void AssertSkippedAlone(string reason)
@@ -561,13 +624,27 @@ namespace EasyReasy.Plugins.Tests
             StringAssert.StartsWith(catalog.Skipped.Single().Reason, reason);
             Assert.IsNotNull(catalog.Skipped.Single().Id);
             Assert.AreEqual("z-after", catalog.Loaded.Single().Manifest.Id);
-            CollectionAssert.AreEqual(services, _mvc.Services.ToArray());
+            CollectionAssert.AreEqual(services, _mvc.Services.Where(service => service.ServiceType != catalog.GetType()).ToArray());
             CollectionAssert.AreEqual(parts, _mvc.PartManager.ApplicationParts.ToArray());
         }
 
         private sealed class UsesTheCatalog(PluginCatalog<string, IReadOnlyList<string>> catalog)
         {
             public PluginCatalog<string, IReadOnlyList<string>> Catalog { get; } = catalog;
+        }
+
+        private sealed class UsesTheHostsService(UsesTheCatalog service)
+        {
+            public UsesTheCatalog Service { get; } = service;
+        }
+
+        private sealed class UsesALateService(UsesALateService.ILate late)
+        {
+            public ILate Late { get; } = late;
+
+            public interface ILate
+            {
+            }
         }
 
         private sealed class DatabaseLockedException() : DbException("The database is locked.");

@@ -1,0 +1,55 @@
+name: Publish npm
+
+# The package in EasyReasy.Plugins.Build, on a tag such as plugin-build-v1.0.0. publish.yml leaves these tags out.
+on:
+  push:
+    tags:
+      - 'plugin-build-v*'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    # id-token: write lets npm exchange GitHub's OIDC token for a short-lived one through the package's trusted publisher,
+    # which names this file, so no token is stored.
+    permissions:
+      contents: read
+      id-token: write
+
+    defaults:
+      run:
+        working-directory: EasyReasy.Plugins.Build
+
+    steps:
+    - uses: actions/checkout@v6
+    - name: Setup Node
+      uses: actions/setup-node@v6
+      with:
+        node-version: 24
+        registry-url: https://registry.npmjs.org
+        # Nothing another run left behind goes into a release.
+        package-manager-cache: false
+
+    - name: Verify tag version matches package.json
+      run: |
+        VERSION="${GITHUB_REF_NAME#plugin-build-v}"
+        PACKAGE_VERSION=$(node -p "require('./package.json').version")
+        if [ "$PACKAGE_VERSION" != "$VERSION" ]; then
+          echo "::error::Tag version ${VERSION} does not match package.json's version ${PACKAGE_VERSION}. Bump package.json or fix the tag."
+          exit 1
+        fi
+        # npm asks for a tag for a prerelease, which would otherwise become what a plain install gets.
+        case "$VERSION" in
+          *-*) echo "DIST_TAG=next" >> "$GITHUB_ENV" ;;
+          *)   echo "DIST_TAG=latest" >> "$GITHUB_ENV" ;;
+        esac
+
+    - name: Install dependencies
+      run: npm ci
+
+    - name: Test
+      run: npm test
+
+    # Compiles the package first, through its prepack script.
+    - name: Publish to npm
+      run: npm publish --tag "$DIST_TAG"

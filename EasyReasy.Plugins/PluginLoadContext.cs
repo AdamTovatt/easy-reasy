@@ -11,23 +11,19 @@ namespace EasyReasy.Plugins
     /// </summary>
     internal sealed class PluginLoadContext : AssemblyLoadContext
     {
-        private readonly string _pluginId;
         private readonly SharedAssemblyNames _shared;
         private readonly AssemblyDependencyResolver _resolver;
 
         public PluginLoadContext(string pluginId, string assemblyPath, SharedAssemblyNames shared)
             : base($"plugin {pluginId}")
         {
-            _pluginId = pluginId;
+            PluginId = pluginId;
             _shared = shared;
             _resolver = new AssemblyDependencyResolver(assemblyPath);
         }
 
-        /// <summary>The id of the plugin that loaded <paramref name="assembly"/>; null for one of the host's.</summary>
-        public static string? PluginIdOf(Assembly assembly)
-        {
-            return (GetLoadContext(assembly) as PluginLoadContext)?._pluginId;
-        }
+        /// <summary>The id of the plugin whose assemblies these are.</summary>
+        public string PluginId { get; }
 
         /// <summary>
         /// What of the shared assemblies the assembly at <paramref name="path"/> references, and what the plugin's own

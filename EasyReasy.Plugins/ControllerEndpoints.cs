@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.Loader;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Abstractions;
@@ -16,22 +17,23 @@ namespace EasyReasy.Plugins
         private static readonly Type[] _optionsSetups = [typeof(IConfigureOptions<>), typeof(IPostConfigureOptions<>), typeof(IValidateOptions<>)];
 
         /// <summary>
-        /// Routes one request among the endpoints of the controllers of the plugin <paramref name="pluginId"/>, and throws it all away. The
+        /// Routes one request among the endpoints of the controllers of <paramref name="plugin"/>, and throws it all away. The
         /// host builds the endpoints as it starts, where what throws stops it, and what matches requests to them at the first
         /// request, where an unknown route constraint or a name that two have fails every request from then on.
         /// </summary>
-        /// <param name="pluginId">The plugin's id.</param>
+        /// <param name="plugin">The plugin.</param>
         /// <param name="services">The host's services with the plugin's among them, none of which is made: <see cref="TrialServices"/>.</param>
+        /// <param name="actions">What finishes the plugin's actions.</param>
         /// <param name="hostParts">Where the host looks for controllers, the plugin's among them.</param>
-        public static void Try(string pluginId, IServiceCollection services, ApplicationPartManager hostParts)
+        public static void Try(PluginLoadContext plugin, IServiceCollection services, PluginActionProvider actions, ApplicationPartManager hostParts)
         {
-            using ServiceProvider provider = TrialServices(pluginId, services, hostParts).BuildServiceProvider();
+            using ServiceProvider provider = TrialServices(plugin, services, actions, hostParts).BuildServiceProvider();
             ApplicationBuilder app = new ApplicationBuilder(provider);
             app.UseRouting();
 
             // Ends every request here, so that no endpoint is run.
             app.Use((HttpContext context, RequestDelegate next) => Task.CompletedTask);
-            app.UseEndpoints(routes => routes.MapControllers());
+            app.UseEndpoints(endpoints => endpoints.MapControllers());
 
             DefaultHttpContext request = new DefaultHttpContext { RequestServices = provider };
             request.Request.Method = HttpMethods.Get;
@@ -47,10 +49,10 @@ namespace EasyReasy.Plugins
         /// parameters are there to be seen, or they would be read from the body, and none can be made: a second one of a
         /// host's singletons could open a file or a port twice.
         /// </summary>
-        private static ServiceCollection TrialServices(string pluginId, IServiceCollection services, ApplicationPartManager hostParts)
+        private static ServiceCollection TrialServices(PluginLoadContext plugin, IServiceCollection services, PluginActionProvider actions, ApplicationPartManager hostParts)
         {
             ApplicationPartManager parts = new ApplicationPartManager();
-            foreach (AssemblyPart part in hostParts.ApplicationParts.OfType<AssemblyPart>().Where(part => PluginLoadContext.PluginIdOf(part.Assembly) == pluginId))
+            foreach (AssemblyPart part in hostParts.ApplicationParts.OfType<AssemblyPart>().Where(part => AssemblyLoadContext.GetLoadContext(part.Assembly) == plugin))
             {
                 parts.ApplicationParts.Add(part);
             }
@@ -65,7 +67,7 @@ namespace EasyReasy.Plugins
             trial.AddSingleton(new DiagnosticListener("EasyReasy.Plugins"));
             trial.AddLogging();
             trial.AddControllers();
-            trial.TryAddEnumerable(ServiceDescriptor.Singleton<IActionDescriptorProvider, PluginRouteProvider>());
+            trial.AddSingleton<IActionDescriptorProvider>(actions);
 
             HashSet<Type> own = trial.Select(service => service.ServiceType).ToHashSet();
             HashSet<Type> taken = parts.ApplicationParts.OfType<AssemblyPart>().SelectMany(part => ParameterTypesIn(part.Assembly)).ToHashSet();

@@ -36,7 +36,7 @@ Anything else in the file is the host's to read.
 
 ## Setting up a host
 
-In the server's own project, the one whose assembly the code below passes to `FrameworkAssemblies`:
+In the project that holds the host's class below:
 
 ```bash
 dotnet add package EasyReasy.Plugins
@@ -56,6 +56,10 @@ public interface IShopPluginBuilder
 
     void AddDiscount(string code);
 }
+
+// Put on an action or a controller that needs nobody signed in.
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
+public sealed class OpenToAnyoneAttribute : Attribute;
 ```
 
 **2. The host's side of it:**
@@ -66,8 +70,6 @@ public sealed class ShopPluginHost : PluginHost<IShopPlugin, ShopSection, ShopRe
     public override int Api => 1;
 
     public override string FolderSetting => "SHOP_PLUGINS";
-
-    public override IEnumerable<string> SharedAssemblies => FrameworkAssemblies.NamesIn(typeof(ShopPluginHost).Assembly);
 
     // The host's own part of plugin.json.
     public override ShopSection ReadSection(JsonElement manifest, PluginIdentity identity)
@@ -85,6 +87,14 @@ public sealed class ShopPluginHost : PluginHost<IShopPlugin, ShopSection, ShopRe
         return new ShopRegistrations(builder.Discounts);
     }
 
+    // Who may call a plugin's controllers; null leaves an action as it is written.
+    public override AuthorizationPolicy? AccessTo(IReadOnlyList<Attribute> attributes)
+    {
+        return attributes.OfType<OpenToAnyoneAttribute>().Any()
+            ? null
+            : new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+    }
+
     // Optional: the last step at startup, which may have effects.
     public override void Prepare(LoadedPlugin<ShopSection, ShopRegistrations> plugin)
     {
@@ -93,7 +103,7 @@ public sealed class ShopPluginHost : PluginHost<IShopPlugin, ShopSection, ShopRe
 }
 ```
 
-Whatever these three throw skips that plugin alone, with the message in the reason. A `PluginRefusedException`'s message is
+Whatever these throw while a plugin is loaded skips that plugin alone, with the message in the reason. A `PluginRefusedException`'s message is
 the whole reason.
 
 **3. Loading**, once every service of the host's own that a plugin may need is registered:
@@ -104,7 +114,6 @@ IMvcBuilder mvc = builder.Services.AddControllers();
 
 PluginLoader<IShopPlugin, ShopSection, ShopRegistrations> loader = new(new ShopPluginHost());
 PluginCatalog<ShopSection, ShopRegistrations> plugins = loader.LoadAll(pluginsFolder, mvc, logger);
-builder.Services.AddSingleton(plugins);
 
 WebApplication app = builder.Build();
 app.UsePluginAssets(plugins.Uis); // before authorization
@@ -113,17 +122,11 @@ app.UseAuthorization();
 app.MapControllers();
 ```
 
-`plugins.Loaded` has each plugin's manifest, web UI addresses and registrations; `plugins.Skipped` has the folders that were
-not loaded and why. Neither changes while the server runs: a changed plugin takes a restart.
+`LoadAll` registers the catalog it answers, so a service can take it, to be made once the plugins are loaded: asked for before,
+it throws. `plugins.Loaded` has each plugin's manifest, web UI addresses and registrations; `plugins.Skipped` has the folders
+that were not loaded and why. Neither changes while the server runs: a changed plugin takes a restart.
 
-A plugin with a service that cannot be made, because something it depends on is not registered, is skipped. So a service that
-plugins depend on, but that is itself made from the catalog, is registered before loading through a factory:
-
-```csharp
-PluginCatalog<ShopSection, ShopRegistrations>? plugins = null;
-builder.Services.AddSingleton(services => new DiscountList(plugins!.Loaded));
-plugins = loader.LoadAll(pluginsFolder, mvc, logger);
-```
+A plugin with a service that cannot be made, because something it depends on is not registered, is skipped.
 
 Loading only checks that services can be resolved: it makes none of the host's or the plugin's. It does route a request among
 the plugin's controllers, with MVC services of its own, to find a route that would fail. The host's route constraints are
@@ -149,12 +152,13 @@ foreach (PluginCandidate<ShopSection> candidate in loader.Find(pluginsFolder))
 
 ## What a plugin shares with the host
 
-The framework, the contract's assembly and any other in `SharedAssemblies` always come from the host, whatever copy the
-plugin brings, so the two agree on their types. A plugin built against a later version of one than the host has is refused
-before any of it runs. Add to `SharedAssemblies` every assembly of your own whose types the contract exposes.
+The framework and the contract's assembly always come from the host, whatever copy the plugin brings, so the two agree on their
+types. A plugin built against a later version of one than the host has is refused before any of it runs. When the contract
+exposes types of another assembly, override `SharedAssemblies` to name it.
 
-`FrameworkAssemblies.NamesIn` reads a list that this package's build targets embed in the project referencing it, so that
-must be the project whose assembly you pass.
+This package's build targets embed the framework's list in the project referencing it, and it is read from the assembly of the
+host's class. When another project references the package, override `FrameworkAssemblyNames` to answer
+`FrameworkAssemblies.NamesIn` of that project's assembly.
 
 A plugin's server assembly holds one public class implementing the contract's interface, with a constructor without
 parameters. Its project references the contract without copying it:
@@ -180,24 +184,15 @@ The names it gives its routes and endpoints get `plugins/{id}/` before them, so 
 that links to its route `list` by name asks for `plugins/{id}/list`. Endpoints a plugin adds some other way, such as in
 middleware, are its full trust.
 
-**A plugin's controllers are open to anyone** unless they carry `[Authorize]` or the host has a fallback policy, which
-`[AllowAnonymous]` opts out of. To decide for all of them, use the `PluginEndpoint` metadata each endpoint carries, whatever
-its controller declares:
+Every host says who may call them, in `AccessTo`, which is asked for each action with the attributes on its controller and on it.
+It is asked as a plugin is loaded and again whenever the server builds its endpoints, so it must have no effects and always give
+the same answer: what it throws once the plugin is loaded fails the server, not the plugin.
 
-```csharp
-app.UseAuthorization();
-app.Use(async (context, next) =>
-{
-    bool isPlugin = context.GetEndpoint()?.Metadata.GetMetadata<PluginEndpoint>() != null;
-    if (isPlugin && context.User.Identity?.IsAuthenticated != true)
-    {
-        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-        return;
-    }
-
-    await next(context);
-});
-```
+- A policy guards the action whatever it declares, `[AllowAnonymous]` included. Roles, schemes and named policies of an
+  `[Authorize]` of its own hold too; a plain `[Authorize]` asks for this policy, not the host's default one. A host that does
+  not call `UseAuthorization` answers such an action with an error.
+- Null leaves it as it is written: open to anyone, unless it carries `[Authorize]` or the host has a fallback policy, which
+  `[AllowAnonymous]` opts out of.
 
 ## Web UI files
 
@@ -205,6 +200,12 @@ The `ui` folder, and nothing else of a plugin, is served at `/plugins/{id}/{hash
 every file in it. It is taken once, at startup, so a plugin's folder must not change under a running server. `PluginUi` has
 the addresses of the module and the stylesheet. A `ui` folder without a `plugin.js` is not served, nor is a file or folder
 whose name starts with a dot.
+
+**Anyone may read these files.** A browser loads modules and styles without a token, so `UsePluginAssets` comes before
+authorization, and `AccessTo` does not cover them: nothing secret belongs in `ui`.
+
+[`@easyreasy/plugin-build`](../EasyReasy.Plugins.Build/README.md) builds such a folder from a plugin's TypeScript, sharing React and
+the app's own modules with it.
 
 ## Checking a plugin before installing it
 

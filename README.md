@@ -24,7 +24,7 @@ As the system grew, **EasyReasy.ByteShelfProvider** was added to extend the same
 
 ## Projects
 
-| Project | NuGet | Description |
+| Project | Package | Description |
 |---------|-------|-------------|
 | [EasyReasy](EasyReasy/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy-blue.svg)](https://www.nuget.org/packages/EasyReasy) | Core resource management with startup-time validation |
 | [EasyReasy.EnvironmentVariables](EasyReasy.EnvironmentVariables/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.EnvironmentVariables-blue.svg)](https://www.nuget.org/packages/EasyReasy.EnvironmentVariables) | Environment variable validation and safe retrieval |
@@ -37,6 +37,7 @@ As the system grew, **EasyReasy.ByteShelfProvider** was added to extend the same
 | [EasyReasy.Auth.Saml](EasyReasy.Auth.Saml/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.Auth.Saml-blue.svg)](https://www.nuget.org/packages/EasyReasy.Auth.Saml) | SAML 2.0 service-provider sign-in for EasyReasy.Auth, with pinned identity provider certificates, a signed assertion answering a request once in the browser that began it, and re-check rules |
 | [EasyReasy.Auth.Testing](EasyReasy.Auth.Testing/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.Auth.Testing-blue.svg)](https://www.nuget.org/packages/EasyReasy.Auth.Testing) | Test helpers for EasyReasy.Auth apps: a software WebAuthn authenticator, to test passkey and security-key endpoints against the real verifier, and an OAuth test client with an in-memory store and a metadata document server, to drive the OAuth 2.1 authorization server end to end; never referenced from production code |
 | [EasyReasy.Plugins](EasyReasy.Plugins/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.Plugins-blue.svg)](https://www.nuget.org/packages/EasyReasy.Plugins) | Loads plugins into an ASP.NET Core server from folders at startup: services, controllers and web UI files, each plugin with its own packages |
+| [@easyreasy/plugin-build](EasyReasy.Plugins.Build/README.md) | [![npm](https://img.shields.io/badge/npm-@easyreasy/plugin--build-blue.svg)](https://www.npmjs.com/package/@easyreasy/plugin-build) | Builds the web UI half of the plugins EasyReasy.Plugins loads (npm) |
 | [EasyReasy.VectorStorage](EasyReasy.VectorStorage/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.VectorStorage-blue.svg)](https://www.nuget.org/packages/EasyReasy.VectorStorage) | High-performance vector similarity search with cosine similarity |
 
 
