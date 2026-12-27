@@ -40,20 +40,19 @@ export const host = definePluginHost({
   ],
   preset,
   appStyles,
-  version: '1.0.0',
 });
 ```
 
 | | |
 |---|---|
-| `name` | Starts the names of the build's own Vite plugins, and of a plugin's release. |
+| `name` | Starts the names of the build's own Vite plugins. |
 | `root` | The full path of the app's folder, which holds its `package.json`. |
 | `shared` | The modules plugins get from the app. `react/jsx-runtime` must be among them, since built JSX imports it. |
 | `preset` | The Tailwind config with the scales and colours plugins get. Its plugins are left out. `dark:` follows the class `dark`. |
 | `appStyles` | The app's whole Tailwind config, to tell which classes are its utilities. |
 | `appStylesheets` | Full paths of stylesheets defining more of them. |
-| `version` | Written into each built `plugin.json`. |
-| `checks` | Vite plugins of the host's own, run in every plugin's build, which they may fail. |
+| `version` | Written into every built `plugin.json`, for plugins released with the app. Left out, each plugin gives its own there. |
+| `checks` | Vite plugins of the host's own, run in every plugin's build, which they may fail: [an example](#checks-of-the-hosts-own). |
 
 Of a shared module:
 
@@ -126,6 +125,25 @@ await testPlugin(host, process.cwd(), {
 
 A plugin's own is then `{ "extends": "../tsconfig.plugins.json", "include": ["src"] }`.
 
+### Checks of the host's own
+
+A check is a Vite plugin that throws. A host that releases `shop-linux-x64.zip` and its plugins as `shop-<id>.zip` side by side,
+with an updater picking the server's by how its name ends, refuses the ids that would read as a server's:
+
+```ts
+import { basename } from 'node:path';
+import type { Plugin } from 'vite';
+
+const noServerNames: Plugin = {
+  name: 'shop:no-server-names',
+  // A plugin's folder is named after its id.
+  configResolved({ root }) {
+    const id = basename(root);
+    if (/(^|-)(linux|osx|win)(-|$)/.test(id)) throw new Error(`shop-${id}.zip would read as a server's release.`);
+  },
+};
+```
+
 ## A plugin
 
 A folder named after the plugin's id:
@@ -143,11 +161,10 @@ leaves the plugin folder for the server in `dist`. An SVG imported as `./icon.sv
 
 - a wrong type, a failed check of the host's or a failed `dotnet publish`,
 - an id that is not the folder's name, or not lowercase letters, digits and hyphens,
-- an id that would make its release, `<host>-<id>.zip`, read as a server's, which any with `linux`, `osx` or `win` between its
-  hyphens does, such as `linux-x64` or `win-tools`: an updater picking the server's release by its name would find two,
+- a plugin without a version, where the host gives none,
 - a module of a shared package that is not shared itself, such as `react-dom/client`: it would bring a second React,
-- one of the app's utilities without the prefix. One that only reaches a class through a variable (`const base = 'flex'`) is not
-  noticed.
+- one of the app's utilities without the prefix. One that only reaches a class through a variable (`const base = 'flex'`), or
+  through another function than `cn` (`clsx('flex')`), is not noticed.
 
 `node <app>/testPlugin.ts` runs its tests, `src/**/*.test.ts` and `.tsx`, in happy-dom with the app's own copy of what is shared,
 also in the packages the plugin brings. What follows it picks files by part of their path: `testPlugin.ts viewer`.

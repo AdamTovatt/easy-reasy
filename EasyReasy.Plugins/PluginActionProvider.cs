@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Reflection;
 using System.Runtime.Loader;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -27,6 +29,9 @@ namespace EasyReasy.Plugins
         private readonly string _routePrefix = $"api/plugins/{plugin.PluginId}";
         private readonly string _namePrefix = $"plugins/{plugin.PluginId}/";
 
+        // The answers of when the plugin was loaded, so that what was checked then is what guards it: MVC builds the actions again.
+        private readonly ConcurrentDictionary<(Type Controller, MethodInfo Method), AuthorizationPolicy?> _access = new();
+
         // The providers are run through a second time in descending order, which ends with this one.
         public int Order => int.MinValue;
 
@@ -52,7 +57,7 @@ namespace EasyReasy.Plugins
 
                 Confine(action.AttributeRouteInfo);
                 IEnumerable<object> metadata = (action.EndpointMetadata ?? []).Select(WithNameOfItsOwn);
-                action.EndpointMetadata = [.. Guarded(metadata, accessTo(AttributesOf(action)))];
+                action.EndpointMetadata = [.. Guarded(metadata, AccessTo(action))];
                 action.Properties.Remove(typeof(ApiDescriptionActionData));
             }
         }
@@ -70,6 +75,11 @@ namespace EasyReasy.Plugins
         private object WithNameOfItsOwn(object metadata)
         {
             return metadata is IEndpointNameMetadata { EndpointName: { } name } ? new EndpointNameMetadata(_namePrefix + name) : metadata;
+        }
+
+        private AuthorizationPolicy? AccessTo(ControllerActionDescriptor action)
+        {
+            return _access.GetOrAdd((action.ControllerTypeInfo, action.MethodInfo), _ => accessTo(AttributesOf(action)));
         }
 
         private static IEnumerable<object> Guarded(IEnumerable<object> metadata, AuthorizationPolicy? access)

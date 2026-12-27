@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
+using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
@@ -133,7 +134,7 @@ namespace EasyReasy.Plugins.Tests
             others.AddSample("other");
             _folders.AddSample("sample");
             SampleHost otherHost = new SampleHost { OnAccessTo = SignedInUnlessOpen };
-            await using WebApplication app = await StartAsync(alsoLoad: mvc => new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(otherHost)
+            await using WebApplication app = await StartAsync(afterLoading: mvc => new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(otherHost)
                 .LoadAll(others.Root, mvc, NullLogger.Instance));
             HttpClient client = app.GetTestClient();
 
@@ -179,6 +180,35 @@ namespace EasyReasy.Plugins.Tests
             await using WebApplication app = await StartAsync();
 
             CollectionAssert.Contains(given, "ApiControllerAttribute, AllowAnonymousAttribute");
+        }
+
+        [TestMethod]
+        public async Task Controllers_WhenTheHostWouldAnswerOtherwiseLater_KeepTheAccessTheyWereLoadedWith()
+        {
+            _folders.AddSample("sample");
+            AuthorizationPolicy policy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+            _host.OnAccessTo = attributes => policy;
+            await using WebApplication app = await StartAsync(afterLoading: mvc => _host.OnAccessTo = attributes => throw new InvalidOperationException("Asked again."));
+
+            List<RouteEndpoint> endpoints = PluginEndpointsOf(app);
+
+            Assert.AreNotEqual(0, endpoints.Count);
+            foreach (RouteEndpoint endpoint in endpoints)
+            {
+                Assert.AreSame(policy, endpoint.Metadata.GetMetadata<AuthorizationPolicy>(), endpoint.DisplayName);
+            }
+        }
+
+        [TestMethod]
+        public async Task Controllers_AppearingOnceThePluginIsLoaded_AreConfinedAndGuardedToo()
+        {
+            _folders.AddSample("sample");
+            _host.OnAccessTo = SignedInUnlessOpen;
+            await using WebApplication app = await StartAsync(afterLoading: mvc => mvc.ConfigureApplicationPartManager(parts => parts.FeatureProviders.Add(new LateController())));
+            HttpClient client = app.GetTestClient();
+
+            Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/plugins/sample/late")).StatusCode);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync("/late")).StatusCode);
         }
 
         [TestMethod]
@@ -290,7 +320,7 @@ namespace EasyReasy.Plugins.Tests
         }
 
         /// <summary>Starts a host in Development, which looks at every service as it starts, with endpoints of its own named as the sample plugin's are.</summary>
-        private async Task<WebApplication> StartAsync(Action<IServiceCollection>? addServices = null, int skipped = 0, bool usesAuthorization = true, Action<IMvcBuilder>? alsoLoad = null)
+        private async Task<WebApplication> StartAsync(Action<IServiceCollection>? addServices = null, int skipped = 0, bool usesAuthorization = true, Action<IMvcBuilder>? afterLoading = null)
         {
             WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
@@ -306,7 +336,7 @@ namespace EasyReasy.Plugins.Tests
                 .LoadAll(_folders.Root, mvc, NullLogger.Instance);
             Assert.AreEqual(skipped, catalog.Skipped.Count);
 
-            alsoLoad?.Invoke(mvc);
+            afterLoading?.Invoke(mvc);
 
             WebApplication app = builder.Build();
             app.UsePluginAssets(catalog.Uis);
@@ -331,6 +361,16 @@ namespace EasyReasy.Plugins.Tests
             app.MapDefaultControllerRoute();
             await app.StartAsync();
             return app;
+        }
+
+        /// <summary>Has MVC take the sample plugin's LateGreeting for a controller.</summary>
+        private sealed class LateController : IApplicationFeatureProvider<ControllerFeature>
+        {
+            public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature)
+            {
+                // First, since the plugin adds its assembly too.
+                feature.Controllers.Add(parts.OfType<AssemblyPart>().SelectMany(part => part.Types).First(type => type.Name == "LateGreeting"));
+            }
         }
 
         /// <summary>Changes the route of the sample plugin's Bare action, later than any provider of an order from 0.</summary>
