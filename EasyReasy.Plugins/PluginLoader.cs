@@ -1,8 +1,6 @@
-using System.Reflection;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 namespace EasyReasy.Plugins
@@ -29,14 +27,15 @@ namespace EasyReasy.Plugins
         {
             _host = host;
             _manifests = new PluginManifestReader<TSection>(host.Api, host.ReadSection);
-            _shared = new SharedAssemblyNames(host.SharedAssemblies.Append(typeof(TPlugin).Assembly.GetName().Name!));
+            _shared = new SharedAssemblyNames([.. host.FrameworkAssemblyNames, .. host.SharedAssemblies, typeof(TPlugin).Assembly.GetName().Name!]);
         }
 
         /// <summary>
         /// Loads the plugins in <paramref name="pluginsFolder"/> as the host starts, in order of id, adding what each registers
         /// to the host's own registrations, which must all be there. One that cannot be loaded is logged and skipped, leaving
         /// both the services and the controllers as they were, as are those that share an id. (Not undone is what a
-        /// registration did to an object registered before it, such as the names <c>AddHttpClient&lt;T&gt;</c> keeps.)
+        /// registration did to an object registered before it, such as the names <c>AddHttpClient&lt;T&gt;</c> keeps.) The
+        /// catalog it answers is registered too, before any plugin is loaded, so that services made from it can be checked.
         /// </summary>
         /// <param name="pluginsFolder">The folder whose folders are the plugins; none are loaded when it is null or blank, or cannot be read, which is logged.</param>
         /// <param name="mvc">The host's services and controllers.</param>
@@ -45,6 +44,8 @@ namespace EasyReasy.Plugins
         {
             List<LoadedPlugin<TSection, TRegistrations>> loaded = new List<LoadedPlugin<TSection, TRegistrations>>();
             List<SkippedPlugin> skipped = new List<SkippedPlugin>();
+            PluginCatalog<TSection, TRegistrations>? catalog = null;
+            AddCatalog(mvc.Services, () => catalog);
             IReadOnlyList<PluginCandidate<TSection>> candidates = FindOrLog(pluginsFolder, logger);
             ILookup<string?, PluginCandidate<TSection>> byId = candidates.ToLookup(candidate => candidate.Id);
 
@@ -69,7 +70,8 @@ namespace EasyReasy.Plugins
                 }
             }
 
-            return new PluginCatalog<TSection, TRegistrations>(loaded, skipped.OrderBy(plugin => plugin.Folder, StringComparer.Ordinal).ToList());
+            catalog = new PluginCatalog<TSection, TRegistrations>(loaded, skipped.OrderBy(plugin => plugin.Folder, StringComparer.Ordinal).ToList());
+            return catalog;
         }
 
         /// <summary>
@@ -81,7 +83,9 @@ namespace EasyReasy.Plugins
         public LoadedPlugin<TSection, TRegistrations> Check(string folder, IMvcBuilder mvc)
         {
             using TrialParts parts = new TrialParts(mvc.PartManager);
-            return Load(Read(folder), mvc).Plugin;
+            ServiceCollection services = CopyOf(mvc.Services);
+            AddCatalog(services, () => null);
+            return Load(Read(folder), services, mvc.PartManager).Plugin;
         }
 
         /// <summary>
@@ -146,7 +150,7 @@ namespace EasyReasy.Plugins
         private LoadedPlugin<TSection, TRegistrations> LoadAtStartup(PluginCandidate<TSection> candidate, IMvcBuilder mvc)
         {
             using TrialParts parts = new TrialParts(mvc.PartManager);
-            (LoadedPlugin<TSection, TRegistrations> plugin, IServiceCollection services) = Load(candidate, mvc);
+            (LoadedPlugin<TSection, TRegistrations> plugin, IServiceCollection services) = Load(candidate, mvc.Services, mvc.PartManager);
             Attempt("It could not be prepared", () => _host.Prepare(plugin));
 
             parts.Keep();
@@ -158,32 +162,33 @@ namespace EasyReasy.Plugins
         /// Loads a plugin, its controllers added to the host's, which the caller's <see cref="TrialParts"/> takes away again.
         /// Answers the host's services with the plugin's among them, as a collection of their own.
         /// </summary>
-        private (LoadedPlugin<TSection, TRegistrations> Plugin, IServiceCollection Services) Load(PluginCandidate<TSection> candidate, IMvcBuilder mvc)
+        private (LoadedPlugin<TSection, TRegistrations> Plugin, IServiceCollection Services) Load(PluginCandidate<TSection> candidate, IServiceCollection hostServices, ApplicationPartManager hostParts)
         {
             PluginManifest<TSection> manifest = ManifestOf(candidate);
             PluginUi? ui = Attempt("Its ui folder could not be read", () => PluginUiReader.Read(manifest.Id, manifest.Folder));
             if (manifest.ServerAssemblyPath == null)
             {
-                return (new LoadedPlugin<TSection, TRegistrations>(manifest, ui, null), CopyOf(mvc.Services));
+                return (new LoadedPlugin<TSection, TRegistrations>(manifest, ui, null), CopyOf(hostServices));
             }
 
-            (RegisteredPlugin<TSection, TRegistrations> registered, Assembly assembly, IServiceCollection services) = Register(manifest, manifest.ServerAssemblyPath, mvc.Services);
-            Attempt("Its services could not be made", () => ServiceValidation.Try(mvc.Services, services));
+            (RegisteredPlugin<TSection, TRegistrations> registered, PluginAssembly loaded, IServiceCollection services) = Register(manifest, manifest.ServerAssemblyPath, hostServices);
+            Attempt("Its services could not be made", () => ServiceValidation.Try(hostServices, services));
 
             // Here rather than the host's to add, so that no host lets a plugin's controllers take its own addresses.
-            services.TryAddEnumerable(ServiceDescriptor.Singleton<IActionDescriptorProvider, PluginRouteProvider>());
-            mvc.PartManager.ApplicationParts.Add(new AssemblyPart(assembly));
-            Attempt("Its controllers could not be built", () => ControllerEndpoints.Try(manifest.Id, services, mvc.PartManager));
+            PluginActionProvider actions = new PluginActionProvider(loaded.Context, _host.AccessTo);
+            services.AddSingleton<IActionDescriptorProvider>(actions);
+            hostParts.ApplicationParts.Add(new AssemblyPart(loaded.Assembly));
+            Attempt("Its controllers could not be built", () => ControllerEndpoints.Try(loaded.Context, services, actions, hostParts));
 
             return (new LoadedPlugin<TSection, TRegistrations>(manifest, ui, registered.Registrations), services);
         }
 
-        private (RegisteredPlugin<TSection, TRegistrations> Plugin, Assembly Assembly, IServiceCollection Services) Register(PluginManifest<TSection> manifest, string assemblyPath, IServiceCollection hostServices)
+        private (RegisteredPlugin<TSection, TRegistrations> Plugin, PluginAssembly Assembly, IServiceCollection Services) Register(PluginManifest<TSection> manifest, string assemblyPath, IServiceCollection hostServices)
         {
             PluginAssembly loaded = Attempt("Its server assembly could not be loaded", () => PluginAssembly.Load(manifest.Id, assemblyPath, _shared, typeof(TPlugin)));
             IServiceCollection services = CopyOf(hostServices);
             TRegistrations registrations = Attempt("Registering its services failed", () => _host.Register((TPlugin)Activator.CreateInstance(loaded.Entry)!, manifest, services));
-            return (new RegisteredPlugin<TSection, TRegistrations>(manifest, registrations), loaded.Assembly, services);
+            return (new RegisteredPlugin<TSection, TRegistrations>(manifest, registrations), loaded, services);
         }
 
         private static PluginManifest<TSection> ManifestOf(PluginCandidate<TSection> candidate)
@@ -194,6 +199,12 @@ namespace EasyReasy.Plugins
                 UnreadablePlugin<TSection> unreadable => throw new PluginRefusedException(unreadable.Skipped.Reason),
                 _ => throw new InvalidOperationException($"No way to load a {candidate.GetType().Name}."),
             };
+        }
+
+        /// <summary>Registers the catalog, which <paramref name="catalog"/> answers once the plugins are loaded.</summary>
+        private static void AddCatalog(IServiceCollection services, Func<PluginCatalog<TSection, TRegistrations>?> catalog)
+        {
+            services.AddSingleton(provider => catalog() ?? throw new InvalidOperationException("The catalog of plugins is made once they are loaded."));
         }
 
         private static ServiceCollection CopyOf(IServiceCollection services)

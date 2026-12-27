@@ -32,6 +32,32 @@ jobs:
     - name: Test
       run: dotnet test --no-build --configuration Release --filter "FullyQualifiedName!~IntegrationTests&FullyQualifiedName!~PerformanceTest"
 
+  # The npm package beside EasyReasy.Plugins.
+  plugin-build:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: EasyReasy.Plugins.Build
+
+    steps:
+    - uses: actions/checkout@v6
+    - name: Setup Node
+      uses: actions/setup-node@v6
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: EasyReasy.Plugins.Build/package-lock.json
+
+    - name: Install dependencies
+      run: npm ci
+
+    - name: Build
+      run: npm run build
+
+    - name: Test
+      run: npm test
+
   # The real sign-in flows against a Keycloak container, which the test job above skips with the other
   # IntegrationTests. A job of its own, so it is a check a pull request must pass.
   keycloak:

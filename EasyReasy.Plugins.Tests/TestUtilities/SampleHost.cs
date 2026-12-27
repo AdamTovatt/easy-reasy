@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using SampleContract;
 
@@ -11,13 +12,19 @@ namespace EasyReasy.Plugins.Tests.TestUtilities
 
         public override string FolderSetting => "SAMPLE_PLUGINS";
 
-        public override IEnumerable<string> SharedAssemblies => FrameworkAssemblies.NamesIn(typeof(SampleHost).Assembly);
+        public override IEnumerable<string> SharedAssemblies => Shared;
+
+        public IReadOnlyList<string> Shared { get; init; } = [];
 
         public Action<PluginIdentity> OnReadSection { get; set; } = identity => { };
 
         public Action<PluginManifest<string>> OnRegister { get; set; } = manifest => { };
 
+        public Action<IServiceCollection> OnServices { get; set; } = services => { };
+
         public Action<LoadedPlugin<string, IReadOnlyList<string>>> OnPrepare { get; set; } = plugin => { };
+
+        public Func<IReadOnlyList<Attribute>, AuthorizationPolicy?> OnAccessTo { get; set; } = attributes => null;
 
         public override string ReadSection(JsonElement manifest, PluginIdentity identity)
         {
@@ -29,8 +36,14 @@ namespace EasyReasy.Plugins.Tests.TestUtilities
         {
             Builder builder = new Builder(services);
             plugin.Configure(builder);
+            OnServices(services);
             OnRegister(manifest);
             return builder.Notes;
+        }
+
+        public override AuthorizationPolicy? AccessTo(IReadOnlyList<Attribute> attributes)
+        {
+            return OnAccessTo(attributes);
         }
 
         public override void Prepare(LoadedPlugin<string, IReadOnlyList<string>> plugin)

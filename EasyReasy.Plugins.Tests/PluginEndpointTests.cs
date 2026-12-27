@@ -1,6 +1,11 @@
 using System.Net;
+using System.Security.Claims;
 using EasyReasy.Plugins.Tests.TestUtilities;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Mvc.Controllers;
@@ -8,6 +13,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Primitives;
 using SampleContract;
 
 namespace EasyReasy.Plugins.Tests
@@ -16,23 +22,26 @@ namespace EasyReasy.Plugins.Tests
     [TestClass]
     public sealed class PluginEndpointTests : IDisposable
     {
+        /// <summary>Signs a request in, with the roles it lists.</summary>
+        private const string RolesHeader = "X-Roles";
+
         private readonly PluginFolders _folders = new PluginFolders();
+        private readonly SampleHost _host = new SampleHost();
 
         [TestMethod]
-        public async Task Controllers_WhateverTheyDeclare_AnswerUnderTheirPluginsAddressAndAreMarked()
+        public async Task Controllers_WhateverTheyDeclare_AnswerUnderTheirPluginsAddress()
         {
             _folders.AddSample("first");
             _folders.AddSample("second");
             await using WebApplication app = await StartAsync();
 
-            List<string> endpoints = app.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
-                .Where(endpoint => endpoint.Metadata.GetMetadata<ControllerActionDescriptor>()?.ControllerTypeInfo.Namespace == "SamplePlugin")
-                .Select(endpoint => $"{endpoint.Metadata.GetMetadata<PluginEndpoint>()?.PluginId}: {endpoint.RoutePattern.RawText!.TrimStart('/')}")
+            List<string> endpoints = PluginEndpointsOf(app)
+                .Select(endpoint => endpoint.RoutePattern.RawText!.TrimStart('/'))
                 .Order(StringComparer.Ordinal)
                 .ToList();
 
-            string[] declared = ["api/host", "api/host/relative", "api/host/version", "api/host/guarded", "api/host/services", "api/host/route-name", "api/host/endpoint-name", "absolute", "api/escaped", "bare"];
-            string[] expected = new[] { "first", "second" }.SelectMany(id => declared.Select(route => $"{id}: api/plugins/{id}/{route}")).Order(StringComparer.Ordinal).ToArray();
+            string[] declared = ["api/host", "api/host/relative", "api/host/version", "api/host/guarded", "api/host/for-admins", "api/host/open", "api/host/services", "api/host/route-name", "api/host/endpoint-name", "absolute", "api/escaped", "bare"];
+            string[] expected = new[] { "first", "second" }.SelectMany(id => declared.Select(route => $"api/plugins/{id}/{route}")).Order(StringComparer.Ordinal).ToArray();
             Assert.AreEqual(string.Join('\n', expected), string.Join('\n', endpoints));
         }
 
@@ -60,6 +69,116 @@ namespace EasyReasy.Plugins.Tests
             await using WebApplication app = await StartAsync();
 
             Assert.AreEqual(HttpStatusCode.Unauthorized, (await app.GetTestClient().GetAsync("/api/plugins/sample/api/host/guarded")).StatusCode);
+        }
+
+        [TestMethod]
+        public async Task Controllers_WhenTheHostGivesAPolicy_AreGuardedByItWhateverTheyDeclare()
+        {
+            _folders.AddSample("sample");
+            _host.OnAccessTo = SignedInUnlessOpen;
+            await using WebApplication app = await StartAsync();
+            HttpClient client = app.GetTestClient();
+
+            foreach (string guarded in new[] { "api/host", "api/host/relative", "api/host/guarded", "absolute", "api/escaped", "bare" })
+            {
+                Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync($"/api/plugins/sample/{guarded}")).StatusCode, guarded);
+            }
+
+            Assert.AreEqual("open", await client.GetStringAsync("/api/plugins/sample/api/host/open"));
+            Assert.AreEqual("the host's", await client.GetStringAsync("/route-name"));
+        }
+
+        [TestMethod]
+        public async Task Controllers_WhateverTheyDeclare_HaveTheHostsPolicyOnEveryAction()
+        {
+            _folders.AddSample("sample");
+            AuthorizationPolicy policy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+            _host.OnAccessTo = attributes => policy;
+            await using WebApplication app = await StartAsync();
+
+            List<RouteEndpoint> endpoints = PluginEndpointsOf(app);
+
+            // Among them one with a route from the root and one that allows anyone.
+            Assert.IsTrue(endpoints.Any(endpoint => endpoint.RoutePattern.RawText!.EndsWith("/absolute", StringComparison.Ordinal)));
+            Assert.IsTrue(endpoints.Any(endpoint => endpoint.RoutePattern.RawText!.EndsWith("/relative", StringComparison.Ordinal)));
+            foreach (RouteEndpoint endpoint in endpoints)
+            {
+                Assert.AreSame(policy, endpoint.Metadata.GetMetadata<AuthorizationPolicy>(), endpoint.DisplayName);
+                Assert.IsNull(endpoint.Metadata.GetMetadata<IAllowAnonymous>(), endpoint.DisplayName);
+            }
+        }
+
+        [TestMethod]
+        [DataRow("bare", "staff", HttpStatusCode.OK)]
+        [DataRow("bare", "guest", HttpStatusCode.Forbidden)]
+        [DataRow("api/host/guarded", "staff", HttpStatusCode.OK)]
+        [DataRow("api/host/for-admins", "staff", HttpStatusCode.Forbidden)]
+        [DataRow("api/host/for-admins", "admin", HttpStatusCode.Forbidden)]
+        [DataRow("api/host/for-admins", "staff,admin", HttpStatusCode.OK)]
+        public async Task Controllers_WhenTheHostGivesAPolicy_TakeWhoeverMeetsItAndTheActionsOwnRoles(string path, string roles, HttpStatusCode expected)
+        {
+            _folders.AddSample("sample");
+            _host.OnAccessTo = attributes => new AuthorizationPolicyBuilder().RequireRole("staff").Build();
+            await using WebApplication app = await StartAsync();
+            HttpClient client = app.GetTestClient();
+            client.DefaultRequestHeaders.Add(RolesHeader, roles);
+
+            Assert.AreEqual(expected, (await client.GetAsync($"/api/plugins/sample/{path}")).StatusCode);
+        }
+
+        [TestMethod]
+        public async Task Controllers_OfTwoHostsInOneServer_AreEachGuardedAsTheirOwnSays()
+        {
+            using PluginFolders others = new PluginFolders();
+            others.AddSample("other");
+            _folders.AddSample("sample");
+            SampleHost otherHost = new SampleHost { OnAccessTo = SignedInUnlessOpen };
+            await using WebApplication app = await StartAsync(alsoLoad: mvc => new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(otherHost)
+                .LoadAll(others.Root, mvc, NullLogger.Instance));
+            HttpClient client = app.GetTestClient();
+
+            Assert.AreEqual("bare", await client.GetStringAsync("/api/plugins/sample/bare"));
+            Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/plugins/other/bare")).StatusCode);
+        }
+
+        [TestMethod]
+        public async Task Controllers_WhenTheHostGivesAPolicyButDoesNotUseAuthorization_FailRatherThanAnswer()
+        {
+            _folders.AddSample("sample");
+            _host.OnAccessTo = SignedInUnlessOpen;
+            await using WebApplication app = await StartAsync(usesAuthorization: false);
+
+            HttpResponseMessage answer = await app.GetTestClient().GetAsync("/api/plugins/sample/bare");
+
+            Assert.AreEqual(HttpStatusCode.InternalServerError, answer.StatusCode);
+            StringAssert.Contains(await answer.Content.ReadAsStringAsync(), "UseAuthorization");
+        }
+
+        [TestMethod]
+        public async Task Controllers_WhenTheHostGivesNoPolicy_AreGuardedAsTheyDeclareAndByTheHostsFallback()
+        {
+            _folders.AddSample("sample");
+            await using WebApplication app = await StartAsync(services => services.AddAuthorization(options =>
+                options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build()));
+            HttpClient client = app.GetTestClient();
+
+            Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/plugins/sample/api/host")).StatusCode);
+            Assert.AreEqual("anonymous", await client.GetStringAsync("/api/plugins/sample/api/host/relative"));
+        }
+
+        [TestMethod]
+        public async Task Controllers_AskingTheHostForAccess_GiveTheAttributesOfTheControllerThenTheAction()
+        {
+            _folders.AddSample("sample");
+            List<string> given = new List<string>();
+            _host.OnAccessTo = attributes =>
+            {
+                given.Add(string.Join(", ", attributes.Select(attribute => attribute.GetType().Name).Where(name => name is "ApiControllerAttribute" or "AllowAnonymousAttribute")));
+                return null;
+            };
+            await using WebApplication app = await StartAsync();
+
+            CollectionAssert.Contains(given, "ApiControllerAttribute, AllowAnonymousAttribute");
         }
 
         [TestMethod]
@@ -141,7 +260,7 @@ namespace EasyReasy.Plugins.Tests
             Assert.IsNull(ui.StylesheetAddress);
 
             // As it is written, since a Uri collapses the dots before it is sent.
-            Microsoft.AspNetCore.Http.HttpContext answer = await app.GetTestServer().SendAsync(context =>
+            HttpContext answer = await app.GetTestServer().SendAsync(context =>
                 context.Request.Path = Uri.UnescapeDataString(path.Replace("{root}", ui.RequestPath, StringComparison.Ordinal)));
 
             Assert.AreEqual(404, answer.Response.StatusCode);
@@ -152,24 +271,60 @@ namespace EasyReasy.Plugins.Tests
             _folders.Dispose();
         }
 
+        private static List<RouteEndpoint> PluginEndpointsOf(WebApplication app)
+        {
+            return app.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+                .Where(endpoint => endpoint.Metadata.GetMetadata<ControllerActionDescriptor>()?.ControllerTypeInfo.Namespace == "SamplePlugin")
+                .ToList();
+        }
+
+        private static AuthorizationPolicy? SignedInUnlessOpen(IReadOnlyList<Attribute> attributes)
+        {
+            return attributes.OfType<OpenToAnyoneAttribute>().Any() ? null : new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+        }
+
+        private static Task Answer(RedirectContext<CookieAuthenticationOptions> context, int status)
+        {
+            context.Response.StatusCode = status;
+            return Task.CompletedTask;
+        }
+
         /// <summary>Starts a host in Development, which looks at every service as it starts, with endpoints of its own named as the sample plugin's are.</summary>
-        private async Task<WebApplication> StartAsync(Action<IServiceCollection>? addServices = null, int skipped = 0)
+        private async Task<WebApplication> StartAsync(Action<IServiceCollection>? addServices = null, int skipped = 0, bool usesAuthorization = true, Action<IMvcBuilder>? alsoLoad = null)
         {
             WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
             builder.Services.AddEndpointsApiExplorer();
-            builder.Services.AddAuthentication("cookie").AddCookie("cookie");
+            builder.Services.AddAuthentication("cookie").AddCookie("cookie", options => options.Events = new CookieAuthenticationEvents
+            {
+                OnRedirectToLogin = context => Answer(context, StatusCodes.Status401Unauthorized),
+                OnRedirectToAccessDenied = context => Answer(context, StatusCodes.Status403Forbidden),
+            });
             addServices?.Invoke(builder.Services);
             IMvcBuilder mvc = builder.Services.AddControllers();
-            PluginCatalog<string, IReadOnlyList<string>> catalog = new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(new SampleHost())
+            PluginCatalog<string, IReadOnlyList<string>> catalog = new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(_host)
                 .LoadAll(_folders.Root, mvc, NullLogger.Instance);
             Assert.AreEqual(skipped, catalog.Skipped.Count);
-            builder.Services.AddSingleton(catalog);
+
+            alsoLoad?.Invoke(mvc);
 
             WebApplication app = builder.Build();
             app.UsePluginAssets(catalog.Uis);
             app.UseRouting();
-            app.UseAuthorization();
+            app.Use((context, next) =>
+            {
+                if (context.Request.Headers.TryGetValue(RolesHeader, out StringValues roles))
+                {
+                    context.User = new ClaimsPrincipal(new ClaimsIdentity(roles.ToString().Split(',').Select(role => new Claim(ClaimTypes.Role, role)), "test"));
+                }
+
+                return next(context);
+            });
+            if (usesAuthorization)
+            {
+                app.UseAuthorization();
+            }
+
             app.MapGet("/route-name", () => "the host's").WithName("route-name");
             app.MapGet("/endpoint-name", () => "the host's").WithName("endpoint-name");
             app.MapControllers();

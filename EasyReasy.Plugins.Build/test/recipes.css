@@ -1,0 +1,5 @@
+@layer utilities {
+  .text-body-md {
+    font-size: 14px;
+  }
+}

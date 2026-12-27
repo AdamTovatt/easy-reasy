@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-EasyReasy is a collection of independent .NET 10 NuGet packages sharing a common philosophy: type-safe, self-documenting APIs with startup-time validation. Each package is a class library published to NuGet. There is no runnable application here — only libraries and their tests.
+EasyReasy is a collection of independent .NET 10 NuGet packages sharing a common philosophy: type-safe, self-documenting APIs with startup-time validation. Each package is a class library published to NuGet, but for one npm package written in TypeScript, `EasyReasy.Plugins.Build`. There is no runnable application here — only libraries and their tests.
 
 ## Build & Test Commands
 
@@ -13,6 +13,12 @@ dotnet build                                    # Build entire solution
 dotnet test                                     # Run all tests
 dotnet test EasyReasy.Auth.Tests                # Run tests for a specific project
 dotnet test --filter "FullyQualifiedName~ClassName.MethodName" EasyReasy.Auth.Tests  # Run a single test
+```
+
+The npm package in `EasyReasy.Plugins.Build` has its own commands, run in its folder and by CI's `plugin-build` job:
+
+```bash
+npm ci && npm run build && npm test
 ```
 
 CI's main test job skips every `*IntegrationTests` class. The exception is the `*KeycloakIntegrationTests`, which run against a Keycloak container in the `keycloak` job of `tests.yml`, and in `publish.yml` before a package with a real sign-in flow is packed (`publish.yml` lists them). Without `KEYCLOAK_URL` they are inconclusive, so a plain `dotnet test` passes without Keycloak. `.github/scripts/keycloak.sh` holds the image, port and admin, and how the tests are run:
@@ -24,11 +30,11 @@ dotnet build -c Release && .github/scripts/keycloak.sh test EasyReasy.Auth.OpenI
 .github/scripts/keycloak.sh test EasyReasy.Auth.Saml.Tests
 ```
 
-Pushing a tag `<package>-v<version>` publishes that package through `publish.yml`, and the version must match the csproj's. A prerelease's tag carries its `<VersionSuffix>` too: `auth-openidconnect-v1.0.0-preview.1`. A breaking change ships as a minor version, with a "Migration from" section in the package's README saying what breaks and what to do.
+Pushing a tag `<package>-v<version>` publishes that package through `publish.yml`, and the version must match the csproj's. A prerelease's tag carries its `<VersionSuffix>` too: `auth-openidconnect-v1.0.0-preview.1`. The npm package's tag, `plugin-build-v<version>`, goes through `publish-npm.yml` instead and must match its `package.json`. A breaking change ships as a minor version, with a "Migration from" section in the package's README saying what breaks and what to do.
 
 ## Solution Structure
 
-Each library project has a corresponding test project:
+Each .NET library project has a corresponding test project; the npm package has its tests in its own `test` folder:
 
 | Library | Purpose | Dependencies |
 |---------|---------|-------------|
@@ -42,7 +48,8 @@ Each library project has a corresponding test project:
 | `EasyReasy.Auth.Microsoft` | Microsoft (Entra ID) sign-in for EasyReasy.Auth, on `EasyReasy.Auth.OpenIdConnect`'s code flow with Entra's tenants as providers and the tenant, authentication context and `tid` plus `oid` rules on top | `EasyReasy.Auth.OpenIdConnect` |
 | `EasyReasy.Auth.Saml` | SAML 2.0 service-provider sign-in for EasyReasy.Auth: SP-initiated over HTTP-Redirect with identity providers resolved per request from app-supplied metadata, an app-owned store of sealed pending requests and completions consumed atomically, and its own checks of each response over ITfoxtec.Identity.Saml2's parsing, signatures and decryption; its tests drive an in-process fake identity provider through hostile responses, and its real flows run against Keycloak in a CI job of their own | `EasyReasy.Auth` |
 | `EasyReasy.Auth.Testing` | Test helpers for consumers' test projects: a software WebAuthn authenticator verified against the real `WebAuthnVerifier`, and an OAuth test client, in-memory store and metadata document server that drive the OAuth authorization server; built on `EasyReasy.Auth`'s public API only, with no `InternalsVisibleTo` | `EasyReasy.Auth` |
-| `EasyReasy.Plugins` | Host-side plugin loader for ASP.NET Core servers, generic over the host's plugin interface: plugin folders with a `plugin.json`, each plugin in a load context of its own, controllers confined to `/api/plugins/{id}/`, `ui/` files at a hashed address, a check command, and a register-only entry point for child processes. Referenced by hosts only, never by plugins; its `build` targets embed the framework's assembly names in the host (ASP.NET Core) | — |
+| `EasyReasy.Plugins` | Host-side plugin loader for ASP.NET Core servers, generic over the host's plugin interface: plugin folders with a `plugin.json`, each plugin in a load context of its own, controllers confined to `/api/plugins/{id}/` and open to whom the host says, `ui/` files at a hashed address, a check command, and a register-only entry point for child processes. Referenced by hosts only, never by plugins; its `build` targets embed the framework's assembly names in the host (ASP.NET Core) | — |
+| `EasyReasy.Plugins.Build` | The npm package `@easyreasy/plugin-build`, not a .NET project: builds and tests the web UI half of the plugins `EasyReasy.Plugins` loads (the import map for shared modules, a Tailwind class prefix per plugin, the builds and test runs of plugins), with each host's names and lists as one object. Compiled to `dist` when packed, since Node strips no types under `node_modules` | — |
 | `EasyReasy.VectorStorage` | In-memory cosine similarity vector search | — |
 
 `EasyReasy.ByteShelfProvider` depends on `EasyReasy`. `EasyReasy.Tests.Fixtures` holds class libraries `EasyReasy.Tests` references, each built with `EasyReasy`'s `buildTransitive` targets imported and an assembly name that differs from its root namespace, so the tests prove resource lookups against real built assemblies. `EasyReasy.Plugins.Tests.Fixtures` holds the contract and the plugin `EasyReasy.Plugins.Tests` loads as a host does, the plugin built but never referenced by the tests. `EasyReasy.Auth.Google`, `EasyReasy.Auth.OpenIdConnect`, `EasyReasy.Auth.Saml` and `EasyReasy.Auth.Testing` depend on `EasyReasy.Auth`. `EasyReasy.Auth.Microsoft` depends on `EasyReasy.Auth.OpenIdConnect`. All other libraries are fully independent of each other. `EasyReasy.Auth.Tests` uses `EasyReasy.Auth.Testing`'s authenticator for its key, COSE encoding and signatures, and its OAuth test client, in-memory store and metadata document server to drive the OAuth server; `EasyReasy.Auth.Testing.Tests` proves the authenticator's ceremonies against the real verifier, and the OAuth client, store and metadata document server against a real OAuth server. `EasyReasy.Auth.Tests` also holds `FakeBrowser`, the cookie jar the OpenID Connect, Microsoft and SAML test projects link in, `RefreshTokenCookieProviderSupport`, the refresh-token cookie's test values, stored sessions and assertion the Google, OpenID Connect, Microsoft and SAML test projects link in, and under `Keycloak/` the `KeycloakAdmin` and `KeycloakLoginBrowser` the OpenID Connect and SAML Keycloak tests link in, each adding only its protocol's client and response.

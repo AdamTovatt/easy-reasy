@@ -7,8 +7,8 @@ namespace EasyReasy.Plugins
     {
         /// <summary>
         /// Refuses a plugin when one of <paramref name="withPlugin"/> cannot be made that is not among those of
-        /// <paramref name="hostServices"/> that cannot either: a host may register what its own services need, such as the
-        /// catalog of plugins, only once the plugins are loaded.
+        /// <paramref name="hostServices"/> that cannot either: a host may register what its own services need only once the
+        /// plugins are loaded.
         /// </summary>
         /// <exception cref="PluginRefusedException">One cannot be made because of the plugin.</exception>
         public static void Try(IServiceCollection hostServices, IServiceCollection withPlugin)
