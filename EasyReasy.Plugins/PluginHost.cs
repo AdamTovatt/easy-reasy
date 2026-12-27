@@ -1,0 +1,60 @@
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace EasyReasy.Plugins
+{
+    /// <summary>
+    /// What one host's plugins are, and what it does with them. A <see cref="PluginLoader{TPlugin, TSection, TRegistrations}"/>
+    /// loads plugins by it. Whatever <see cref="ReadSection"/>, <see cref="Register"/> or <see cref="Prepare"/> throws skips
+    /// the plugin it was called for, with the message as part of the reason, and leaves nothing of it behind.
+    /// </summary>
+    /// <typeparam name="TPlugin">The entry interface of the host's contract, which a plugin's server assembly has one public class implementing.</typeparam>
+    /// <typeparam name="TSection">The host's own part of <c>plugin.json</c>.</typeparam>
+    /// <typeparam name="TRegistrations">What a plugin registered beyond its services.</typeparam>
+    public abstract class PluginHost<TPlugin, TSection, TRegistrations>
+        where TPlugin : class
+        where TSection : notnull
+        where TRegistrations : class
+    {
+        /// <summary>The <c>api</c> a <c>plugin.json</c> must name to be loaded.</summary>
+        public abstract int Api { get; }
+
+        /// <summary>What the setting that names the plugins folder is called, for messages.</summary>
+        public abstract string FolderSetting { get; }
+
+        /// <summary>
+        /// The simple names of the assemblies every plugin gets from the host, whatever copy it brings: the framework's
+        /// (<see cref="FrameworkAssemblies.NamesIn"/>), and any other whose types the contract exposes. The assembly of
+        /// <typeparamref name="TPlugin"/> is always one. A plugin built against a later version of one than the host has is refused.
+        /// </summary>
+        public abstract IEnumerable<string> SharedAssemblies { get; }
+
+        /// <summary>
+        /// Reads the host's own part of <c>plugin.json</c>. A <see cref="PluginRefusedException"/> refuses the plugin with
+        /// its message alone as the reason.
+        /// </summary>
+        /// <param name="manifest">The whole file, valid only during the call: what is kept of it is cloned.</param>
+        /// <param name="identity">Which plugin it is of.</param>
+        public abstract TSection ReadSection(JsonElement manifest, PluginIdentity identity);
+
+        /// <summary>
+        /// Has the plugin register what it adds, and answers what that is beyond services. It is run at startup, by
+        /// <see cref="PluginCheckCommand"/> and in child processes, so it may have no effects of its own.
+        /// </summary>
+        /// <param name="plugin">The plugin's entry, made anew.</param>
+        /// <param name="manifest">Its <c>plugin.json</c>.</param>
+        /// <param name="services">
+        /// The plugin's own copy of the host's services, to add its own to: a copy rather than an empty collection, since
+        /// the framework's own registrations (<c>AddHttpClient</c>, <c>AddLogging</c>) add to what is already there.
+        /// </param>
+        public abstract TRegistrations Register(TPlugin plugin, PluginManifest<TSection> manifest, IServiceCollection services);
+
+        /// <summary>
+        /// The last step of loading a plugin at startup, and at startup only, after which nothing of the plugin's can fail to
+        /// load: it may have effects, such as bringing the plugin's database up to its schema. None of the plugin's services runs yet.
+        /// </summary>
+        public virtual void Prepare(LoadedPlugin<TSection, TRegistrations> plugin)
+        {
+        }
+    }
+}

@@ -48,6 +48,7 @@ jobs:
           auth-testing)  PROJECT="EasyReasy.Auth.Testing";        TEST_PROJECT="EasyReasy.Auth.Testing.Tests" ;;
           byteshelf)     PROJECT="EasyReasy.ByteShelfProvider";   TEST_PROJECT="EasyReasy.ByteShelfProvider.Tests" ;;
           env)           PROJECT="EasyReasy.EnvironmentVariables"; TEST_PROJECT="EasyReasy.EnvironmentVariables.Tests" ;;
+          plugins)       PROJECT="EasyReasy.Plugins";             TEST_PROJECT="EasyReasy.Plugins.Tests" ;;
           vectorstorage) PROJECT="EasyReasy.VectorStorage";       TEST_PROJECT="EasyReasy.VectorStorage.Tests" ;;
           *)             echo "Unknown package: $PACKAGE" && exit 1 ;;
         esac

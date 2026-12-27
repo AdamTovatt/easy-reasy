@@ -17,8 +17,10 @@ As the system grew, **EasyReasy.ByteShelfProvider** was added to extend the same
 **EasyReasy.Auth** and **EasyReasy.Auth.Client** were introduced to provide seamless authentication experiences. JWT token management, claims handling, and client-side authentication all follow the same principles of simplicity and type safety.
 
 ### Vector Storage and AI
-**EasyReasy.VectorStorage** represents the latest expansion, offering high-performance vector similarity search with cosine similarity. Even in the complex world of AI and vector operations, the same easy-to-use approach prevails.
+**EasyReasy.VectorStorage** offers high-performance vector similarity search with cosine similarity. Even in the complex world of AI and vector operations, the same easy-to-use approach prevails.
 
+### Plugins
+**EasyReasy.Plugins** lets a server take plugins from folders, generic over the server's own plugin contract. As everywhere else, problems show at startup: a plugin that cannot be loaded is skipped with the reason.
 
 ## Projects
 
@@ -34,6 +36,7 @@ As the system grew, **EasyReasy.ByteShelfProvider** was added to extend the same
 | [EasyReasy.Auth.Microsoft](EasyReasy.Auth.Microsoft/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.Auth.Microsoft-blue.svg)](https://www.nuget.org/packages/EasyReasy.Auth.Microsoft) | Microsoft (Entra ID) sign-in for EasyReasy.Auth, on EasyReasy.Auth.OpenIdConnect's code flow, with tenant rules and a second factor through Conditional Access |
 | [EasyReasy.Auth.Saml](EasyReasy.Auth.Saml/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.Auth.Saml-blue.svg)](https://www.nuget.org/packages/EasyReasy.Auth.Saml) | SAML 2.0 service-provider sign-in for EasyReasy.Auth, with pinned identity provider certificates, a signed assertion answering a request once in the browser that began it, and re-check rules |
 | [EasyReasy.Auth.Testing](EasyReasy.Auth.Testing/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.Auth.Testing-blue.svg)](https://www.nuget.org/packages/EasyReasy.Auth.Testing) | Test helpers for EasyReasy.Auth apps: a software WebAuthn authenticator, to test passkey and security-key endpoints against the real verifier, and an OAuth test client with an in-memory store and a metadata document server, to drive the OAuth 2.1 authorization server end to end; never referenced from production code |
+| [EasyReasy.Plugins](EasyReasy.Plugins/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.Plugins-blue.svg)](https://www.nuget.org/packages/EasyReasy.Plugins) | Loads plugins into an ASP.NET Core server from folders at startup: services, controllers and web UI files, each plugin with its own packages |
 | [EasyReasy.VectorStorage](EasyReasy.VectorStorage/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.VectorStorage-blue.svg)](https://www.nuget.org/packages/EasyReasy.VectorStorage) | High-performance vector similarity search with cosine similarity |
 
 
