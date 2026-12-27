@@ -27,7 +27,7 @@ export type SharedModule = AppModule | PackageModule;
 
 /** An app that takes plugins, and what they are built against. */
 export interface PluginBuildHost {
-  /** Lowercase letters, digits and hyphens. Starts the names of what is the host's in a build, and of a plugin's release. */
+  /** Lowercase letters, digits and hyphens. Starts the names of what is the host's in a build. */
   name: string;
   /** The full path of the app's folder, which holds its package.json: where the shared modules are looked for. */
   root: string;
@@ -42,8 +42,8 @@ export interface PluginBuildHost {
   appStyles: Partial<Config>;
   /** The full paths of stylesheets that define more of the app's utilities, in `@layer utilities` or `components`. */
   appStylesheets?: readonly string[];
-  /** The version a built plugin gets. */
-  version: string;
+  /** The version every built plugin gets, for plugins released with the app. The one in its own `plugin.json` when left out. */
+  version?: string;
   /** Checks of the host's own, run as part of every plugin's build. */
   checks?: readonly Plugin[];
 }

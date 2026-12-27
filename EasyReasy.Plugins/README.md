@@ -185,8 +185,9 @@ that links to its route `list` by name asks for `plugins/{id}/list`. Endpoints a
 middleware, are its full trust.
 
 Every host says who may call them, in `AccessTo`, which is asked for each action with the attributes on its controller and on it.
-It is asked as a plugin is loaded and again whenever the server builds its endpoints, so it must have no effects and always give
-the same answer: what it throws once the plugin is loaded fails the server, not the plugin.
+It is asked once about each action, as the plugin is loaded, and the answer holds while the server runs. An action that only a
+later change to the host's MVC brings is asked about when it appears, and what `AccessTo` throws then fails the server, not the
+plugin.
 
 - A policy guards the action whatever it declares, `[AllowAnonymous]` included. Roles, schemes and named policies of an
   `[Authorize]` of its own hold too; a plain `[Authorize]` asks for this policy, not the host's default one. A host that does

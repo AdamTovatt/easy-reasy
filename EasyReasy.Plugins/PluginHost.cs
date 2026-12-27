@@ -44,8 +44,9 @@ namespace EasyReasy.Plugins
         /// this policy rather than the host's default. Null leaves the action as it is written: open to anyone, unless it or
         /// the host's fallback policy says otherwise.
         /// <para>
-        /// It is asked as a plugin is loaded and again whenever the server builds its endpoints, so it must have no effects and
-        /// always give the same answer. What it throws once the plugin is loaded fails the server, not the plugin.
+        /// It is asked once about each action, as the plugin is loaded, and the answer holds while the server runs. An action
+        /// that only a later change to the host's MVC brings is asked about when it appears, and what this throws then fails
+        /// the server, not the plugin.
         /// </para>
         /// <para>It is not asked about the plugin's web UI files, which anyone may read.</para>
         /// </summary>

@@ -28,6 +28,7 @@ describe('buildPlugin', () => {
 
     expect(status, stdout + stderr).toBe(0);
     expect(folder.read('dist/ui/plugin.js')).toContain('from"react"');
+    expect(JSON.parse(folder.read('dist/plugin.json'))).toEqual({ id: 'probe', name: 'Probe', api: 1, version: '2.3.4' });
   });
 
   it('fails on a wrong type, saying where, and builds nothing', () => {

@@ -26,7 +26,7 @@ describe('building a plugin', () => {
 
   beforeEach(() => {
     folder.write({
-      'plugin.json': '{ "id": "probe", "name": "Probe", "api": 1 }',
+      'plugin.json': '{ "id": "probe", "name": "Probe", "api": 1, "version": "0.4.0" }',
       'src/plugin.css': '@tailwind components; @tailwind utilities;',
       'src/plugin.tsx': `
         import { lazy, useState } from 'react';
@@ -50,10 +50,10 @@ describe('building a plugin', () => {
     });
   });
 
-  it('writes its plugin.json with the host\'s version', async () => {
+  it('writes its plugin.json', async () => {
     await buildProbe();
 
-    expect(JSON.parse(folder.read('dist/plugin.json'))).toEqual({ id: 'probe', name: 'Probe', api: 1, version: '2.3.4' });
+    expect(JSON.parse(folder.read('dist/plugin.json'))).toEqual({ id: 'probe', name: 'Probe', api: 1, version: '0.4.0' });
   });
 
   it('leaves what the app shares to be imported', async () => {

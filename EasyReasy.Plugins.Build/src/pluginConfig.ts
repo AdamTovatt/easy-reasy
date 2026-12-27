@@ -26,7 +26,7 @@ export function pluginConfig(host: PluginBuildHost, folder: string, manifest: Pl
       react(),
       sharedWithTheApp(host),
       ownClassesOnly(host),
-      writesManifest(host, { ...manifest, version: host.version }),
+      writesManifest(host, manifest),
       ...(host.checks ?? []),
     ],
     css: {
