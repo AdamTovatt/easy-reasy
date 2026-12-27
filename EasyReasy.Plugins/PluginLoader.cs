@@ -1,0 +1,242 @@
+using System.Reflection;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.ApplicationParts;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+
+namespace EasyReasy.Plugins
+{
+    /// <summary>
+    /// Loads a host's plugins. Loading one runs its code with the host's own trust; what goes wrong in loading it, in
+    /// registering what it adds, in its services or controllers as the host would build them or in preparing it is the plugin's
+    /// failure alone. What a loaded plugin does afterwards, as in a hosted service, is the host's.
+    /// </summary>
+    /// <typeparam name="TPlugin">The entry interface of the host's contract.</typeparam>
+    /// <typeparam name="TSection">The host's own part of <c>plugin.json</c>.</typeparam>
+    /// <typeparam name="TRegistrations">What a plugin registered beyond its services.</typeparam>
+    public sealed class PluginLoader<TPlugin, TSection, TRegistrations>
+        where TPlugin : class
+        where TSection : notnull
+        where TRegistrations : class
+    {
+        private readonly PluginHost<TPlugin, TSection, TRegistrations> _host;
+        private readonly PluginManifestReader<TSection> _manifests;
+        private readonly SharedAssemblyNames _shared;
+
+        /// <summary>Makes the loader of the plugins of <paramref name="host"/>.</summary>
+        public PluginLoader(PluginHost<TPlugin, TSection, TRegistrations> host)
+        {
+            _host = host;
+            _manifests = new PluginManifestReader<TSection>(host.Api, host.ReadSection);
+            _shared = new SharedAssemblyNames(host.SharedAssemblies.Append(typeof(TPlugin).Assembly.GetName().Name!));
+        }
+
+        /// <summary>
+        /// Loads the plugins in <paramref name="pluginsFolder"/> as the host starts, in order of id, adding what each registers
+        /// to the host's own registrations, which must all be there. One that cannot be loaded is logged and skipped, leaving
+        /// both the services and the controllers as they were, as are those that share an id. (Not undone is what a
+        /// registration did to an object registered before it, such as the names <c>AddHttpClient&lt;T&gt;</c> keeps.)
+        /// </summary>
+        /// <param name="pluginsFolder">The folder whose folders are the plugins; none are loaded when it is null or blank, or cannot be read, which is logged.</param>
+        /// <param name="mvc">The host's services and controllers.</param>
+        /// <param name="logger">Told of each plugin loaded or skipped.</param>
+        public PluginCatalog<TSection, TRegistrations> LoadAll(string? pluginsFolder, IMvcBuilder mvc, ILogger logger)
+        {
+            List<LoadedPlugin<TSection, TRegistrations>> loaded = new List<LoadedPlugin<TSection, TRegistrations>>();
+            List<SkippedPlugin> skipped = new List<SkippedPlugin>();
+            IReadOnlyList<PluginCandidate<TSection>> candidates = FindOrLog(pluginsFolder, logger);
+            ILookup<string?, PluginCandidate<TSection>> byId = candidates.ToLookup(candidate => candidate.Id);
+
+            foreach (PluginCandidate<TSection> candidate in candidates.OrderBy(candidate => candidate.Id, StringComparer.Ordinal))
+            {
+                try
+                {
+                    PluginCandidate<TSection>? other = candidate.Id == null ? null : byId[candidate.Id].FirstOrDefault(each => each.Folder != candidate.Folder);
+                    if (other != null)
+                    {
+                        throw new PluginRefusedException($"The plugin in {other.Folder} has the id {candidate.Id} too.");
+                    }
+
+                    LoadedPlugin<TSection, TRegistrations> plugin = LoadAtStartup(candidate, mvc);
+                    loaded.Add(plugin);
+                    logger.LogInformation("Loaded the plugin {Id} {Version} from {Folder}.", plugin.Manifest.Id, plugin.Manifest.Version, candidate.Folder);
+                }
+                catch (PluginRefusedException refusal)
+                {
+                    logger.LogError(refusal.InnerException, "Skipped the plugin in {Folder}: {Reason}", candidate.Folder, refusal.Message);
+                    skipped.Add(candidate.SkippedFor(refusal.Message));
+                }
+            }
+
+            return new PluginCatalog<TSection, TRegistrations>(loaded, skipped.OrderBy(plugin => plugin.Folder, StringComparer.Ordinal).ToList());
+        }
+
+        /// <summary>
+        /// Loads the plugin in <paramref name="folder"/> as <see cref="LoadAll"/> does, but for
+        /// <see cref="PluginHost{TPlugin, TSection, TRegistrations}.Prepare"/>, to tell whether the host would load it. What it
+        /// registers is thrown away.
+        /// </summary>
+        /// <exception cref="PluginRefusedException">It cannot be loaded.</exception>
+        public LoadedPlugin<TSection, TRegistrations> Check(string folder, IMvcBuilder mvc)
+        {
+            using TrialParts parts = new TrialParts(mvc.PartManager);
+            return Load(Read(folder), mvc).Plugin;
+        }
+
+        /// <summary>
+        /// Has the plugin in <paramref name="folder"/> register what it adds, and no more, for a child process to do its work
+        /// in: its controllers and web UI are not looked at, it is not prepared, and <paramref name="services"/>, the host's
+        /// own, get none of its services.
+        /// </summary>
+        /// <exception cref="PluginRefusedException">It cannot be loaded, or has no server assembly.</exception>
+        public RegisteredPlugin<TSection, TRegistrations> RegisterOnly(string folder, IServiceCollection services)
+        {
+            PluginManifest<TSection> manifest = ManifestOf(Read(folder));
+            return manifest.ServerAssemblyPath == null
+                ? throw new PluginRefusedException($"The plugin in {manifest.Folder} has no server assembly.")
+                : Register(manifest, manifest.ServerAssemblyPath, services).Plugin;
+        }
+
+        /// <summary>
+        /// The plugins in <paramref name="pluginsFolder"/> as they are now, loading none: every folder directly under it, and
+        /// every link, so that one that leads to no folder is told of rather than left out. A folder that several lead to is found once.
+        /// </summary>
+        /// <exception cref="PluginsFolderException">The folder cannot be read, which says nothing of what plugins there are.</exception>
+        public IReadOnlyList<PluginCandidate<TSection>> Find(string pluginsFolder)
+        {
+            try
+            {
+                return Directory.GetFileSystemEntries(pluginsFolder)
+                    .Where(entry => Directory.Exists(entry) || new FileInfo(entry).LinkTarget != null)
+                    .Select(Read)
+                    .DistinctBy(candidate => candidate.Folder)
+                    .ToList();
+            }
+            catch (Exception exception)
+            {
+                throw new PluginsFolderException($"{_host.FolderSetting}, {pluginsFolder}, could not be read: {exception.Message}", exception);
+            }
+        }
+
+        /// <summary>What the <c>plugin.json</c> in <paramref name="folder"/>, which need not exist, says, loading nothing.</summary>
+        public PluginCandidate<TSection> Read(string folder)
+        {
+            return _manifests.Read(folder);
+        }
+
+        private IReadOnlyList<PluginCandidate<TSection>> FindOrLog(string? pluginsFolder, ILogger logger)
+        {
+            if (string.IsNullOrWhiteSpace(pluginsFolder))
+            {
+                return [];
+            }
+
+            try
+            {
+                return Find(pluginsFolder);
+            }
+            catch (PluginsFolderException exception)
+            {
+                logger.LogError("No plugins are loaded: {Problem}", exception.Message);
+                return [];
+            }
+        }
+
+        private LoadedPlugin<TSection, TRegistrations> LoadAtStartup(PluginCandidate<TSection> candidate, IMvcBuilder mvc)
+        {
+            using TrialParts parts = new TrialParts(mvc.PartManager);
+            (LoadedPlugin<TSection, TRegistrations> plugin, IServiceCollection services) = Load(candidate, mvc);
+            Attempt("It could not be prepared", () => _host.Prepare(plugin));
+
+            parts.Keep();
+            Replace(mvc.Services, services);
+            return plugin;
+        }
+
+        /// <summary>
+        /// Loads a plugin, its controllers added to the host's, which the caller's <see cref="TrialParts"/> takes away again.
+        /// Answers the host's services with the plugin's among them, as a collection of their own.
+        /// </summary>
+        private (LoadedPlugin<TSection, TRegistrations> Plugin, IServiceCollection Services) Load(PluginCandidate<TSection> candidate, IMvcBuilder mvc)
+        {
+            PluginManifest<TSection> manifest = ManifestOf(candidate);
+            PluginUi? ui = Attempt("Its ui folder could not be read", () => PluginUiReader.Read(manifest.Id, manifest.Folder));
+            if (manifest.ServerAssemblyPath == null)
+            {
+                return (new LoadedPlugin<TSection, TRegistrations>(manifest, ui, null), CopyOf(mvc.Services));
+            }
+
+            (RegisteredPlugin<TSection, TRegistrations> registered, Assembly assembly, IServiceCollection services) = Register(manifest, manifest.ServerAssemblyPath, mvc.Services);
+            Attempt("Its services could not be made", () => ServiceValidation.Try(mvc.Services, services));
+
+            // Here rather than the host's to add, so that no host lets a plugin's controllers take its own addresses.
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IActionDescriptorProvider, PluginRouteProvider>());
+            mvc.PartManager.ApplicationParts.Add(new AssemblyPart(assembly));
+            Attempt("Its controllers could not be built", () => ControllerEndpoints.Try(manifest.Id, services, mvc.PartManager));
+
+            return (new LoadedPlugin<TSection, TRegistrations>(manifest, ui, registered.Registrations), services);
+        }
+
+        private (RegisteredPlugin<TSection, TRegistrations> Plugin, Assembly Assembly, IServiceCollection Services) Register(PluginManifest<TSection> manifest, string assemblyPath, IServiceCollection hostServices)
+        {
+            PluginAssembly loaded = Attempt("Its server assembly could not be loaded", () => PluginAssembly.Load(manifest.Id, assemblyPath, _shared, typeof(TPlugin)));
+            IServiceCollection services = CopyOf(hostServices);
+            TRegistrations registrations = Attempt("Registering its services failed", () => _host.Register((TPlugin)Activator.CreateInstance(loaded.Entry)!, manifest, services));
+            return (new RegisteredPlugin<TSection, TRegistrations>(manifest, registrations), loaded.Assembly, services);
+        }
+
+        private static PluginManifest<TSection> ManifestOf(PluginCandidate<TSection> candidate)
+        {
+            return candidate switch
+            {
+                ReadablePlugin<TSection> readable => readable.Manifest,
+                UnreadablePlugin<TSection> unreadable => throw new PluginRefusedException(unreadable.Skipped.Reason),
+                _ => throw new InvalidOperationException($"No way to load a {candidate.GetType().Name}."),
+            };
+        }
+
+        private static ServiceCollection CopyOf(IServiceCollection services)
+        {
+            ServiceCollection copy = new ServiceCollection();
+            Replace(copy, services);
+            return copy;
+        }
+
+        private static void Replace<T>(ICollection<T> items, IEnumerable<T> replacement)
+        {
+            items.Clear();
+            foreach (T item in replacement)
+            {
+                items.Add(item);
+            }
+        }
+
+        private static void Attempt(string failure, Action step)
+        {
+            Attempt<object?>(failure, () =>
+            {
+                step();
+                return null;
+            });
+        }
+
+        /// <summary>Runs <paramref name="step"/>, whose failure, whatever it is, is the plugin's.</summary>
+        private static T Attempt<T>(string failure, Func<T> step)
+        {
+            try
+            {
+                return step();
+            }
+            catch (PluginRefusedException)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                Exception cause = PluginFailure.CauseOf(exception);
+                throw new PluginRefusedException($"{failure}: {cause.Message}", cause);
+            }
+        }
+    }
+}

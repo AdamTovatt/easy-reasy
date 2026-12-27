@@ -1,0 +1,21 @@
+<Project>
+
+  <!--
+    Embeds the names of the framework's assemblies in the host, which FrameworkAssemblies.NamesIn reads. Written at
+    build, since at run time a self-contained publish has them in one folder with the host's own packages.
+  -->
+  <Target Name="EmbedFrameworkAssemblyNames" DependsOnTargets="ResolveTargetingPackAssets" BeforeTargets="AssignTargetPaths">
+    <PropertyGroup>
+      <_FrameworkAssemblyNamesFile>$(IntermediateOutputPath)framework-assemblies.txt</_FrameworkAssemblyNamesFile>
+    </PropertyGroup>
+    <ItemGroup>
+      <_FrameworkAssemblyName Include="@(Reference->'%(Filename)')" Condition="'%(Reference.FrameworkReferenceName)' != ''" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_FrameworkAssemblyNamesFile)" Lines="@(_FrameworkAssemblyName)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(_FrameworkAssemblyNamesFile)" LogicalName="EasyReasy.Plugins.FrameworkAssemblies.txt" />
+      <FileWrites Include="$(_FrameworkAssemblyNamesFile)" />
+    </ItemGroup>
+  </Target>
+
+</Project>
