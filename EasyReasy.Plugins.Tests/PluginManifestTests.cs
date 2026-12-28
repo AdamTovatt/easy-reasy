@@ -1,3 +1,4 @@
+using System.Text;
 using EasyReasy.Plugins.Tests.TestUtilities;
 using SampleContract;
 
@@ -8,8 +9,7 @@ namespace EasyReasy.Plugins.Tests
     public sealed class PluginManifestTests : IDisposable
     {
         private readonly PluginFolders _folders = new PluginFolders();
-        private readonly PluginLoader<ISamplePlugin, string, IReadOnlyList<string>> _loader =
-            new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(new SampleHost());
+        private readonly PluginLoader<ISamplePlugin, string, IReadOnlyList<string>> _loader = new SampleHost().Loader();
 
         [TestMethod]
         public void Read_ValidManifest_TakesEverythingFromIt()
@@ -20,6 +20,18 @@ namespace EasyReasy.Plugins.Tests
             Assert.AreEqual(
                 new ReadablePlugin<string>(new PluginManifest<string>(new PluginIdentity("my-plugin2", "My plugin", "1.0", folder), Path.Combine(folder, "server", "My.dll"), "red")),
                 _loader.Read(folder));
+        }
+
+        [TestMethod]
+        public void Read_ManifestStartingWithAByteOrderMark_IsRead()
+        {
+            string folder = _folders.Add("markdown", null);
+            File.WriteAllText(Path.Combine(folder, "plugin.json"), PluginFolders.Manifest("markdown"), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+            Assert.AreEqual(0xEF, File.ReadAllBytes(Path.Combine(folder, "plugin.json"))[0]);
+            PluginCandidate<string> candidate = _loader.Read(folder);
+            Assert.IsInstanceOfType<ReadablePlugin<string>>(candidate);
+            Assert.AreEqual("markdown", candidate.Id);
         }
 
         [TestMethod]

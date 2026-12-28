@@ -52,7 +52,7 @@ export const host = definePluginHost({
 | `appStyles` | The app's whole Tailwind config, to tell which classes are its utilities. |
 | `appStylesheets` | Full paths of stylesheets defining more of them. |
 | `version` | Written into every built `plugin.json`, for plugins released with the app. Left out, each plugin gives its own there. |
-| `checks` | Vite plugins of the host's own, run in every plugin's build, which they may fail: [an example](#checks-of-the-hosts-own). |
+| `checks` | From a plugin's `plugin.json` to Vite plugins run in its build, any of which may refuse it: [an example](#checks-of-the-hosts-own). |
 
 Of a shared module:
 
@@ -127,21 +127,21 @@ A plugin's own is then `{ "extends": "../tsconfig.plugins.json", "include": ["sr
 
 ### Checks of the host's own
 
-A check is a Vite plugin that throws. A host that releases `shop-linux-x64.zip` and its plugins as `shop-<id>.zip` side by side,
-with an updater picking the server's by how its name ends, refuses the ids that would read as a server's:
+`checks` is given the plugin's `plugin.json` and answers Vite plugins to run in its build. A check refuses the plugin by throwing
+a `PluginRefusedError`, in any hook of such a plugin, or at once when it needs the manifest alone. A host that releases `shop-linux-x64.zip` and its
+plugins as `shop-<id>.zip` side by side, with an updater picking the server's by how its name ends, refuses the ids that would
+read as a server's:
 
 ```ts
-import { basename } from 'node:path';
-import type { Plugin } from 'vite';
+import { definePluginHost, PluginRefusedError } from '@easyreasy/plugin-build';
 
-const noServerNames: Plugin = {
-  name: 'shop:no-server-names',
-  // A plugin's folder is named after its id.
-  configResolved({ root }) {
-    const id = basename(root);
-    if (/(^|-)(linux|osx|win)(-|$)/.test(id)) throw new Error(`shop-${id}.zip would read as a server's release.`);
+export const host = definePluginHost({
+  // ...
+  checks: ({ id }) => {
+    if (/(^|-)(linux|osx|win)(-|$)/.test(id)) throw new PluginRefusedError(`shop-${id}.zip would read as a server's release.`);
+    return [];
   },
-};
+});
 ```
 
 ## A plugin
@@ -157,9 +157,12 @@ server/             a .NET project, when plugin.json names a serverAssembly
 ```
 
 `node <app>/buildPlugin.ts` in that folder checks its types, builds `src/plugin.tsx` with what it imports, publishes `server`, and
-leaves the plugin folder for the server in `dist`. An SVG imported as `./icon.svg?react` is a component. The build fails on:
+leaves the plugin folder for the server in `dist`. A plugin that is refused gets the reason written and the exit code 1, and
+`buildPlugin` answers `false`, for a script with more to do; it throws on anything unexpected. An SVG imported as
+`./icon.svg?react` is a component. The build refuses a plugin for:
 
 - a wrong type, a failed check of the host's or a failed `dotnet publish`,
+- an import that is not found, or a stylesheet or an SVG with an error in it,
 - an id that is not the folder's name, or not lowercase letters, digits and hyphens,
 - a plugin without a version, where the host gives none,
 - a module of a shared package that is not shared itself, such as `react-dom/client`: it would bring a second React,

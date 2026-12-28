@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import type { Config } from 'tailwindcss';
 import { normalizePath, type Plugin } from 'vite';
+import type { PluginManifest } from './pluginManifest.ts';
 
 /** A module of the app's own that plugins get from it. */
 export interface AppModule {
@@ -44,8 +45,11 @@ export interface PluginBuildHost {
   appStylesheets?: readonly string[];
   /** The version every built plugin gets, for plugins released with the app. The one in its own `plugin.json` when left out. */
   version?: string;
-  /** Checks of the host's own, run as part of every plugin's build. */
-  checks?: readonly Plugin[];
+  /**
+   * Checks of the host's own on the plugin with this `plugin.json`: Vite plugins to run in its build. A check refuses the plugin
+   * by throwing a `PluginRefusedError`, here when it needs the manifest alone, or in any hook.
+   */
+  checks?: (manifest: PluginManifest) => readonly Plugin[];
 }
 
 /** Types a host as it is written down. */
