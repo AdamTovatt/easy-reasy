@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 
 namespace EasyReasy.Plugins
@@ -13,6 +14,15 @@ namespace EasyReasy.Plugins
         {
             _manager = manager;
             _before = manager.ApplicationParts.ToArray();
+        }
+
+        /// <summary>The host's own, with what was added.</summary>
+        public ApplicationPartManager Manager => _manager;
+
+        /// <summary>Has the host look for controllers in <paramref name="assembly"/> too.</summary>
+        public void Add(Assembly assembly)
+        {
+            _manager.ApplicationParts.Add(new AssemblyPart(assembly));
         }
 
         /// <summary>Has what was added stay.</summary>

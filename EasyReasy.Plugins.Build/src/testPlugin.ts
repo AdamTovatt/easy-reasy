@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { normalizePath, type Plugin } from 'vite';
 import svgr from 'vite-plugin-svgr';
 import type { ViteUserConfig } from 'vitest/config';
-import { type PluginBuildHost, packageOf, packagesFrom, sharedPackages, sourceOf } from './pluginHost.ts';
+import { type PluginBuildHost, packageOf, appPackageJson, sharedPackages, sourceOf } from './pluginHost.ts';
 
 export interface PluginTestOptions {
   /** Which test files to run, by part of their path. All of them when left out. */
@@ -52,7 +52,7 @@ function modulesOfTheApp(host: PluginBuildHost, modules: Readonly<Record<string,
     resolveId(id) {
       const source = files.get(id);
       if (source) return sourceOf(host, source);
-      return packages.has(packageOf(id)) ? this.resolve(id, packagesFrom(host), { skipSelf: true }) : undefined;
+      return packages.has(packageOf(id)) ? this.resolve(id, appPackageJson(host), { skipSelf: true }) : undefined;
     },
   };
 }
@@ -67,7 +67,7 @@ function requiresFromTheApp(host: PluginBuildHost, ofThePlugin: string): string 
     import { pathToFileURL } from 'node:url';
     const packages = new Set(${JSON.stringify([...sharedPackages(host)])});
     const ofThePlugin = ${JSON.stringify(`${pathToFileURL(ofThePlugin).href}/`)};
-    const app = ${JSON.stringify(pathToFileURL(packagesFrom(host)).href)};
+    const app = ${JSON.stringify(pathToFileURL(appPackageJson(host)).href)};
     const { resolve } = createRequire(app);
     ${packageOf.toString()}
     registerHooks({

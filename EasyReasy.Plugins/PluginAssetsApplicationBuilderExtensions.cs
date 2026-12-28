@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Builder;
-using Microsoft.Extensions.FileProviders;
 
 namespace EasyReasy.Plugins
 {
@@ -17,7 +16,7 @@ namespace EasyReasy.Plugins
             {
                 app.UseStaticFiles(new StaticFileOptions
                 {
-                    FileProvider = new PhysicalFileProvider(ui.Folder),
+                    FileProvider = new UiFileProvider(ui.Folder),
                     RequestPath = ui.RequestPath,
 
                     // For good: the address changes with the contents.

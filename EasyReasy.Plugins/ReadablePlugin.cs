@@ -15,6 +15,11 @@ namespace EasyReasy.Plugins
         /// <inheritdoc/>
         public override string? Version => Manifest.Version;
 
+        internal override PluginManifest<TSection> RequireManifest()
+        {
+            return Manifest;
+        }
+
         internal override SkippedPlugin SkippedFor(string reason)
         {
             return new SkippedPlugin { Folder = Folder, Id = Id, Name = Manifest.Name, Version = Version, Reason = reason };

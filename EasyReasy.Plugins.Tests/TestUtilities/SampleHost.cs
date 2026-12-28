@@ -26,6 +26,11 @@ namespace EasyReasy.Plugins.Tests.TestUtilities
 
         public Func<IReadOnlyList<Attribute>, AuthorizationPolicy?> OnAccessTo { get; set; } = attributes => null;
 
+        public PluginLoader<ISamplePlugin, string, IReadOnlyList<string>> Loader()
+        {
+            return new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(this);
+        }
+
         public override string ReadSection(JsonElement manifest, PluginIdentity identity)
         {
             OnReadSection(identity);

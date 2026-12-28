@@ -24,7 +24,7 @@ export function pluginConfig(host: PluginBuildHost, folder: string, manifest: Pl
     plugins: [
       svgr(),
       react(),
-      sharedWithTheApp(host),
+      refuseUnshared(host),
       ownClassesOnly(host),
       writesManifest(host, manifest),
       ...(host.checks ?? []),
@@ -51,7 +51,8 @@ export function pluginConfig(host: PluginBuildHost, folder: string, manifest: Pl
         output: {
           entryFileNames: 'ui/plugin.js',
           chunkFileNames: 'ui/[name]-[hash].js',
-          assetFileNames: (asset) => (asset.names.some((name) => name.endsWith('.css')) ? 'ui/plugin.css' : 'ui/[name]-[hash][extname]'),
+          // Vite's one stylesheet, whose original name is this alone. One imported by its address, with `?url`, has its path.
+          assetFileNames: ({ originalFileNames }) => (originalFileNames.includes('style.css') ? 'ui/plugin.css' : 'ui/[name]-[hash][extname]'),
         },
       },
     },
@@ -59,12 +60,12 @@ export function pluginConfig(host: PluginBuildHost, folder: string, manifest: Pl
 }
 
 /** Refuses a module of a shared package that is not shared itself: bundled, it would bring a second React. */
-function sharedWithTheApp(host: PluginBuildHost): Plugin {
+function refuseUnshared(host: PluginBuildHost): Plugin {
   const names = sharedNames(host);
   const packages = sharedPackages(host);
 
   return {
-    name: `${host.name}:shared-with-the-app`,
+    name: `${host.name}:refuse-unshared`,
     enforce: 'pre',
     resolveId(id, importer) {
       if (!names.includes(id) && packages.has(packageOf(id))) {

@@ -63,6 +63,16 @@ namespace EasyReasy.Plugins.Tests.TestUtilities
             return folder;
         }
 
+        /// <summary>Makes a plugin whose one controller has an action on the route <paramref name="template"/>, and answers its folder.</summary>
+        public string AddWithController(string template)
+        {
+            return AddEmitted(assembly =>
+            {
+                assembly.AddEntry("Entry");
+                assembly.AddController(template);
+            });
+        }
+
         public static void Write(string folder, string relativePath, string contents)
         {
             string path = Path.Combine(folder, relativePath);

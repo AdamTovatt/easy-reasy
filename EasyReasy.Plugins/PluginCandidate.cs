@@ -21,6 +21,10 @@ namespace EasyReasy.Plugins
         /// <summary>The plugin's version; null when the file names none.</summary>
         public abstract string? Version { get; }
 
+        /// <summary>What its <c>plugin.json</c> says.</summary>
+        /// <exception cref="PluginRefusedException">It is not valid, or for another host.</exception>
+        internal abstract PluginManifest<TSection> RequireManifest();
+
         /// <summary>The plugin as one skipped for <paramref name="reason"/>.</summary>
         internal abstract SkippedPlugin SkippedFor(string reason);
     }

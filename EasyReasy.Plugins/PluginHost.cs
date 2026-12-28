@@ -21,15 +21,11 @@ namespace EasyReasy.Plugins
         /// <summary>The <c>api</c> a <c>plugin.json</c> must name to be loaded.</summary>
         public abstract int Api { get; }
 
-        /// <summary>What the setting that names the plugins folder is called, for messages.</summary>
-        public abstract string FolderSetting { get; }
-
         /// <summary>
-        /// The simple names of the framework's assemblies, which every plugin gets from the host, whatever copy it brings:
-        /// those embedded in the assembly of the host's own class. Overridden when another project references this package,
-        /// with <see cref="FrameworkAssemblies.NamesIn"/> of that one's.
+        /// The name of the setting the host reads the plugins folder from, for the message that the folder cannot be read. Only the
+        /// name is used: the folder itself is given to <see cref="PluginLoader{TPlugin, TSection, TRegistrations}.LoadAll"/>.
         /// </summary>
-        public virtual IEnumerable<string> FrameworkAssemblyNames => FrameworkAssemblies.NamesIn(GetType().Assembly);
+        public abstract string FolderSetting { get; }
 
         /// <summary>
         /// The simple names of the assemblies that every plugin gets from the host beside the framework's and that of
@@ -41,8 +37,9 @@ namespace EasyReasy.Plugins
         /// <summary>
         /// Who may call an action of a plugin's controllers. A policy guards it whatever it declares, <c>[AllowAnonymous]</c>
         /// included; roles, schemes and named policies of an <c>[Authorize]</c> of its own hold too, but a plain one asks for
-        /// this policy rather than the host's default. Null leaves the action as it is written: open to anyone, unless it or
-        /// the host's fallback policy says otherwise.
+        /// this policy rather than the host's default. Endpoint routing, ASP.NET Core's default, is required: with
+        /// <c>EnableEndpointRouting</c> off, plugins with a server assembly are skipped or the server does not start.
+        /// Null leaves the action as it is written: open to anyone, unless it or the host's fallback policy says otherwise.
         /// <para>
         /// It is asked once about each action, as the plugin is loaded, and the answer holds while the server runs. An action
         /// that only a later change to the host's MVC brings is asked about when it appears, and what this throws then fails
@@ -65,8 +62,9 @@ namespace EasyReasy.Plugins
         public abstract TSection ReadSection(JsonElement manifest, PluginIdentity identity);
 
         /// <summary>
-        /// Has the plugin register what it adds, and answers what that is beyond services. It is run at startup, by
-        /// <see cref="PluginCheckCommand"/> and in child processes, so it may have no effects of its own.
+        /// Calls the plugin's entry, so that it registers its services in <paramref name="services"/>, and returns whatever else
+        /// the host's contract lets it register. It is called at startup, by <see cref="PluginCheckCommand"/> and in child
+        /// processes, so it must do nothing else, such as write a file.
         /// </summary>
         /// <param name="plugin">The plugin's entry, made anew.</param>
         /// <param name="manifest">Its <c>plugin.json</c>.</param>
@@ -77,8 +75,9 @@ namespace EasyReasy.Plugins
         public abstract TRegistrations Register(TPlugin plugin, PluginManifest<TSection> manifest, IServiceCollection services);
 
         /// <summary>
-        /// The last step of loading a plugin at startup, and at startup only, after which nothing of the plugin's can fail to
-        /// load: it may have effects, such as bringing the plugin's database up to its schema. None of the plugin's services runs yet.
+        /// The last step of loading a plugin, taken only when the server starts, once everything else about the plugin has
+        /// loaded. It may have effects, such as bringing the plugin's database up to its schema. None of the plugin's services
+        /// runs yet.
         /// </summary>
         public virtual void Prepare(LoadedPlugin<TSection, TRegistrations> plugin)
         {

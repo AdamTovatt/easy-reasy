@@ -58,6 +58,16 @@ jobs:
     - name: Test
       run: npm test
 
+    # What the package builds, loaded by EasyReasy.Plugins: the two agree on the files of a plugin's folder by name alone.
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: 10.0.x
+
+    - name: Test with EasyReasy.Plugins
+      working-directory: .
+      run: dotnet test EasyReasy.Plugins.Tests --configuration Release --filter "FullyQualifiedName~PluginBuildIntegrationTests"
+
   # The real sign-in flows against a Keycloak container, which the test job above skips with the other
   # IntegrationTests. A job of its own, so it is a check a pull request must pass.
   keycloak:

@@ -12,13 +12,13 @@ namespace EasyReasy.Plugins
         /// <summary>The argument that asks for the check, followed by the plugin's folder.</summary>
         public const string Flag = "--check-plugin";
 
-        /// <summary>Nothing the check looks at would have the host skip the plugin.</summary>
+        /// <summary>Exit code: the host would load the plugin, as far as the check can tell.</summary>
         public const int Loads = 0;
 
-        /// <summary>It would not; why is written.</summary>
+        /// <summary>Exit code: the host would skip the plugin. The reason is written to the errors.</summary>
         public const int Refused = 1;
 
-        /// <summary>Nothing was tried: the arguments are wrong.</summary>
+        /// <summary>Exit code: the arguments are wrong, and no plugin was looked at.</summary>
         public const int Usage = 2;
 
         /// <summary>Runs the check <paramref name="args"/> ask for, writing one line about it, and answers the exit code.</summary>

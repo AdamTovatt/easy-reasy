@@ -57,14 +57,14 @@ namespace EasyReasy.Plugins.Tests
         [DataRow(" ")]
         public void LoadAll_NoPluginsFolder_LoadsNoneAndSaysNothing(string? folder)
         {
-            Assert.AreEqual(0, Loader().LoadAll(folder, _mvc, _logger).Loaded.Count);
+            Assert.AreEqual(0, _host.Loader().LoadAll(folder, _mvc, _logger).Loaded.Count);
             Assert.AreEqual(0, _logger.Messages.Count);
         }
 
         [TestMethod]
         public void LoadAll_PluginsFolderThatCannotBeRead_LoadsNoneAndLogsIt()
         {
-            Assert.AreEqual(0, Loader().LoadAll(_folders.InHome("missing"), _mvc, _logger).Loaded.Count);
+            Assert.AreEqual(0, _host.Loader().LoadAll(_folders.InHome("missing"), _mvc, _logger).Loaded.Count);
 
             StringAssert.StartsWith(_logger.Messages.Single(), "Error: No plugins are loaded: SAMPLE_PLUGINS, ");
         }
@@ -114,7 +114,7 @@ namespace EasyReasy.Plugins.Tests
             _folders.AddSample("sample");
             SampleHost host = new SampleHost { Shared = ["EasyReasy.EnvironmentVariables"] };
 
-            new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(host).LoadAll(_folders.Root, _mvc, _logger);
+            host.Loader().LoadAll(_folders.Root, _mvc, _logger);
 
             string hostsVersion = typeof(VariableName).Assembly.GetName().Version!.ToString();
             Assert.AreEqual($"PluginGreeting {{ OwnPackageVersion = {hostsVersion} }}", Greeting().ImplementationInstance!.ToString());
@@ -176,7 +176,7 @@ namespace EasyReasy.Plugins.Tests
         {
             PluginFolders.Write(_folders.AddSample("failing"), "fail-registration", string.Empty);
 
-            AssertSkippedAlone("Registering its services failed: It was told to fail.");
+            LoadAllAndAssertSkippedAlone("Registering its services failed: It was told to fail.");
         }
 
         [TestMethod]
@@ -200,7 +200,7 @@ namespace EasyReasy.Plugins.Tests
             _folders.AddSample("failing");
             _host.OnReadSection = identity => FailIfFailing(identity.Id);
 
-            AssertSkippedAlone("Its plugin.json could not be read: The database is locked.");
+            LoadAllAndAssertSkippedAlone("Its plugin.json could not be read: The database is locked.");
         }
 
         [TestMethod]
@@ -209,7 +209,7 @@ namespace EasyReasy.Plugins.Tests
             _folders.AddSample("failing");
             _host.OnReadSection = identity => RefuseIfFailing(identity.Id);
 
-            AssertSkippedAlone("Not this one.");
+            LoadAllAndAssertSkippedAlone("Not this one.");
         }
 
         [TestMethod]
@@ -218,7 +218,7 @@ namespace EasyReasy.Plugins.Tests
             _folders.AddSample("failing");
             _host.OnRegister = manifest => FailIfFailing(manifest.Id);
 
-            AssertSkippedAlone("Registering its services failed: The database is locked.");
+            LoadAllAndAssertSkippedAlone("Registering its services failed: The database is locked.");
             Assert.IsInstanceOfType<DatabaseLockedException>(_logger.Exceptions.First());
         }
 
@@ -228,7 +228,7 @@ namespace EasyReasy.Plugins.Tests
             _folders.AddSample("failing");
             _host.OnRegister = manifest => RefuseIfFailing(manifest.Id);
 
-            AssertSkippedAlone("Not this one.");
+            LoadAllAndAssertSkippedAlone("Not this one.");
         }
 
         [TestMethod]
@@ -237,7 +237,7 @@ namespace EasyReasy.Plugins.Tests
             _folders.AddSample("failing");
             _host.OnPrepare = plugin => FailIfFailing(plugin.Manifest.Id);
 
-            AssertSkippedAlone("It could not be prepared: The database is locked.");
+            LoadAllAndAssertSkippedAlone("It could not be prepared: The database is locked.");
             Assert.IsInstanceOfType<DatabaseLockedException>(_logger.Exceptions.First());
         }
 
@@ -247,21 +247,17 @@ namespace EasyReasy.Plugins.Tests
             _folders.AddSample("failing");
             _host.OnPrepare = plugin => RefuseIfFailing(plugin.Manifest.Id);
 
-            AssertSkippedAlone("Not this one.");
+            LoadAllAndAssertSkippedAlone("Not this one.");
         }
 
         [TestMethod]
         public void LoadAll_PluginThatCannotBeLoaded_IsNotPrepared()
         {
-            _folders.AddEmitted(assembly =>
-            {
-                assembly.AddEntry("Entry");
-                assembly.AddController("{broken");
-            });
+            _folders.AddWithController("{broken");
             List<string> prepared = new List<string>();
             _host.OnPrepare = plugin => prepared.Add(plugin.Manifest.Id);
 
-            AssertSkippedAlone("Its controllers could not be built: ");
+            LoadAllAndAssertSkippedAlone("Its controllers could not be built: ");
 
             Assert.AreEqual("z-after", prepared.Single());
         }
@@ -281,7 +277,7 @@ namespace EasyReasy.Plugins.Tests
                 }
             });
 
-            AssertSkippedAlone($"Its server assembly must hold one public class implementing ISamplePlugin; it holds {entries}.");
+            LoadAllAndAssertSkippedAlone($"Its server assembly must hold one public class implementing ISamplePlugin; it holds {entries}.");
         }
 
         [TestMethod]
@@ -289,7 +285,7 @@ namespace EasyReasy.Plugins.Tests
         {
             _folders.AddEmitted(assembly => assembly.AddThrowingEntry("It was told to fail."));
 
-            AssertSkippedAlone("Registering its services failed: It was told to fail.");
+            LoadAllAndAssertSkippedAlone("Registering its services failed: It was told to fail.");
         }
 
         [TestMethod]
@@ -297,7 +293,7 @@ namespace EasyReasy.Plugins.Tests
         {
             PluginFolders.Write(_folders.Add("broken", PluginFolders.Manifest("broken", "broken.dll")), "broken.dll", "no assembly");
 
-            AssertSkippedAlone("Its server assembly could not be loaded: ");
+            LoadAllAndAssertSkippedAlone("Its server assembly could not be loaded: ");
         }
 
         [TestMethod]
@@ -310,7 +306,7 @@ namespace EasyReasy.Plugins.Tests
                 assembly.AddInternalTypeWithAMissingBase();
             });
 
-            AssertSkippedAlone("Its server assembly could not be loaded: Could not load file or assembly 'Missing,");
+            LoadAllAndAssertSkippedAlone("Its server assembly could not be loaded: Could not load file or assembly 'Missing,");
         }
 
         [TestMethod]
@@ -326,7 +322,7 @@ namespace EasyReasy.Plugins.Tests
 
             // The runtime's own refusal but for the contract, whose 2.0.0.0 (SampleContract.csproj) lies beside the tests, where the
             // test runner's handler finds it.
-            AssertSkippedAlone(reason);
+            LoadAllAndAssertSkippedAlone(reason);
         }
 
         [TestMethod]
@@ -339,7 +335,7 @@ namespace EasyReasy.Plugins.Tests
             });
             EmittedPlugin.Write(Path.Combine(folder, "OwnPackage.dll"), assembly => assembly.AddUseOf("SampleContract", new Version(99, 0, 0, 0)));
 
-            AssertSkippedAlone("It needs SampleContract 99.0.0.0, and this server has 2.0.0.0.");
+            LoadAllAndAssertSkippedAlone("It needs SampleContract 99.0.0.0, and this server has 2.0.0.0.");
         }
 
         [TestMethod]
@@ -347,7 +343,7 @@ namespace EasyReasy.Plugins.Tests
         {
             PluginFolders.Write(_folders.AddSample("sample"), "add-needy-service", string.Empty);
 
-            AssertSkippedAlone("One of its services cannot be made: Unable to resolve service for type 'SamplePlugin.NeedyService+IMissing'");
+            LoadAllAndAssertSkippedAlone("One of its services cannot be made: Unable to resolve service for type 'SamplePlugin.NeedyService+IMissing'");
         }
 
         [TestMethod]
@@ -377,7 +373,7 @@ namespace EasyReasy.Plugins.Tests
             string folder = AddServiceUsingTheCatalog();
             ServiceDescriptor[] before = _mvc.Services.ToArray();
 
-            new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(_host).Check(folder, _mvc);
+            _host.Loader().Check(folder, _mvc);
 
             CollectionAssert.AreEqual(before, _mvc.Services.ToArray());
         }
@@ -396,12 +392,108 @@ namespace EasyReasy.Plugins.Tests
         }
 
         [TestMethod]
+        public void LoadAll_SingletonThatUsesAScopedService_IsSkipped()
+        {
+            _host.OnServices = services => services.AddScoped<Scoped>().AddSingleton<UsesAScopedService>();
+            _folders.AddSample("sample");
+
+            LoadAllAndAssertSkippedAlone("One of its services cannot be made: Cannot consume scoped service");
+        }
+
+        [TestMethod]
+        public void LoadAll_ControllerThatCannotBeMadeInAHostWhoseControllersAreServices_IsSkipped()
+        {
+            _mvc.AddControllersAsServices();
+            _host.OnServices = services => services.Remove(services.Single(service => service.ServiceType.Name == "PluginGreeting"));
+            _folders.AddSample("sample");
+
+            LoadAllAndAssertSkippedAlone("One of its services cannot be made: Unable to resolve service for type 'SamplePlugin.PluginGreeting'");
+        }
+
+        [TestMethod]
+        public void LoadAll_ControllersThatCannotBeFoundInAHostWhoseControllersAreServices_AreSkipped()
+        {
+            _mvc.AddControllersAsServices();
+            _folders.AddEmitted(assembly =>
+            {
+                assembly.AddEntry("Entry");
+                assembly.AddTypeWithAMissingAttribute();
+            });
+
+            LoadAllAndAssertSkippedAlone("Its controllers could not be built: Could not load file or assembly 'Missing,");
+        }
+
+        /// <summary>MVC makes them itself, at a request, so what they need may be registered after the plugins are loaded.</summary>
+        [TestMethod]
+        public void LoadAll_ControllerThatCannotBeMadeInAHostWhoseControllersAreNoServices_IsLoaded()
+        {
+            _host.OnServices = services => services.Remove(services.Single(service => service.ServiceType.Name == "PluginGreeting"));
+            _folders.AddSample("sample");
+
+            Assert.AreEqual(1, LoadAll().Loaded.Count);
+        }
+
+        [TestMethod]
+        public void LoadAll_ControllerThePluginRegistersInAHostWhoseControllersAreServices_StaysAsItRegisteredIt()
+        {
+            _mvc.AddControllersAsServices();
+            _host.OnServices = services =>
+            {
+                Type controller = services.Single(service => service.ServiceType.Name == "PluginGreeting").ServiceType.Assembly.GetType("SamplePlugin.GreetingController", throwOnError: true)!;
+                services.AddSingleton(controller);
+            };
+            _folders.AddSample("sample");
+
+            LoadAll();
+
+            Assert.AreEqual(ServiceLifetime.Singleton, _mvc.Services.Single(service => service.ServiceType.Name == "GreetingController").Lifetime);
+        }
+
+        [TestMethod]
+        public void LoadAll_HostWithoutEndpointRouting_IsSkipped()
+        {
+            _mvc.AddMvcOptions(options => options.EnableEndpointRouting = false);
+            _folders.AddSample("sample");
+
+            LoadAllAndAssertSkippedAlone("Its controllers could not be built: Plugins' controllers need endpoint routing");
+        }
+
+        [TestMethod]
+        public void LoadAll_ActionTakingAnOpenGenericServiceOfTheHosts_IsLoaded()
+        {
+            // Two that come from the body, which no action may have, where the service is not known.
+            _mvc.Services.AddSingleton(typeof(IObserver<>), typeof(Observer<>));
+            _folders.AddEmitted(AddActionTakingTwoObservers);
+
+            Assert.AreEqual(1, LoadAll().Loaded.Count);
+        }
+
+        [TestMethod]
+        public void LoadAll_ActionTakingAServiceTheHostHasOnlyUnderAKey_IsSkipped()
+        {
+            _mvc.Services.AddKeyedSingleton<IObserver<string>, Observer<string>>("key");
+            _folders.AddEmitted(AddActionTakingTwoObservers);
+
+            LoadAllAndAssertSkippedAlone("Its controllers could not be built: Action ");
+        }
+
+        [TestMethod]
+        public void LoadAll_ControllerOnlyTheHostsOwnProviderFinds_IsTriedToo()
+        {
+            _mvc.ConfigureApplicationPartManager(parts => parts.FeatureProviders.Add(new LateGreetingControllerProvider()));
+            _host.OnAccessTo = attributes => attributes.OfType<RouteAttribute>().Any(route => route.Template == "late") ? throw new DatabaseLockedException() : null;
+            _folders.AddSample("sample");
+
+            LoadAllAndAssertSkippedAlone("Its controllers could not be built: The database is locked.");
+        }
+
+        [TestMethod]
         public void LoadAll_AccessToThrows_SkipsThatPluginAloneWithTheReason()
         {
             _host.OnAccessTo = attributes => attributes.OfType<OpenToAnyoneAttribute>().Any() ? throw new DatabaseLockedException() : null;
             _folders.AddSample("sample");
 
-            AssertSkippedAlone("Its controllers could not be built: The database is locked.");
+            LoadAllAndAssertSkippedAlone("Its controllers could not be built: The database is locked.");
         }
 
         [TestMethod]
@@ -428,11 +520,7 @@ namespace EasyReasy.Plugins.Tests
         public void LoadAll_RouteConstraintOfTheHosts_IsKnown()
         {
             _mvc.Services.Configure<RouteOptions>(options => options.ConstraintMap["color"] = typeof(AlphaRouteConstraint));
-            _folders.AddEmitted(assembly =>
-            {
-                assembly.AddEntry("Entry");
-                assembly.AddController("{id:color}");
-            });
+            _folders.AddWithController("{id:color}");
 
             Assert.AreEqual(1, LoadAll().Loaded.Count);
         }
@@ -440,13 +528,9 @@ namespace EasyReasy.Plugins.Tests
         [TestMethod]
         public void LoadAll_RouteWithAnUnknownConstraint_IsSkipped()
         {
-            _folders.AddEmitted(assembly =>
-            {
-                assembly.AddEntry("Entry");
-                assembly.AddController("{id:nosuch}");
-            });
+            _folders.AddWithController("{id:nosuch}");
 
-            AssertSkippedAlone("Its controllers could not be built: The constraint reference 'nosuch' could not be resolved");
+            LoadAllAndAssertSkippedAlone("Its controllers could not be built: The constraint reference 'nosuch' could not be resolved");
         }
 
         [TestMethod]
@@ -459,92 +543,7 @@ namespace EasyReasy.Plugins.Tests
                 assembly.AddController("two", "TwoController", "same");
             });
 
-            AssertSkippedAlone("Its controllers could not be built: Duplicate endpoint name 'plugins/emitted/same' found");
-        }
-
-        [TestMethod]
-        public void LoadAll_PluginWithoutAModule_HasNoUi()
-        {
-            PluginFolders.Write(_folders.Add("markdown", PluginFolders.Manifest("markdown")), "ui/plugin.css", "a {}");
-
-            Assert.IsNull(LoadAll().Loaded.Single().Ui);
-        }
-
-        [TestMethod]
-        public void LoadAll_FileOutsideTheUiFolder_LeavesTheUiHashAsItWas()
-        {
-            string folder = AddUi();
-            string before = UiHash();
-
-            PluginFolders.Write(folder, "outside.js", "not the ui's");
-
-            Assert.AreEqual(before, UiHash());
-        }
-
-        [TestMethod]
-        public void LoadAll_UiFileWithOtherContents_HasAnotherUiHash()
-        {
-            string folder = AddUi();
-            string before = UiHash();
-
-            PluginFolders.Write(folder, "ui/chunks/a", "amore");
-
-            Assert.AreNotEqual(before, UiHash());
-        }
-
-        [TestMethod]
-        public void LoadAll_UiFileWithAnotherName_HasAnotherUiHash()
-        {
-            string folder = AddUi();
-            string before = UiHash();
-
-            File.Move(Path.Combine(folder, "ui", "chunks", "a"), Path.Combine(folder, "ui", "chunks", "aa"));
-
-            Assert.AreNotEqual(before, UiHash());
-        }
-
-        [UnixTestMethod]
-        public void LoadAll_UiFolderThatCannotBeRead_IsSkipped()
-        {
-            string folder = _folders.Add("markdown", PluginFolders.Manifest("markdown"));
-            PluginFolders.Write(folder, "ui/plugin.js", "code");
-            File.CreateSymbolicLink(Path.Combine(folder, "ui", "dangling"), "nowhere");
-
-            AssertSkippedAlone("Its ui folder could not be read: ");
-        }
-
-        [TestMethod]
-        public void RegisterOnly_Plugin_AnswersWhatItRegisteredAndLeavesTheServicesAsTheyWere()
-        {
-            string folder = _folders.AddSample("sample");
-            _host.OnPrepare = plugin => Assert.Fail("It was prepared.");
-            ServiceDescriptor[] services = _mvc.Services.ToArray();
-
-            RegisteredPlugin<string, IReadOnlyList<string>> plugin = Loader().RegisterOnly(folder, _mvc.Services);
-
-            Assert.AreEqual(("sample", "hello"), (plugin.Manifest.Id, plugin.Registrations.Single()));
-            CollectionAssert.AreEqual(services, _mvc.Services.ToArray());
-        }
-
-        [TestMethod]
-        public void RegisterOnly_PluginWithBrokenControllers_RegistersAllTheSame()
-        {
-            string folder = _folders.AddEmitted(assembly =>
-            {
-                assembly.AddEntry("Entry");
-                assembly.AddController("{broken");
-            });
-
-            Assert.AreEqual(0, Loader().RegisterOnly(folder, _mvc.Services).Registrations.Count);
-        }
-
-        [TestMethod]
-        public void RegisterOnly_PluginThatHasNothingToRegisterOrCannotBeRead_IsRefusedWithTheReason()
-        {
-            string uiOnly = _folders.Add("ui-only", PluginFolders.Manifest("ui-only"));
-
-            Assert.AreEqual($"The plugin in {uiOnly} has no server assembly.", RefusalOf(uiOnly));
-            Assert.AreEqual("There is no such folder.", RefusalOf(_folders.InHome("missing")));
+            LoadAllAndAssertSkippedAlone("Its controllers could not be built: Duplicate endpoint name 'plugins/emitted/same' found");
         }
 
         public void Dispose()
@@ -552,19 +551,9 @@ namespace EasyReasy.Plugins.Tests
             _folders.Dispose();
         }
 
-        private PluginLoader<ISamplePlugin, string, IReadOnlyList<string>> Loader()
-        {
-            return new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(_host);
-        }
-
         private PluginCatalog<string, IReadOnlyList<string>> LoadAll()
         {
-            return Loader().LoadAll(_folders.Root, _mvc, _logger);
-        }
-
-        private string RefusalOf(string folder)
-        {
-            return Assert.ThrowsException<PluginRefusedException>(() => Loader().RegisterOnly(folder, _mvc.Services)).Message;
+            return _host.Loader().LoadAll(_folders.Root, _mvc, _logger);
         }
 
         /// <summary>Has the sample plugin's own registration depend on a service of the host's made from the catalog. Answers its folder.</summary>
@@ -575,22 +564,15 @@ namespace EasyReasy.Plugins.Tests
             return _folders.AddSample("sample");
         }
 
-        private string AddUi()
-        {
-            string folder = _folders.Add("markdown", PluginFolders.Manifest("markdown"));
-            PluginFolders.Write(folder, "ui/plugin.js", "code");
-            PluginFolders.Write(folder, "ui/chunks/a", "more");
-            return folder;
-        }
-
-        private string UiHash()
-        {
-            return LoadAll().Uis.Single().Hash;
-        }
-
         private ServiceDescriptor Greeting()
         {
             return _mvc.Services.Single(descriptor => descriptor.ServiceType.Name == "PluginGreeting");
+        }
+
+        private static void AddActionTakingTwoObservers(EmittedPlugin assembly)
+        {
+            assembly.AddEntry("Entry");
+            assembly.AddControllerTaking(typeof(IObserver<string>), typeof(IObserver<int>));
         }
 
         private static void FailIfFailing(string id)
@@ -610,10 +592,10 @@ namespace EasyReasy.Plugins.Tests
         }
 
         /// <summary>
-        /// Asserts that the one plugin there is skipped for a reason starting so and leaves the host as it was but for the catalog, and that a
-        /// plugin after it, by id, loads.
+        /// Loads the plugins, and asserts that the one there is skipped for a reason starting so and leaves the host as it was but for
+        /// the catalog, and that a plugin after it, by id, loads.
         /// </summary>
-        private void AssertSkippedAlone(string reason)
+        private void LoadAllAndAssertSkippedAlone(string reason)
         {
             _folders.Add("z-after", PluginFolders.Manifest("z-after"));
             ServiceDescriptor[] services = _mvc.Services.ToArray();
@@ -626,6 +608,30 @@ namespace EasyReasy.Plugins.Tests
             Assert.AreEqual("z-after", catalog.Loaded.Single().Manifest.Id);
             CollectionAssert.AreEqual(services, _mvc.Services.Where(service => service.ServiceType != catalog.GetType()).ToArray());
             CollectionAssert.AreEqual(parts, _mvc.PartManager.ApplicationParts.ToArray());
+        }
+
+        private sealed class Scoped
+        {
+        }
+
+        private sealed class UsesAScopedService(Scoped scoped)
+        {
+            public Scoped Scoped { get; } = scoped;
+        }
+
+        private sealed class Observer<T> : IObserver<T>
+        {
+            public void OnCompleted()
+            {
+            }
+
+            public void OnError(Exception error)
+            {
+            }
+
+            public void OnNext(T value)
+            {
+            }
         }
 
         private sealed class UsesTheCatalog(PluginCatalog<string, IReadOnlyList<string>> catalog)

@@ -71,6 +71,17 @@ namespace EasyReasy.Plugins.Tests.TestUtilities
             _module.DefineType("Orphan", TypeAttributes.NotPublic, missing).CreateType();
         }
 
+        /// <summary>A public type with an attribute from an assembly that is not there, which shows only when its attributes are read.</summary>
+        public void AddTypeWithAMissingAttribute()
+        {
+            TypeBuilder missing = Assembly("Missing", new Version(1, 0, 0, 0)).DefineDynamicModule("Missing").DefineType("MissingAttribute", TypeAttributes.Public, typeof(Attribute));
+            ConstructorBuilder constructor = missing.DefineDefaultConstructor(MethodAttributes.Public);
+            missing.CreateType();
+            TypeBuilder type = _module.DefineType("MarkedController", TypeAttributes.Public, typeof(ControllerBase));
+            type.SetCustomAttribute(new CustomAttributeBuilder(constructor, []));
+            type.CreateType();
+        }
+
         /// <summary>An entry class that is not public, which is no entry.</summary>
         public void AddInternalEntry()
         {
@@ -89,6 +100,22 @@ namespace EasyReasy.Plugins.Tests.TestUtilities
                 action.SetCustomAttribute(new CustomAttributeBuilder(typeof(EndpointNameAttribute).GetConstructor([typeof(string)])!, [endpointName]));
             }
 
+            type.CreateType();
+        }
+
+        /// <summary>A controller whose one action takes a parameter of each of <paramref name="parameters"/>, from the services or, one at most, the body.</summary>
+        public void AddControllerTaking(params Type[] parameters)
+        {
+            TypeBuilder type = _module.DefineType("TakingController", TypeAttributes.Public, typeof(ControllerBase));
+            type.SetCustomAttribute(new CustomAttributeBuilder(typeof(ApiControllerAttribute).GetConstructor(Type.EmptyTypes)!, []));
+            MethodBuilder action = type.DefineMethod("Take", MethodAttributes.Public, typeof(void), parameters);
+            for (int index = 1; index <= parameters.Length; index++)
+            {
+                action.DefineParameter(index, ParameterAttributes.None, $"parameter{index}");
+            }
+
+            action.GetILGenerator().Emit(OpCodes.Ret);
+            action.SetCustomAttribute(new CustomAttributeBuilder(typeof(HttpPostAttribute).GetConstructor([typeof(string)])!, ["take"]));
             type.CreateType();
         }
 

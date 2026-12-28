@@ -11,7 +11,7 @@ namespace EasyReasy.Plugins
         /// plugins are loaded.
         /// </summary>
         /// <exception cref="PluginRefusedException">One cannot be made because of the plugin.</exception>
-        public static void Try(IServiceCollection hostServices, IServiceCollection withPlugin)
+        public static void RequireMakeable(IServiceCollection hostServices, IServiceCollection withPlugin)
         {
             IReadOnlyList<Exception> failures = FailuresOf(withPlugin);
             if (failures.Count == 0)

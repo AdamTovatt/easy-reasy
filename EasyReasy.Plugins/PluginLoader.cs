@@ -1,7 +1,9 @@
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
-using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace EasyReasy.Plugins
 {
@@ -27,7 +29,7 @@ namespace EasyReasy.Plugins
         {
             _host = host;
             _manifests = new PluginManifestReader<TSection>(host.Api, host.ReadSection);
-            _shared = new SharedAssemblyNames([.. host.FrameworkAssemblyNames, .. host.SharedAssemblies, typeof(TPlugin).Assembly.GetName().Name!]);
+            _shared = new SharedAssemblyNames([.. FrameworkAssemblies.OfTheProjectOf(host.GetType()), .. host.SharedAssemblies, typeof(TPlugin).Assembly.GetName().Name!]);
         }
 
         /// <summary>
@@ -85,7 +87,7 @@ namespace EasyReasy.Plugins
             using TrialParts parts = new TrialParts(mvc.PartManager);
             ServiceCollection services = CopyOf(mvc.Services);
             AddCatalog(services, () => null);
-            return Load(Read(folder), services, mvc.PartManager).Plugin;
+            return Load(Read(folder), services, parts).Plugin;
         }
 
         /// <summary>
@@ -96,7 +98,7 @@ namespace EasyReasy.Plugins
         /// <exception cref="PluginRefusedException">It cannot be loaded, or has no server assembly.</exception>
         public RegisteredPlugin<TSection, TRegistrations> RegisterOnly(string folder, IServiceCollection services)
         {
-            PluginManifest<TSection> manifest = ManifestOf(Read(folder));
+            PluginManifest<TSection> manifest = Read(folder).RequireManifest();
             return manifest.ServerAssemblyPath == null
                 ? throw new PluginRefusedException($"The plugin in {manifest.Folder} has no server assembly.")
                 : Register(manifest, manifest.ServerAssemblyPath, services).Plugin;
@@ -150,7 +152,7 @@ namespace EasyReasy.Plugins
         private LoadedPlugin<TSection, TRegistrations> LoadAtStartup(PluginCandidate<TSection> candidate, IMvcBuilder mvc)
         {
             using TrialParts parts = new TrialParts(mvc.PartManager);
-            (LoadedPlugin<TSection, TRegistrations> plugin, IServiceCollection services) = Load(candidate, mvc.Services, mvc.PartManager);
+            (LoadedPlugin<TSection, TRegistrations> plugin, IServiceCollection services) = Load(candidate, mvc.Services, parts);
             Attempt("It could not be prepared", () => _host.Prepare(plugin));
 
             parts.Keep();
@@ -159,12 +161,12 @@ namespace EasyReasy.Plugins
         }
 
         /// <summary>
-        /// Loads a plugin, its controllers added to the host's, which the caller's <see cref="TrialParts"/> takes away again.
-        /// Answers the host's services with the plugin's among them, as a collection of their own.
+        /// Loads a plugin, its controllers added to <paramref name="parts"/>, for the caller to keep. Answers the host's services
+        /// with the plugin's among them, as a collection of their own.
         /// </summary>
-        private (LoadedPlugin<TSection, TRegistrations> Plugin, IServiceCollection Services) Load(PluginCandidate<TSection> candidate, IServiceCollection hostServices, ApplicationPartManager hostParts)
+        private (LoadedPlugin<TSection, TRegistrations> Plugin, IServiceCollection Services) Load(PluginCandidate<TSection> candidate, IServiceCollection hostServices, TrialParts parts)
         {
-            PluginManifest<TSection> manifest = ManifestOf(candidate);
+            PluginManifest<TSection> manifest = candidate.RequireManifest();
             PluginUi? ui = Attempt("Its ui folder could not be read", () => PluginUiReader.Read(manifest.Id, manifest.Folder));
             if (manifest.ServerAssemblyPath == null)
             {
@@ -172,13 +174,16 @@ namespace EasyReasy.Plugins
             }
 
             (RegisteredPlugin<TSection, TRegistrations> registered, PluginAssembly loaded, IServiceCollection services) = Register(manifest, manifest.ServerAssemblyPath, hostServices);
-            Attempt("Its services could not be made", () => ServiceValidation.Try(hostServices, services));
 
             // Here rather than the host's to add, so that no host lets a plugin's controllers take its own addresses.
             PluginActionProvider actions = new PluginActionProvider(loaded.Context, _host.AccessTo);
             services.AddSingleton<IActionDescriptorProvider>(actions);
-            hostParts.ApplicationParts.Add(new AssemblyPart(loaded.Assembly));
-            Attempt("Its controllers could not be built", () => ControllerEndpoints.Try(loaded.Context, services, actions, hostParts));
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<MvcOptions>>(new EndpointRoutingRequired()));
+            parts.Add(loaded.Assembly);
+            Attempt("Its controllers could not be built", () => ControllerEndpoints.AddAsServices(loaded.Context, services, parts.Manager));
+
+            Attempt("Its services could not be made", () => ServiceValidation.RequireMakeable(hostServices, services));
+            Attempt("Its controllers could not be built", () => ControllerEndpoints.RequireRoutable(loaded.Context, services, actions, parts.Manager));
 
             return (new LoadedPlugin<TSection, TRegistrations>(manifest, ui, registered.Registrations), services);
         }
@@ -189,16 +194,6 @@ namespace EasyReasy.Plugins
             IServiceCollection services = CopyOf(hostServices);
             TRegistrations registrations = Attempt("Registering its services failed", () => _host.Register((TPlugin)Activator.CreateInstance(loaded.Entry)!, manifest, services));
             return (new RegisteredPlugin<TSection, TRegistrations>(manifest, registrations), loaded, services);
-        }
-
-        private static PluginManifest<TSection> ManifestOf(PluginCandidate<TSection> candidate)
-        {
-            return candidate switch
-            {
-                ReadablePlugin<TSection> readable => readable.Manifest,
-                UnreadablePlugin<TSection> unreadable => throw new PluginRefusedException(unreadable.Skipped.Reason),
-                _ => throw new InvalidOperationException($"No way to load a {candidate.GetType().Name}."),
-            };
         }
 
         /// <summary>Registers the catalog, which <paramref name="catalog"/> answers once the plugins are loaded.</summary>
