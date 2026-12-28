@@ -207,14 +207,27 @@ order of id, so of two that register the same type, the later is skipped.
 | add a service under a key of its own | adding one under a key the host has the type under, or under any key where the host has it for `KeyedService.AnyKey` |
 | add an `IValidator<T>` for a `T` of its own where the host has registered the open `IValidator<>` | adding one for a `T` of the host's or the framework's there |
 
-A type takes several when a constructor takes an `IEnumerable<T>` of it and none takes a single one, among the host's controllers
-and the classes it has registered before it loads the plugins; what they take by key does not count. For a type that only plugins
-have registered, the classes they have registered from assemblies shared with the host count too. `IHostedService`,
-`IStartupFilter`, `IExceptionHandler`, `IDeveloperPageExceptionFilter`, `IProblemDetailsWriter`, `IApiDescriptionProvider` and
-`ICascadingValueSupplier` always take several. What an endpoint, an action's parameters, a middleware or a factory method takes is
-not seen:
+Which types take several, the host says for its own: those from the assembly of its contract or of its `PluginHost` class. A plugin
+that adds one more of such a type is skipped unless the host names it:
 
-- A list of the host's own that only one of those reads takes no more from a plugin. Have a registered class read it.
+```csharp
+public override IEnumerable<Type> ExtensibleServices => [typeof(IGreetingSource)];   // an open generic stands for each type it can be
+```
+
+Name only types the host reads as an `IEnumerable<T>`. Where it takes a single one it gets the last one added, which may be a plugin's.
+A type that only plugins register needs naming too, or only the first of them gets to. Naming a type opens none of the keys the host
+has it under.
+
+For types of any other assembly, constructors tell: such a type takes several when a constructor takes an `IEnumerable<T>` of
+it and none takes a single one, among the host's controllers and the classes it has registered before it loads the plugins;
+what they take by key does not count. That goes for the types of the framework, of packages and of the host's other projects,
+so one of those projects' own is open to plugins, unnamed, once a constructor takes a list of it. For a type that only
+plugins have registered, the classes they have registered from assemblies shared with the host count too. `IHostedService`,
+`IStartupFilter`, `IExceptionHandler`, `IDeveloperPageExceptionFilter`, `IProblemDetailsWriter`, `IApiDescriptionProvider`
+and `ICascadingValueSupplier` always take several. What an endpoint, an action's parameters, a middleware or a factory method
+takes is not seen:
+
+- A list that only one of those reads takes no more from a plugin, unless the host names its type in `ExtensibleServices`.
 - A type that a constructor reads as a list, and one of those takes one of, takes more, and the one taken is then the plugin's.
 
 Only what is registered before `LoadAll` is protected: a `TryAdd` of the host's after it adds nothing where a plugin has the type.

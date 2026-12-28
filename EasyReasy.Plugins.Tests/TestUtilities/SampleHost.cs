@@ -16,6 +16,10 @@ namespace EasyReasy.Plugins.Tests.TestUtilities
 
         public IReadOnlyList<string> Shared { get; init; } = [];
 
+        public override IEnumerable<Type> ExtensibleServices => Extensible;
+
+        public IReadOnlyList<Type> Extensible { get; set; } = [];
+
         public override TimeSpan HostedServiceStartLimit => StartLimit ?? base.HostedServiceStartLimit;
 
         public TimeSpan? StartLimit { get; set; }

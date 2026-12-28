@@ -14,6 +14,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using SampleContract;
 using Catalog = EasyReasy.Plugins.PluginCatalog<string, System.Collections.Generic.IReadOnlyList<string>>;
 using Registration = System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection>;
 
@@ -49,10 +50,10 @@ namespace EasyReasy.Plugins.Tests
             ["all of a type at once"] = (services => services.AddSingleton<IEnumerable<IHostedService>>([]), RegistersAll("Microsoft.Extensions.Hosting.IHostedService")),
             ["all of any type at once"] = (services => services.AddSingleton(typeof(IEnumerable<>), typeof(List<>)), RegistersAll("T")),
             ["all of a type under a key at once"] = (services => services.AddKeyedSingleton<IEnumerable<Check>>("first", []), RegistersAll(typeof(Check).ToString(), " (key first)")),
-            ["one read as a list and alone"] = (services => services.AddSingleton<IReadBothWays>(new ReadBothWays()), Registers(typeof(IReadBothWays).ToString())),
+            ["one read as a list and alone"] = (services => services.AddSingleton<Random>(new OtherRandom()), Registers(typeof(Random).ToString())),
 
-            ["a key the host has"] = (services => services.AddKeyedSingleton<Check>("first", new OtherCheck()), Registers($"{typeof(Check)} (key first)")),
-            ["a key the host has for any"] = (services => services.AddKeyedSingleton<TimeProvider>("utc", new OtherClock()), Registers($"{Clock} (key utc)")),
+            ["a key the host has"] = (services => services.AddKeyedSingleton<Check>("first", new OtherCheck()), Registers(typeof(Check).ToString(), " (key first)")),
+            ["a key the host has for any"] = (services => services.AddKeyedSingleton<TimeProvider>("utc", new OtherClock()), Registers(Clock, " (key utc)")),
 
             ["an open generic of the host's, for a type of the host's"] = (services => services.AddSingleton<IRepository<Check>, OtherRepository<Check>>(), Registers(typeof(IRepository<Check>).ToString())),
             ["an open generic, again"] = (services => services.AddSingleton(typeof(IRepository<>), typeof(OtherRepository<>)), Registers(typeof(IRepository<>).ToString())),
@@ -162,6 +163,7 @@ namespace EasyReasy.Plugins.Tests
         [DynamicData(nameof(OrdinaryNamesAndHosts))]
         public void LoadAll_WhatPluginsOrdinarilyRegister_IsLoaded(string registration, string host)
         {
+            _host.Extensible = [typeof(Check)];
             if (host != BareHost)
             {
                 AddHostServices();
@@ -229,19 +231,19 @@ namespace EasyReasy.Plugins.Tests
         [TestMethod]
         public void LoadAll_TypeAControllerOfTheHostsTakesOneOf_IsRefusedThoughAnotherReadsAList()
         {
-            _mvc.Services.AddSingleton<Check>().AddSingleton<Checks>();
-            _mvc.PartManager.FeatureProviders.Add(new Controllers(typeof(Taker<Check>)));
+            _mvc.Services.AddSingleton<Random>().AddSingleton<Taker<IEnumerable<Random>>>();
+            _mvc.PartManager.FeatureProviders.Add(new Controllers(typeof(Taker<Random>)));
 
-            LoadAllAndAssertSkipped(services => services.AddSingleton<Check>(new OtherCheck()), Registers(typeof(Check).ToString()));
+            LoadAllAndAssertSkipped(services => services.AddSingleton<Random>(new OtherRandom()), Registers(typeof(Random).ToString()));
         }
 
         [TestMethod]
         public void LoadAll_TypeOnlyAControllerOfTheHostsReadsAsAList_IsLoaded()
         {
-            _mvc.Services.AddSingleton<Check>();
-            _mvc.PartManager.FeatureProviders.Add(new Controllers(typeof(Taker<IEnumerable<Check>>)));
+            _mvc.Services.AddSingleton<Random>();
+            _mvc.PartManager.FeatureProviders.Add(new Controllers(typeof(Taker<IEnumerable<Random>>)));
 
-            LoadAllAndAssertLoaded(services => services.AddSingleton<Check>(new OtherCheck()));
+            LoadAllAndAssertLoaded(services => services.AddSingleton<Random>(new OtherRandom()));
         }
 
         [TestMethod]
@@ -271,13 +273,13 @@ namespace EasyReasy.Plugins.Tests
         [TestMethod]
         public void LoadAll_TwoPluginsRegisteringOneOfAListEach_LoadsBoth()
         {
-            _mvc.Services.AddSingleton<Checks>();
-            Registration register = services => services.AddSingleton<Check>(new OtherCheck());
+            _mvc.Services.AddSingleton<Taker<IEnumerable<Random>>>();
+            Registration register = services => services.AddSingleton<Random>(new OtherRandom());
 
             AssertLoaded(LoadTwo(register, register), "first", "second");
 
             using ServiceProvider provider = _mvc.Services.BuildServiceProvider();
-            Assert.AreEqual(2, provider.GetRequiredService<Checks>().All.Count());
+            Assert.AreEqual(2, provider.GetRequiredService<Taker<IEnumerable<Random>>>().Taken.Count());
         }
 
         /// <summary>Of a type the host has none of, whose reader the first plugin brought: the framework's own, with <c>AddHealthChecks</c>.</summary>
@@ -297,10 +299,10 @@ namespace EasyReasy.Plugins.Tests
         public void LoadAll_ListOfATypeAPluginBringsThatOnlyItsOwnClassReads_TakesNoMore()
         {
             Catalog catalog = LoadTwo(
-                services => AddTakerOf<IEnumerable<Check>>(shared: false)(services.AddSingleton<Check>()),
-                services => services.AddSingleton<Check>(new OtherCheck()));
+                services => AddTakerOf<IEnumerable<Random>>(shared: false)(services.AddSingleton<Random>()),
+                services => services.AddSingleton<Random>(new OtherRandom()));
 
-            AssertSecondSkipped(catalog, Registers(typeof(Check).ToString()));
+            AssertSecondSkipped(catalog, Registers(typeof(Random).ToString()));
         }
 
         /// <summary>Whether the class that reads the list is of the plugin's own assembly or of one it shares with the host.</summary>
@@ -309,11 +311,11 @@ namespace EasyReasy.Plugins.Tests
         [DataRow(true)]
         public void LoadAll_ListOnlyAnotherPluginReads_IsNoListOfTheHosts(bool shared)
         {
-            _mvc.Services.AddSingleton<Check>();
+            _mvc.Services.AddSingleton<Random>();
 
-            Catalog catalog = LoadTwo(AddTakerOf<IEnumerable<Check>>(shared), services => services.AddSingleton<Check>(new OtherCheck()));
+            Catalog catalog = LoadTwo(AddTakerOf<IEnumerable<Random>>(shared), services => services.AddSingleton<Random>(new OtherRandom()));
 
-            AssertSecondSkipped(catalog, Registers(typeof(Check).ToString()));
+            AssertSecondSkipped(catalog, Registers(typeof(Random).ToString()));
         }
 
         [TestMethod]
@@ -321,9 +323,9 @@ namespace EasyReasy.Plugins.Tests
         [DataRow(true)]
         public void LoadAll_ListOfTheHostsThatAnotherPluginTakesOneOf_TakesSeveralStill(bool shared)
         {
-            _mvc.Services.AddSingleton<Check>().AddSingleton<Checks>();
+            _mvc.Services.AddSingleton<Random>().AddSingleton<Taker<IEnumerable<Random>>>();
 
-            Catalog catalog = LoadTwo(AddTakerOf<Check>(shared), services => services.AddSingleton<Check>(new OtherCheck()));
+            Catalog catalog = LoadTwo(AddTakerOf<Random>(shared), services => services.AddSingleton<Random>(new OtherRandom()));
 
             AssertLoaded(catalog, "first", "second");
         }
@@ -331,32 +333,127 @@ namespace EasyReasy.Plugins.Tests
         [TestMethod]
         public void LoadAll_ListOfTheHostsThatItTakesOneOfByKey_TakesSeveralStill()
         {
-            _mvc.Services.AddSingleton<Check>().AddSingleton<Checks>().AddKeyedSingleton<Check>("first").AddKeyedSingleton<KeyedTaker<Check>>("any");
+            _mvc.Services.AddSingleton<Random>().AddSingleton<Taker<IEnumerable<Random>>>().AddKeyedSingleton<Random>("first").AddKeyedSingleton<KeyedTaker<Random>>("any");
 
-            LoadAllAndAssertLoaded(services => services.AddSingleton<Check>(new OtherCheck()));
+            LoadAllAndAssertLoaded(services => services.AddSingleton<Random>(new OtherRandom()));
         }
 
         [TestMethod]
         public void LoadAll_TypeTheHostReadsAsAListByKey_TakesNoMoreWithoutOne()
         {
-            _mvc.Services.AddSingleton<Check>().AddKeyedSingleton<KeyedTaker<IEnumerable<Check>>>("any");
+            _mvc.Services.AddSingleton<Random>().AddKeyedSingleton<KeyedTaker<IEnumerable<Random>>>("any");
 
-            LoadAllAndAssertSkipped(services => services.AddSingleton<Check>(new OtherCheck()), Registers(typeof(Check).ToString()));
+            LoadAllAndAssertSkipped(services => services.AddSingleton<Random>(new OtherRandom()), Registers(typeof(Random).ToString()));
         }
 
         [TestMethod]
         public void LoadAll_HostWhoseControllersCannotBeFound_SkipsThePluginThatNeedsThem()
         {
-            _mvc.Services.AddSingleton<Check>();
+            _mvc.Services.AddSingleton<Random>();
             _mvc.PartManager.FeatureProviders.Add(new FailingControllers());
 
-            LoadAllAndAssertSkipped(services => services.AddSingleton<Check>(new OtherCheck()), "Its services could not be read: No controllers here.");
+            LoadAllAndAssertSkipped(services => services.AddSingleton<Random>(new OtherRandom()), "Its services could not be read: No controllers here.");
+        }
+
+        [TestMethod]
+        public void LoadAll_TypeTheHostNames_TakesOneOfEachPluginThoughNoConstructorReadsIt()
+        {
+            _host.Extensible = [typeof(Check)];
+            _mvc.Services.AddSingleton<Check>();
+            Registration register = services => services.AddSingleton<Check>(new OtherCheck());
+
+            AssertLoaded(LoadTwo(register, register), "first", "second");
+        }
+
+        [TestMethod]
+        public void LoadAll_TypeTheHostNamesOfAnother_IsTakenThoughAConstructorTakesOne()
+        {
+            _host.Extensible = [typeof(Random)];
+            _mvc.Services.AddSingleton<Random>().AddSingleton<Taker<Random>>();
+
+            LoadAllAndAssertLoaded(services => services.AddSingleton<Random>(new OtherRandom()));
+        }
+
+        [TestMethod]
+        public void LoadAll_OpenGenericTheHostNames_IsTakenOverAnyType()
+        {
+            AddHostServices();
+            _host.Extensible = [typeof(IRepository<>)];
+
+            LoadAllAndAssertLoaded(services => services.AddSingleton<IRepository<Check>, OtherRepository<Check>>());
+        }
+
+        [TestMethod]
+        public void LoadAll_ClosedGenericTheHostNames_IsTakenOverThatTypeAlone()
+        {
+            AddHostServices();
+            _host.Extensible = [typeof(IRepository<Order>)];
+
+            Catalog catalog = LoadTwo(services => services.AddSingleton<IRepository<Order>, OtherRepository<Order>>(), services => services.AddSingleton<IRepository<Check>, OtherRepository<Check>>());
+
+            AssertSecondSkipped(catalog, Registers(typeof(IRepository<Check>).ToString()));
+        }
+
+        /// <summary>What a constructor of the host's happens to take does not decide what plugins may do.</summary>
+        [TestMethod]
+        [DataRow(typeof(Check))]
+        [DataRow(typeof(ISamplePluginBuilder))]
+        public void LoadAll_TypeOfTheHostsOrItsContractsThatItReadsAsAListButDoesNotName_IsRefused(Type type)
+        {
+            _mvc.Services.AddSingleton(type, provider => throw new NotSupportedException());
+            _mvc.Services.AddSingleton(typeof(Taker<>).MakeGenericType(typeof(IEnumerable<>).MakeGenericType(type)));
+
+            LoadAllAndAssertSkipped(services => services.AddSingleton(type, provider => throw new NotSupportedException()), Registers(type.ToString()));
+        }
+
+        [TestMethod]
+        public void LoadAll_PluginRemovingATypeTheHostNames_IsRefused()
+        {
+            _host.Extensible = [typeof(Check)];
+            _mvc.Services.AddSingleton<Check>();
+
+            LoadAllAndAssertSkipped(services => services.RemoveAll<Check>(), Removes(typeof(Check).ToString()));
+        }
+
+        [TestMethod]
+        public void LoadAll_TypeTheHostNamesUnderAKeyOfTheHosts_IsRefused()
+        {
+            _host.Extensible = [typeof(Check)];
+            _mvc.Services.AddKeyedSingleton<Check>("first");
+
+            LoadAllAndAssertSkipped(services => services.AddKeyedSingleton<Check>("first", new OtherCheck()), Registers(typeof(Check).ToString(), " (key first)"));
+        }
+
+        /// <summary>Each makes its rules anew, apart from those of <c>LoadAll</c>.</summary>
+        [TestMethod]
+        public void CheckAndRegisterOnly_TypeTheHostNames_AreTaken()
+        {
+            _host.Extensible = [typeof(Check)];
+            _host.OnServices = services => services.AddSingleton<Check>(new OtherCheck());
+            _mvc.Services.AddSingleton<Check>();
+            string folder = _folders.AddSample("sample");
+
+            Assert.AreEqual("sample", _host.Loader().Check(folder, _mvc).Manifest.Id);
+            Assert.AreEqual("sample", _host.Loader().RegisterOnly(folder, _mvc.Services).Manifest.Id);
+        }
+
+        [TestMethod]
+        [DataRow(typeof(IEnumerable<Check>))]
+        [DataRow(typeof(IEnumerable<>))]
+        public void Constructor_ListNamedForTheTypeOfOneService_Throws(Type list)
+        {
+            _host.Extensible = [typeof(Check), list];
+
+            InvalidOperationException exception = Assert.ThrowsException<InvalidOperationException>(() => _host.Loader());
+
+            Assert.AreEqual($"SampleHost.ExtensibleServices has {list}. It must name the type of a single service, not of all there are.", exception.Message);
         }
 
         public void Dispose()
         {
             _folders.Dispose();
         }
+
         private static string Removes(string service)
         {
             return $"It removes the server's service {service}.";
@@ -372,9 +469,10 @@ namespace EasyReasy.Plugins.Tests
             return $"It repeats the server's service {service}.";
         }
 
-        private static string Registers(string service)
+        private static string Registers(string type, string key = "")
         {
-            return $"It registers {service}, which the server or a plugin loaded before it has already.";
+            string hint = key.Length > 0 ? string.Empty : " A server that reads all there are of a type can say so in its PluginHost.ExtensibleServices.";
+            return $"It registers {type}{key}, which the server or a plugin loaded before it has already.{hint}";
         }
 
         private static string RegistersAll(string type, string key = "")
@@ -475,8 +573,8 @@ namespace EasyReasy.Plugins.Tests
 
             services.AddHostedService<Work>().AddSingleton<IStartupFilter, Filter>().AddExceptionHandler<ExceptionHandler>();
             services.AddSingleton<IDeveloperPageExceptionFilter, PageFilter>().AddCascadingValue(provider => new Order());
-            services.AddSingleton<Check>().AddSingleton<Checks>().AddKeyedSingleton<Check>("first");
-            services.AddSingleton<IReadBothWays, ReadBothWays>().AddSingleton<ReadsBothWays>();
+            services.AddSingleton<Check>().AddKeyedSingleton<Check>("first");
+            services.AddSingleton<Random>().AddSingleton<ReadsBothWays>();
         }
 
         private void AddWhatPluginsRegister()
@@ -496,10 +594,6 @@ namespace EasyReasy.Plugins.Tests
         }
 
         private interface IValidator<T>
-        {
-        }
-
-        private interface IReadBothWays
         {
         }
 
@@ -535,13 +629,9 @@ namespace EasyReasy.Plugins.Tests
         {
         }
 
-        private sealed class ReadBothWays : IReadBothWays
+        private sealed class ReadsBothWays(IEnumerable<Random> all, Random one)
         {
-        }
-
-        private sealed class ReadsBothWays(IEnumerable<IReadBothWays> all, IReadBothWays one)
-        {
-            public IEnumerable<IReadBothWays> All { get; } = all.Append(one);
+            public IEnumerable<Random> All { get; } = all.Append(one);
         }
 
         private sealed class Order
@@ -561,9 +651,9 @@ namespace EasyReasy.Plugins.Tests
         {
         }
 
-        private sealed class Checks(IEnumerable<Check> all)
+        /// <summary>Of a type that is neither the host's nor its contract's, and so a list or not by what constructors take.</summary>
+        private sealed class OtherRandom : Random
         {
-            public IEnumerable<Check> All { get; } = all;
         }
 
         private sealed class Client(HttpClient http)
