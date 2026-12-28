@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Config } from 'tailwindcss';
 import { normalizePath, type Plugin } from 'vite';
@@ -67,9 +68,12 @@ export function sharedPackages(host: PluginBuildHost): Set<string> {
   return new Set(host.shared.flatMap(({ name, passesOn = [] }) => [packageOf(name), ...passesOn]));
 }
 
-/** The file an app's own module is, as Vite writes paths: with slashes, also on Windows. */
+/**
+ * The file an app's own module is, as Vite writes paths: with slashes, also on Windows, and without the links the host's `root`
+ * may go through, as Vite writes the files that one imports.
+ */
 export function sourceOf(host: PluginBuildHost, source: string): string {
-  return normalizePath(resolve(host.root, source));
+  return normalizePath(resolve(realpathSync(host.root), source));
 }
 
 /** The path of the app's `package.json`. Resolved as if imported from it, a shared package is the app's copy. */

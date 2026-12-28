@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { symlinkSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useTestFolder } from './testFolder.ts';
 
@@ -7,8 +8,8 @@ describe('testPlugin', () => {
   const folder = useTestFolder('probe');
 
   /** In a process of its own, since it runs a test runner. */
-  function run(...filters: string[]) {
-    const { status, stdout, stderr } = folder.run('../test.ts', filters, { NODE_ENV: 'test', NO_COLOR: '1' });
+  function run(filters: string[] = [], env: NodeJS.ProcessEnv = {}) {
+    const { status, stdout, stderr } = folder.run('../test.ts', filters, { NODE_ENV: 'test', NO_COLOR: '1', ...env });
     return { status, output: stdout + stderr };
   }
 
@@ -25,7 +26,7 @@ describe('testPlugin', () => {
         import { testPlugin } from '${resolve('src/index.ts')}';
         import { sampleHost } from '${resolve('test/sampleHost.ts')}';
         const host = sampleHost({
-          root: import.meta.dirname,
+          root: process.env.APP_ROOT ?? import.meta.dirname,
           shared: [
             { name: 'react', isCommonJs: true },
             { name: 'react-dom', isCommonJs: true },
@@ -34,7 +35,7 @@ describe('testPlugin', () => {
             { name: '@sample/plugin', source: 'app.ts' },
           ],
         });
-        await testPlugin(host, process.cwd(), { filters: process.argv.slice(2), modules: { '@sample/plugin/testing': 'helpers.ts' } });`,
+        await testPlugin(host, process.cwd(), { filters: process.argv.slice(2), modules: { '@sample/plugin/testing': 'helpers.ts' }, alias: { [process.env.ALIAS ?? '@']: 'lib' } });`,
       'package.json': '{ "name": "probe", "type": "module" }',
       'src/plain.test.ts': 'import { it } from \'vitest\'; it(\'runs\', () => {});',
     });
@@ -93,9 +94,72 @@ describe('testPlugin', () => {
         });`,
     });
 
-    const { status, output } = run('plugin');
+    const { status, output } = run(['plugin']);
 
     expect(status, output).toBe(0);
+  });
+
+  describe('with an alias in the app', () => {
+    const app = () => join(folder.path, '../app');
+
+    /** With the app in a folder beside the plugin's. */
+    function runWithAlias(root = app(), alias = '@') {
+      return run([], { APP_ROOT: root, ALIAS: alias });
+    }
+
+    beforeEach(() => {
+      folder.write({
+        '../app/package.json': '{}',
+        '../app/app.ts': 'export { default as Icon } from "@/icon.svg?react"; export { one } from "@/one"; export { index } from "@";',
+        '../app/lib/icon.svg': '<svg xmlns="http://www.w3.org/2000/svg" />',
+        '../app/lib/one.ts': 'export { one } from "@/inner";',
+        '../app/lib/inner.ts': 'export const one = 1;',
+        '../app/lib/index.ts': 'export const index = 2;',
+        'src/plugin.test.ts': `
+          import { Icon, index, one } from '@sample/plugin';
+          import { expect, it } from 'vitest';
+          it('has them', () => expect([one, index, typeof Icon]).toEqual([1, 2, 'function']));`,
+      });
+    });
+
+    it.each(['@', '@/'])('has the app\'s files find each other by %s', (alias) => {
+      const { status, output } = runWithAlias(app(), alias);
+
+      expect(status, output).toBe(0);
+    });
+
+    it('has them find each other where the app\'s folder is given by a link to it', () => {
+      const link = join(folder.path, '../link');
+      symlinkSync(app(), link, 'junction');
+
+      const { status, output } = runWithAlias(link);
+
+      expect(status, output).toBe(0);
+    });
+
+    it('refuses it in a file outside the app', () => {
+      folder.write({
+        '../beside.ts': 'export { one } from "@/one";',
+        'src/plugin.test.ts': 'import { one } from \'../../beside\'; import { it } from \'vitest\'; it(\'runs\', () => { one; });',
+      });
+
+      const { status, output } = runWithAlias();
+
+      expect(status).toBe(1);
+      expect(output).toContain('Failed to resolve import "@/one"');
+    });
+
+    it('refuses it in a plugin\'s own file, also where the plugin lies in the app\'s folder', () => {
+      folder.write({
+        '../lib/one.ts': 'export const one = 1;',
+        'src/plugin.test.ts': 'import { one } from \'@/one\'; import { it } from \'vitest\'; it(\'runs\', () => { one; });',
+      });
+
+      const { status, output } = runWithAlias(join(folder.path, '..'));
+
+      expect(status).toBe(1);
+      expect(output).toContain('Failed to resolve import "@/one" from "src/plugin.test.ts"');
+    });
   });
 
   it('runs the test files in src alone', () => {
@@ -110,7 +174,7 @@ describe('testPlugin', () => {
   it('runs those a filter names, and fails when one does', () => {
     folder.write({ 'src/failing.test.ts': 'import { it } from \'vitest\'; it(\'fails\', () => { throw new Error(); });' });
 
-    expect(run('plain').status).toBe(0);
+    expect(run(['plain']).status).toBe(0);
     expect(run().status).toBe(1);
   });
 });

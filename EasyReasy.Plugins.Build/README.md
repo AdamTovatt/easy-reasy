@@ -91,6 +91,7 @@ import { host } from './pluginHost.ts';
 await testPlugin(host, process.cwd(), {
   filters: process.argv.slice(2),
   modules: { '@shop/plugin/testing': 'src/plugin/testing.ts' }, // more of the app's own, for tests alone
+  alias: { '@': 'src' }, // when the app's own files import each other so: '@/lib/cn'
 });
 ```
 
@@ -124,6 +125,10 @@ await testPlugin(host, process.cwd(), {
 ```
 
 A plugin's own is then `{ "extends": "../tsconfig.plugins.json", "include": ["src"] }`.
+
+An app whose own files import each other by an alias adds it here too, as `"@/*": ["./app/src/*"]`, since the types of what it
+shares are read from its source. It is not for plugins: a plugin's build and tests refuse a value imported by it. They do not
+notice a type, which is gone before anything looks for it.
 
 ### Checks of the host's own
 
