@@ -9,13 +9,13 @@ namespace EasyReasy.Plugins
     {
         private readonly Lock _lock = new Lock();
         private int _startStepsLeft;
-        private string? _late;
-        private string? _failure;
+        private HostedServiceProblem? _late;
+        private HostedServiceProblem? _failure;
 
         public string PluginId { get; } = pluginId;
 
         /// <summary>Why it does not run, null when nothing is wrong.</summary>
-        public string? Reason
+        public HostedServiceProblem? Problem
         {
             get
             {
@@ -60,7 +60,7 @@ namespace EasyReasy.Plugins
         }
 
         /// <summary>The host waits for its start no longer. Answers whether that is news: not when the start has just ended.</summary>
-        public bool TryBeLate(string reason)
+        public bool TryBeLate(HostedServiceProblem late)
         {
             lock (_lock)
             {
@@ -69,16 +69,16 @@ namespace EasyReasy.Plugins
                     return false;
                 }
 
-                _late = reason;
+                _late = late;
                 return true;
             }
         }
 
-        public void Fail(string reason)
+        public void Fail(HostedServiceProblem failure)
         {
             lock (_lock)
             {
-                _failure ??= reason;
+                _failure ??= failure;
             }
         }
     }

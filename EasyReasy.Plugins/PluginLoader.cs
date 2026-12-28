@@ -52,6 +52,9 @@ namespace EasyReasy.Plugins
             }
         }
 
+        /// <summary>How long a hosted service still starting has to end that when the server stops. A test may want less.</summary>
+        internal TimeSpan HostedServiceStartGrace { get; init; } = TimeSpan.FromSeconds(5);
+
         /// <summary>
         /// Loads the plugins in <paramref name="pluginsFolder"/> as the host starts, in order of id, adding what each registers
         /// to the host's own registrations, which must all be there. One that cannot be loaded is logged and skipped, leaving
@@ -184,7 +187,7 @@ namespace EasyReasy.Plugins
 
             if (trial.Context != null)
             {
-                hostedServices.AddRange(HostedServiceGuarding.PutIn(trial.Services, trial.Context, trial.Plugin.Manifest.Id, _hostedServiceStartLimit));
+                hostedServices.AddRange(HostedServiceGuarding.PutIn(trial.Services, trial.Context, trial.Plugin.Manifest.Id, _hostedServiceStartLimit, HostedServiceStartGrace));
             }
 
             parts.Keep();
