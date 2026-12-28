@@ -30,7 +30,7 @@ namespace EasyReasy.Plugins
             RequireAsTheyWere(byHost[true].ToList());
 
             // The container takes such a service for the list itself, over all there are of the type.
-            ServiceDescriptor? all = byHost[false].FirstOrDefault(added => ListServices.IsList(added.ServiceType) && !IsOver(added.ServiceType, plugin));
+            ServiceDescriptor? all = byHost[false].FirstOrDefault(added => ListServices.IsList(added.ServiceType) && !plugin.IsOver(added.ServiceType));
             if (all != null)
             {
                 throw new PluginRefusedException($"It registers {NameOf(all)}, which would be used in place of every {all.ServiceType.GetGenericArguments()[0]} there is.");
@@ -77,7 +77,7 @@ namespace EasyReasy.Plugins
         private ServiceDescriptor? UsedWithout(ServiceDescriptor added, PluginLoadContext plugin)
         {
             // The host asks for no open generic of its own over a type of the plugin's.
-            Type[] types = IsOver(added.ServiceType, plugin) ? [added.ServiceType] : [added.ServiceType, ListServices.Definition(added.ServiceType)];
+            Type[] types = plugin.IsOver(added.ServiceType) ? [added.ServiceType] : [added.ServiceType, ListServices.Definition(added.ServiceType)];
             object?[] keys = added.IsKeyedService ? [added.ServiceKey, KeyedService.AnyKey] : [null];
 
             return types
@@ -90,12 +90,6 @@ namespace EasyReasy.Plugins
         {
             Type? implementation = ListServices.ImplementationOf(one);
             return implementation != null && implementation == ListServices.ImplementationOf(other) && one.Lifetime == other.Lifetime;
-        }
-
-        /// <summary>Whether <paramref name="type"/> is one of the plugin's own or a generic over one. An array answers both as what it is of does.</summary>
-        private static bool IsOver(Type type, PluginLoadContext plugin)
-        {
-            return plugin.Owns(type.Assembly) || type.GetGenericArguments().Any(argument => IsOver(argument, plugin));
         }
 
         private static string NameOf(ServiceDescriptor service)

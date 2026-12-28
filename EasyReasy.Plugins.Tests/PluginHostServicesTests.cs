@@ -208,7 +208,7 @@ namespace EasyReasy.Plugins.Tests
 
             LoadAllAndAssertLoaded(services =>
             {
-                Type own = PluginType(services, "PluginGreeting");
+                Type own = PluginTypes.Of(services, "PluginGreeting");
                 foreach (Type type in new[] { own, own.MakeArrayType(), typeof(List<>).MakeGenericType(own), typeof(List<>).MakeGenericType(own).MakeArrayType() })
                 {
                     services.AddSingleton(typeof(IRepository<>).MakeGenericType(type), typeof(OtherRepository<>).MakeGenericType(type));
@@ -221,7 +221,7 @@ namespace EasyReasy.Plugins.Tests
         {
             LoadAllAndAssertLoaded(services =>
             {
-                Type own = PluginType(services, "PluginGreeting");
+                Type own = PluginTypes.Of(services, "PluginGreeting");
                 services.AddSingleton(typeof(IEnumerable<>).MakeGenericType(own), Array.CreateInstance(own, 0));
             });
         }
@@ -287,7 +287,7 @@ namespace EasyReasy.Plugins.Tests
             Registration register = services =>
             {
                 services.AddHealthChecks();
-                services.AddSingleton(typeof(IHealthCheckPublisher), PluginType(services, "PluginHealthCheckPublisher"));
+                services.AddSingleton(typeof(IHealthCheckPublisher), PluginTypes.Of(services, "PluginHealthCheckPublisher"));
             };
 
             AssertLoaded(LoadTwo(register, register), "first", "second");
@@ -411,17 +411,10 @@ namespace EasyReasy.Plugins.Tests
             services.Insert(services.Count, clock);
         }
 
-        /// <summary>The type <paramref name="name"/> of the plugin whose services are being registered.</summary>
-        private static Type PluginType(IServiceCollection services, string name)
-        {
-            Assembly plugin = services.Last(service => service.ServiceType.Name == "PluginGreeting").ServiceType.Assembly;
-            return plugin.GetType($"SamplePlugin.{name}", throwOnError: true)!;
-        }
-
         /// <summary>Adds a class whose constructor takes a <typeparamref name="T"/>, of the plugin's own or <paramref name="shared"/> with the host.</summary>
         private static Registration AddTakerOf<T>(bool shared)
         {
-            return services => services.AddSingleton(shared ? typeof(Taker<T>) : PluginType(services, "PluginReader`1").MakeGenericType(typeof(T)));
+            return services => services.AddSingleton(shared ? typeof(Taker<T>) : PluginTypes.Of(services, "PluginReader`1").MakeGenericType(typeof(T)));
         }
 
         private object? Got(Func<IServiceProvider, object?> gets)

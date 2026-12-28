@@ -437,11 +437,7 @@ namespace EasyReasy.Plugins.Tests
         public void LoadAll_ControllerThePluginRegistersInAHostWhoseControllersAreServices_StaysAsItRegisteredIt()
         {
             _mvc.AddControllersAsServices();
-            _host.OnServices = services =>
-            {
-                Type controller = services.Single(service => service.ServiceType.Name == "PluginGreeting").ServiceType.Assembly.GetType("SamplePlugin.GreetingController", throwOnError: true)!;
-                services.AddSingleton(controller);
-            };
+            _host.OnServices = services => services.AddSingleton(PluginTypes.Of(services, "GreetingController"));
             _folders.AddSample("sample");
 
             LoadAll();

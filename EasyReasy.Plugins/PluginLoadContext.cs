@@ -37,6 +37,12 @@ namespace EasyReasy.Plugins
             return GetLoadContext(assembly) == this;
         }
 
+        /// <summary>Whether <paramref name="type"/> is one of this plugin's own or a generic over one. An array answers both as what it is of does.</summary>
+        public bool IsOver(Type type)
+        {
+            return Owns(type.Assembly) || type.GetGenericArguments().Any(IsOver);
+        }
+
         /// <summary>
         /// What of the shared assemblies the assembly at <paramref name="path"/> references, and what the plugin's own
         /// assemblies do that its references lead to, read without loading any.

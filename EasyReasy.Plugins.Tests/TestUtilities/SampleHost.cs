@@ -16,6 +16,10 @@ namespace EasyReasy.Plugins.Tests.TestUtilities
 
         public IReadOnlyList<string> Shared { get; init; } = [];
 
+        public override TimeSpan HostedServiceStartLimit => StartLimit ?? base.HostedServiceStartLimit;
+
+        public TimeSpan? StartLimit { get; set; }
+
         public Action<PluginIdentity> OnReadSection { get; set; } = identity => { };
 
         public Action<PluginManifest<string>> OnRegister { get; set; } = manifest => { };
