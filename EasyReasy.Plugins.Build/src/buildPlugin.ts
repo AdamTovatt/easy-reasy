@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { stripVTControlCharacters } from 'node:util';
 import * as vite from 'vite';
 import type { Rollup } from 'vite';
 import { pluginConfig } from './pluginConfig.ts';
@@ -35,8 +36,8 @@ function isRefusal(error: unknown): error is Error {
   // What a Vite plugin says with `this.error` gets this name; an error it did not mean to throw keeps its own.
   return error.name === 'RollupError'
     || READERS_OF_THE_PLUGINS_FILES.has((error as Rollup.RollupError).plugin)
-    // Vite throws a plain error for a package that is not installed.
-    || error.message.startsWith('[vite]: Rollup failed to resolve import');
+    // Vite throws a plain error for a package that is not installed, its message in color where the output has it.
+    || stripVTControlCharacters(error.message).startsWith('[vite]: Rollup failed to resolve import');
 }
 
 async function build(host: PluginBuildHost, folder: string): Promise<void> {
