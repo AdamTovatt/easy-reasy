@@ -24,6 +24,9 @@ namespace EasyReasy.Plugins.Tests.TestUtilities
 
         public TimeSpan? StartLimit { get; set; }
 
+        /// <summary>What its loader gives a hosted service that is still starting as the server stops; the loader's own when null.</summary>
+        public TimeSpan? StartGrace { get; set; }
+
         public Action<PluginIdentity> OnReadSection { get; set; } = identity => { };
 
         public Action<PluginManifest<string>> OnRegister { get; set; } = manifest => { };
@@ -36,7 +39,9 @@ namespace EasyReasy.Plugins.Tests.TestUtilities
 
         public PluginLoader<ISamplePlugin, string, IReadOnlyList<string>> Loader()
         {
-            return new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(this);
+            return StartGrace is { } grace
+                ? new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(this) { HostedServiceStartGrace = grace }
+                : new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(this);
         }
 
         public override string ReadSection(JsonElement manifest, PluginIdentity identity)

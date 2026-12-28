@@ -138,8 +138,8 @@ app.MapControllers();
 
 `LoadAll` registers the catalog it answers, so a service can take it, to be made once the plugins are loaded: asked for before,
 it throws. `plugins.Loaded` has each plugin's manifest, web UI addresses and registrations; `plugins.Skipped` has the folders
-that were not loaded and why. Neither changes while the server runs: a changed plugin takes a restart. `plugins.FailuresOf(id)` says
-which hosted services of a loaded plugin have failed since, see [hosted services](#a-plugins-hosted-services).
+that were not loaded and why. Neither changes while the server runs: a changed plugin takes a restart. `plugins.ProblemsOf(id)` says
+which hosted services of a loaded plugin do not run, and why, see [hosted services](#a-plugins-hosted-services).
 
 A plugin with a service that cannot be made, because something it depends on is not registered, is skipped.
 
@@ -252,19 +252,26 @@ The server waits 30 seconds for each to start, then goes on. The service may sti
 `HostedServiceStartLimit` in the host's class for another limit, or `Timeout.InfiniteTimeSpan` for none.
 
 ```csharp
-IReadOnlyList<string> reasons = plugins.FailuresOf("markdown");
-// "SyncWorker could not be started: No connection."
-// "SyncWorker stopped: No connection."
-// "SyncWorker has not started within 30 seconds."    until it has
+foreach (HostedServiceProblem problem in plugins.ProblemsOf("markdown"))
+{
+    // problem.Service is "SyncWorker", problem.Reason "No connection.", and problem.Kind one of
+    //   FailedToStart   it threw as it was made or started
+    //   Stopped         its work threw later
+    //   Late            it has not started within the limit, until it has
+    logger.LogWarning("{Problem}", problem);   // SyncWorker could not be started: No connection.
+}
 ```
 
-The list has one reason for each guarded service that has failed or is late. It is empty when there is none, and for an id that is
+The list has one problem for each guarded service that has failed or is late. It is empty when there is none, and for an id that is
 not loaded. A `BackgroundService` that has done its work and ended is no failure.
 
-A service gets each call once the one before has ended, also when the server is already further on. When the server stops while
-the service still starts, the token of its start is cancelled, and it is told to stop once that has ended. The server waits for
-it until `HostOptions.ShutdownTimeout` is up and two seconds more. A service still busy then is told nothing further, not even to
-stop if it was still starting. What a service throws as it stops is only logged.
+A service gets each call once the one before has ended, also when the server is already further on. When the server stops
+while the service still starts, the token of its start is cancelled, and it is told to stop once that has ended. It has 5
+seconds for that, or until two seconds after `HostOptions.ShutdownTimeout` if that comes first, so one that never ends its
+start does not hold the server up for long. At Ctrl+C, SIGTERM or `StopApplication` all services still starting share those
+seconds; code that calls `app.StopAsync()` alone waits them out for each in turn, unless `ServicesStopConcurrently` is on. A
+service that has started has until two seconds after `ShutdownTimeout`. One still busy when its time is up is told nothing
+further, not even to stop if it was still starting. What a service throws as it stops is only logged.
 
 The guard does not cover:
 

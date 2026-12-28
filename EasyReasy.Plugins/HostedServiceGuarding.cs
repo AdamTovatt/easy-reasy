@@ -15,7 +15,8 @@ namespace EasyReasy.Plugins
         /// <param name="plugin">The plugin's assemblies.</param>
         /// <param name="pluginId">Its id.</param>
         /// <param name="startLimit">How long the host waits for one to start.</param>
-        public static IReadOnlyList<HostedServiceStatus> PutIn(IServiceCollection withPlugin, PluginLoadContext plugin, string pluginId, TimeSpan startLimit)
+        /// <param name="startGrace">How long one still starting has to end that when the server stops.</param>
+        public static IReadOnlyList<HostedServiceStatus> PutIn(IServiceCollection withPlugin, PluginLoadContext plugin, string pluginId, TimeSpan startLimit, TimeSpan startGrace)
         {
             List<HostedServiceStatus> statuses = new List<HostedServiceStatus>();
             int registered = withPlugin.Count;
@@ -29,7 +30,7 @@ namespace EasyReasy.Plugins
 
                 HostedServiceStatus status = new HostedServiceStatus(pluginId);
                 Type declared = DeclaredBy(service);
-                withPlugin[index] = ServiceDescriptor.Singleton<IHostedService>(provider => new HostedServiceGuard(provider, status, declared, startLimit));
+                withPlugin[index] = ServiceDescriptor.Singleton<IHostedService>(provider => new HostedServiceGuard(provider, status, declared, startLimit, startGrace));
 
                 // The container's still, to make once and to dispose of, under a key that nobody else has.
                 withPlugin.Add(UnderKey(service, status));

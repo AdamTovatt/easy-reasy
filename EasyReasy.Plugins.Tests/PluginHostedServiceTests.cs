@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Reflection;
@@ -52,7 +53,7 @@ namespace EasyReasy.Plugins.Tests
             await app.StartAsync().WaitAsync(Patience);
 
             await AssertServesAsync(app);
-            AssertFailures(app, "PluginHostedService could not be started: Told to fail.");
+            AssertProblems(app, "PluginHostedService could not be started: Told to fail.");
             Assert.AreEqual("Told to fail.", _logger.Exceptions.Single()?.Message);
             Assert.AreEqual("Error: The hosted service PluginHostedService of the plugin sample could not be started. The server goes on without it.", _logger.Messages.Single());
         }
@@ -77,9 +78,9 @@ namespace EasyReasy.Plugins.Tests
             await using (WebApplication app = Build(AddOwn(Service), Concurrently(concurrently)))
             {
                 await app.StartAsync().WaitAsync(Patience);
-                AssertFailures(app);
+                AssertProblems(app);
                 await app.StopAsync().WaitAsync(Patience);
-                AssertFailures(app);
+                AssertProblems(app);
             }
 
             CollectionAssert.AreEqual(AllSteps, _steps.ToArray());
@@ -93,12 +94,14 @@ namespace EasyReasy.Plugins.Tests
             _on = (step, token) => work.Task;
             await using WebApplication app = Build(AddOwn(Background));
             await app.StartAsync().WaitAsync(Patience);
-            AssertFailures(app);
+            AssertProblems(app);
 
             work.SetException(new InvalidOperationException("Told to fail."));
 
-            await UntilAsync(() => FailuresOf(app).Count > 0);
-            AssertFailures(app, "PluginBackgroundService stopped: Told to fail.");
+            await UntilAsync(() => ProblemsOf(app).Count > 0);
+            Assert.AreEqual(
+                new HostedServiceProblem { Service = "PluginBackgroundService", Kind = HostedServiceProblemKind.Stopped, Reason = "Told to fail." },
+                ProblemsOf(app).Single());
             Assert.IsFalse(app.Lifetime.ApplicationStopping.IsCancellationRequested);
             await AssertServesAsync(app);
         }
@@ -113,7 +116,7 @@ namespace EasyReasy.Plugins.Tests
             await app.StopAsync().WaitAsync(Patience);
 
             Assert.AreEqual("ExecuteAsync", _steps.Single());
-            AssertFailures(app);
+            AssertProblems(app);
             Assert.AreEqual(0, _logger.Messages.Count);
         }
 
@@ -125,8 +128,8 @@ namespace EasyReasy.Plugins.Tests
 
             await app.StartAsync().WaitAsync(Patience);
 
-            await UntilAsync(() => FailuresOf(app).Count > 0);
-            AssertFailures(app, "PluginBackgroundService stopped: Gave up.");
+            await UntilAsync(() => ProblemsOf(app).Count > 0);
+            AssertProblems(app, "PluginBackgroundService stopped: Gave up.");
         }
 
         [TestMethod]
@@ -156,13 +159,13 @@ namespace EasyReasy.Plugins.Tests
             await app.StartAsync().WaitAsync(Patience);
 
             await AssertServesAsync(app);
-            AssertFailures(app, "PluginHostedService has not started within 0.2 seconds.");
+            AssertProblems(app, "PluginHostedService has not started yet: It has taken longer than 0.2 seconds.");
             Assert.AreEqual("Error: The hosted service PluginHostedService of the plugin sample has not started within 00:00:00.2000000. The server goes on without waiting for it.", _logger.Messages.Single());
             CollectionAssert.DoesNotContain(_steps, "StartedAsync");
 
             _release.Set();
             released.SetResult();
-            await UntilAsync(() => FailuresOf(app).Count == 0);
+            await UntilAsync(() => ProblemsOf(app).Count == 0);
             CollectionAssert.AreEqual(AllSteps[..4], _steps.ToArray());
         }
 
@@ -177,8 +180,8 @@ namespace EasyReasy.Plugins.Tests
 
             start.SetException(new InvalidOperationException("Told to fail."));
 
-            await UntilAsync(() => !FailuresOf(app).Single().Contains("within"));
-            AssertFailures(app, "PluginHostedService could not be started: Told to fail.");
+            await UntilAsync(() => ProblemsOf(app).Single().Kind != HostedServiceProblemKind.Late);
+            AssertProblems(app, "PluginHostedService could not be started: Told to fail.");
         }
 
         [TestMethod]
@@ -242,7 +245,7 @@ namespace EasyReasy.Plugins.Tests
             CollectionAssert.AreEqual(
                 new[] { "constructor", "StartingAsync", "StartAsync", "its start ended", "StoppingAsync", "StopAsync", "StoppedAsync" },
                 _steps.ToArray());
-            AssertFailures(app);
+            AssertProblems(app);
         }
 
         [TestMethod]
@@ -270,9 +273,67 @@ namespace EasyReasy.Plugins.Tests
             await Task.Delay(Short);
             Assert.AreEqual(endless, _steps.Last());
             Assert.AreEqual(
-                "Warning: The hosted service PluginHostedService of the plugin sample was still starting or stopping when the server's time to stop was up.",
+                "Warning: The hosted service PluginHostedService of the plugin sample did not finish starting or stopping in time. The server stops without waiting for it.",
                 _logger.Messages.Single(message => message.StartsWith("Warning", StringComparison.Ordinal)));
             await app.DisposeAsync();
+        }
+
+        /// <summary>As at Ctrl+C or SIGTERM: long before the server's time to stop is up, which is 30 seconds, and not after a grace for each.</summary>
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task StopApplication_ServicesThatDoNotEndTheirStart_ShareOneGrace(bool concurrently)
+        {
+            TimeSpan took = await StopWithTwoStillStartingAsync(TimeSpan.FromSeconds(2), concurrently, app =>
+            {
+                app.Lifetime.StopApplication();
+                return app.StopAsync();
+            });
+
+            Assert.IsTrue(took > 0.9 * _host.StartGrace && took < 1.9 * _host.StartGrace, $"It took {took}.");
+        }
+
+        /// <summary>The host tells one that it stops only once the one before has answered.</summary>
+        [TestMethod]
+        public async Task StopAsync_ServicesThatDoNotEndTheirStart_HaveAGraceEachInTurn()
+        {
+            TimeSpan took = await StopWithTwoStillStartingAsync(TimeSpan.FromMilliseconds(500), concurrently: false, app => app.StopAsync());
+
+            Assert.IsTrue(took > 1.8 * _host.StartGrace, $"It took {took}.");
+        }
+
+        /// <summary>The grace is for a start alone, also where that was still to end as the server began to stop.</summary>
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task StopAsync_ServiceThatTakesLongToStop_HasTheServersWholeTime(bool stillStarting)
+        {
+            _host.StartGrace = TimeSpan.FromMilliseconds(500);
+            _on = async (step, token) =>
+            {
+                if (step == "StartAsync" && stillStarting)
+                {
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+                else if (step == "StopAsync")
+                {
+                    await Task.Delay(3 * _host.StartGrace.Value, token);
+                }
+            };
+            _host.StartLimit = Short;
+            await using WebApplication app = Build(AddOwn(Service));
+            await app.StartAsync().WaitAsync(Patience);
+
+            await app.StopAsync().WaitAsync(Patience);
+
+            Assert.AreEqual("StoppedAsync", _steps.Last());
+            Assert.IsFalse(_logger.Messages.Any(message => message.StartsWith("Warning", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void HostedServiceStartGrace_NotSet_IsFiveSeconds()
+        {
+            Assert.AreEqual(TimeSpan.FromSeconds(5), _host.Loader().HostedServiceStartGrace);
         }
 
         [TestMethod]
@@ -305,7 +366,7 @@ namespace EasyReasy.Plugins.Tests
 
             await Assert.ThrowsExceptionAsync<TaskCanceledException>(() => app.StartAsync(cancellation.Token).WaitAsync(Patience));
 
-            AssertFailures(app);
+            AssertProblems(app);
             Assert.AreEqual(0, _logger.Messages.Count);
         }
 
@@ -322,11 +383,11 @@ namespace EasyReasy.Plugins.Tests
 
             await app.StartAsync().WaitAsync(Patience);
             await AssertServesAsync(app);
-            AssertFailures(app, "PluginHostedService could not be started: Told to fail.");
+            AssertProblems(app, "PluginHostedService could not be started: Told to fail.");
             await UntilAsync(() => _steps.Contains("ExecuteAsync"));
             await app.StopAsync().WaitAsync(Patience);
 
-            AssertFailures(app, "PluginHostedService could not be started: Told to fail.");
+            AssertProblems(app, "PluginHostedService could not be started: Told to fail.");
         }
 
         /// <summary>However it is registered, it is guarded and made as often as without a guard.</summary>
@@ -347,7 +408,7 @@ namespace EasyReasy.Plugins.Tests
             await app.StartAsync().WaitAsync(Patience);
             _ = app.Services.GetService(own!);
 
-            Assert.AreEqual(services, FailuresOf(app).Count);
+            Assert.AreEqual(services, ProblemsOf(app).Count);
             Assert.AreEqual(services, _steps.Count(step => step == "constructor"));
         }
 
@@ -360,7 +421,7 @@ namespace EasyReasy.Plugins.Tests
 
             await app.StartAsync().WaitAsync(Patience);
 
-            AssertFailures(app, "PluginHostedService could not be started: Told to fail.");
+            AssertProblems(app, "PluginHostedService could not be started: Told to fail.");
         }
 
         /// <summary>Its limit is used up when the server asks for the next step, which is no lateness of that step's.</summary>
@@ -386,9 +447,9 @@ namespace EasyReasy.Plugins.Tests
             WebApplication? app = null;
             async Task LetTheStartEndAsync()
             {
-                AssertFailures(app!, "PluginHostedService has not started within 1 seconds.");
+                AssertProblems(app!, "PluginHostedService has not started yet: It has taken longer than 1 seconds.");
                 start.SetResult();
-                await UntilAsync(() => FailuresOf(app!).Count == 0);
+                await UntilAsync(() => ProblemsOf(app!).Count == 0);
             }
 
             app = Build(AddOwn(Service), afterLoading: services => services.AddHostedService(provider => new HostsStep(LetTheStartEndAsync)));
@@ -396,7 +457,7 @@ namespace EasyReasy.Plugins.Tests
 
             await app.StartAsync().WaitAsync(Patience);
 
-            AssertFailures(app);
+            AssertProblems(app);
             if (ending)
             {
                 await UntilAsync(() => _steps.Contains("its last step ended"));
@@ -404,7 +465,7 @@ namespace EasyReasy.Plugins.Tests
             }
             else
             {
-                await UntilAsync(() => FailuresOf(app).Count > 0);
+                await UntilAsync(() => ProblemsOf(app).Count > 0);
                 Assert.AreEqual(2, _logger.Messages.Count);
             }
         }
@@ -446,7 +507,7 @@ namespace EasyReasy.Plugins.Tests
             await Assert.ThrowsExceptionAsync<TaskCanceledException>(() => started.WaitAsync(Patience));
             await app.StopAsync().WaitAsync(Patience);
 
-            AssertFailures(app);
+            AssertProblems(app);
             Assert.AreEqual(does == "blocks" ? "waiting" : "StoppedAsync", _steps.Last());
             await UntilAsync(() => _logger.Messages.Count == (does == "nothing" ? 0 : 1));
             _release.Set();
@@ -515,11 +576,11 @@ namespace EasyReasy.Plugins.Tests
 
             await app.StartAsync().WaitAsync(Patience);
 
-            AssertFailures(app, "PluginHostedService could not be started: Told to fail.");
+            AssertProblems(app, "PluginHostedService could not be started: Told to fail.");
         }
 
         [TestMethod]
-        public async Task FailuresOf_OneOfTwoPluginsFailing_AreItsOwnAlone()
+        public async Task ProblemsOf_OneOfTwoPluginsFailing_AreItsOwnAlone()
         {
             _on = (step, token) => step == "StartAsync" ? throw new InvalidOperationException("Told to fail.") : Task.CompletedTask;
             _folders.AddSample("other");
@@ -532,8 +593,8 @@ namespace EasyReasy.Plugins.Tests
 
             await app.StartAsync().WaitAsync(Patience);
 
-            AssertFailures(app, "PluginHostedService could not be started: Told to fail.");
-            Assert.AreEqual(0, app.Services.GetRequiredService<Catalog>().FailuresOf("other").Count);
+            AssertProblems(app, "PluginHostedService could not be started: Told to fail.");
+            Assert.AreEqual(0, app.Services.GetRequiredService<Catalog>().ProblemsOf("other").Count);
         }
 
         [TestMethod]
@@ -602,10 +663,10 @@ namespace EasyReasy.Plugins.Tests
         }
 
         [TestMethod]
-        public void FailuresOf_IdThatIsNotLoaded_IsEmpty()
+        public void ProblemsOf_IdThatIsNotLoaded_IsEmpty()
         {
-            Assert.AreEqual(0, Catalog.Empty.FailuresOf("missing").Count);
-            Assert.AreEqual(0, _host.Loader().LoadAll(_folders.Root, WebApplication.CreateBuilder().Services.AddControllers(), NullLogger.Instance).FailuresOf("missing").Count);
+            Assert.AreEqual(0, Catalog.Empty.ProblemsOf("missing").Count);
+            Assert.AreEqual(0, _host.Loader().LoadAll(_folders.Root, WebApplication.CreateBuilder().Services.AddControllers(), NullLogger.Instance).ProblemsOf("missing").Count);
         }
 
         public void Dispose()
@@ -628,14 +689,14 @@ namespace EasyReasy.Plugins.Tests
             });
         }
 
-        private static IReadOnlyList<string> FailuresOf(WebApplication app)
+        private static IReadOnlyList<HostedServiceProblem> ProblemsOf(WebApplication app)
         {
-            return app.Services.GetRequiredService<Catalog>().FailuresOf("sample");
+            return app.Services.GetRequiredService<Catalog>().ProblemsOf("sample");
         }
 
-        private static void AssertFailures(WebApplication app, params string[] reasons)
+        private static void AssertProblems(WebApplication app, params string[] problems)
         {
-            CollectionAssert.AreEqual(reasons, FailuresOf(app).ToArray());
+            CollectionAssert.AreEqual(problems, ProblemsOf(app).Select(problem => problem.ToString()).ToArray());
         }
 
         private static async Task AssertServesAsync(WebApplication app)
@@ -656,6 +717,41 @@ namespace EasyReasy.Plugins.Tests
         {
             _steps.Enqueue(step);
             return _on(step, cancellationToken);
+        }
+
+        /// <summary>
+        /// Stops a server, as <paramref name="stop"/> does, two of whose services are still starting, and answers how long that
+        /// took. Their starts end once it has stopped, which must have neither told to stop.
+        /// </summary>
+        private async Task<TimeSpan> StopWithTwoStillStartingAsync(TimeSpan grace, bool concurrently, Func<WebApplication, Task> stop)
+        {
+            TaskCompletionSource released = new TaskCompletionSource();
+            _on = async (step, token) =>
+            {
+                if (step == "StartAsync")
+                {
+                    await released.Task;
+                    _steps.Enqueue("its start ended");
+                }
+            };
+            _host.StartLimit = Short;
+            _host.StartGrace = grace;
+            await using WebApplication app = Build(services => { AddOwn(Service)(services); AddOwn(Service)(services); }, Concurrently(concurrently));
+            await app.StartAsync().WaitAsync(Patience);
+
+            long began = Stopwatch.GetTimestamp();
+            await stop(app).WaitAsync(Patience);
+            TimeSpan took = Stopwatch.GetElapsedTime(began);
+
+            Assert.AreEqual(2, _logger.Messages.Count(message => message.StartsWith("Warning", StringComparison.Ordinal)));
+            released.SetResult();
+            await UntilAsync(() => _steps.Count(step => step == "its start ended") == 2);
+
+            // Nothing tells that a step is not to come; one that did would come at once.
+            await Task.Delay(Short);
+            CollectionAssert.DoesNotContain(_steps, "StoppingAsync");
+            CollectionAssert.DoesNotContain(_steps, "StopAsync");
+            return took;
         }
 
         /// <summary>A server with a plugin that registers what <paramref name="register"/> does.</summary>

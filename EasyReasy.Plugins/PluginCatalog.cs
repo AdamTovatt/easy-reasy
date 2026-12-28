@@ -1,6 +1,6 @@
 namespace EasyReasy.Plugins
 {
-    /// <summary>The plugins found when the host started, which do not change while it runs, and which of their hosted services have failed since.</summary>
+    /// <summary>The plugins found when the host started, which do not change while it runs, and what is wrong with their hosted services.</summary>
     /// <typeparam name="TSection">The host's own part of <c>plugin.json</c>.</typeparam>
     /// <typeparam name="TRegistrations">What a plugin registered beyond its services.</typeparam>
     public sealed class PluginCatalog<TSection, TRegistrations>
@@ -35,13 +35,13 @@ namespace EasyReasy.Plugins
         public IEnumerable<PluginUi> Uis => Loaded.Select(plugin => plugin.Ui).OfType<PluginUi>();
 
         /// <summary>
-        /// Why hosted services of the loaded plugin <paramref name="pluginId"/> do not run, as it is now: one reason for each guarded
+        /// Why hosted services of the loaded plugin <paramref name="pluginId"/> do not run, as it is now: one problem for each guarded
         /// one that has failed, or that has not started within <see cref="PluginHost{TPlugin, TSection, TRegistrations}.HostedServiceStartLimit"/>
         /// and still has not. Empty when nothing is wrong, and for an id that no loaded plugin has.
         /// </summary>
-        public IReadOnlyList<string> FailuresOf(string pluginId)
+        public IReadOnlyList<HostedServiceProblem> ProblemsOf(string pluginId)
         {
-            return _hostedServices[pluginId].Select(service => service.Reason).OfType<string>().ToList();
+            return _hostedServices[pluginId].Select(service => service.Problem).OfType<HostedServiceProblem>().ToList();
         }
     }
 }

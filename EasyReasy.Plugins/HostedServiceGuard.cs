@@ -22,6 +22,7 @@ namespace EasyReasy.Plugins
         private readonly IServiceProvider _provider;
         private readonly HostedServiceStatus _status;
         private readonly TimeSpan _startLimit;
+        private readonly TimeSpan _startGrace;
         private readonly ILogger _logger;
         private readonly Lock _lock = new Lock();
 
@@ -32,20 +33,29 @@ namespace EasyReasy.Plugins
         private IHostedService? _service;
         private Task _steps = Task.CompletedTask;
         private TimeSpan _waited;
+        private long _stoppingSince;
         private volatile bool _abandoned;
 
         /// <param name="provider">The host's services, with the plugin's own under <paramref name="status"/> as the key.</param>
         /// <param name="status">Told how it fares.</param>
         /// <param name="declared">What the plugin registered it as, to name it by until it is made.</param>
         /// <param name="startLimit">How long the host waits for all of its start.</param>
-        public HostedServiceGuard(IServiceProvider provider, HostedServiceStatus status, Type declared, TimeSpan startLimit)
+        /// <param name="startGrace">
+        /// How long it has, if it is still starting as the server begins to stop, to end that once its token is cancelled. It is not
+        /// the server's whole time to stop, since a service that never ends its start would use that up. Services share it, as all
+        /// are told at once that the server stops: but where code calls the host's <c>StopAsync</c> itself without
+        /// <c>StopApplication</c>, each is told only in its turn.
+        /// </param>
+        public HostedServiceGuard(IServiceProvider provider, HostedServiceStatus status, Type declared, TimeSpan startLimit, TimeSpan startGrace)
         {
             _provider = provider;
             _status = status;
             _name = declared.Name;
             _startLimit = startLimit;
+            _startGrace = startGrace;
             _logger = provider.GetRequiredService<ILogger<HostedServiceGuard>>();
             _stopping = CancellationTokenSource.CreateLinkedTokenSource(provider.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
+            _stopping.Token.Register(MarkStopping);
         }
 
         public Task StartingAsync(CancellationToken cancellationToken)
@@ -90,7 +100,7 @@ namespace EasyReasy.Plugins
         private async Task QueueStartStepAsync(Func<IHostedService, CancellationToken, Task?> step, CancellationToken cancellationToken)
         {
             _status.StartStepAsked();
-            Task ended = Queue(before => RunStartStepAsync(before, step, cancellationToken));
+            Task ended = Queue(before => RunStartStepAsync(before, step, cancellationToken)).Ended;
             TimeSpan left = LeftOfTheLimit();
             if (left == TimeSpan.Zero)
             {
@@ -116,8 +126,8 @@ namespace EasyReasy.Plugins
             }
             catch (TimeoutException)
             {
-                string reason = string.Create(CultureInfo.InvariantCulture, $"{_name} has not started within {_startLimit.TotalSeconds:0.#} seconds.");
-                if (!_stopping.IsCancellationRequested && _status.TryBeLate(reason))
+                string reason = string.Create(CultureInfo.InvariantCulture, $"It has taken longer than {_startLimit.TotalSeconds:0.#} seconds.");
+                if (!_stopping.IsCancellationRequested && _status.TryBeLate(ProblemOf(HostedServiceProblemKind.Late, reason)))
                 {
                     _logger.LogError("The hosted service {Service} of the plugin {Id} has not started within {Limit}. The server goes on without waiting for it.", _name, _status.PluginId, _startLimit);
                 }
@@ -143,7 +153,7 @@ namespace EasyReasy.Plugins
             }
             catch (Exception exception)
             {
-                Fail("could not be started", exception);
+                Fail(HostedServiceProblemKind.FailedToStart, exception);
             }
             finally
             {
@@ -164,21 +174,42 @@ namespace EasyReasy.Plugins
                 return;
             }
 
-            Task ended = Queue(before => RunStopStepAsync(before, step, cancellationToken));
+            // Here too, as the token's own call of it may still be to come on another thread.
+            MarkStopping();
+            (Task before, Task ended) = Queue(before => RunStopStepAsync(before, step, cancellationToken));
             try
             {
+                // Its start, if that is still to end: the host asks for one step to stop at a time.
+                await before.WaitAsync(LeftOfTheStartGrace(), cancellationToken);
                 await ended.WaitAsync(cancellationToken);
+            }
+            catch (TimeoutException)
+            {
+                // It is still starting.
             }
             catch (OperationCanceledException)
             {
                 // The time may have been used up by others.
                 await Task.WhenAny(ended, Task.Delay(StopGrace, CancellationToken.None));
-                if (!ended.IsCompleted)
-                {
-                    _abandoned = true;
-                    _logger.LogWarning("The hosted service {Service} of the plugin {Id} was still starting or stopping when the server's time to stop was up.", _name, _status.PluginId);
-                }
             }
+
+            if (!ended.IsCompleted)
+            {
+                _abandoned = true;
+                _logger.LogWarning("The hosted service {Service} of the plugin {Id} did not finish starting or stopping in time. The server stops without waiting for it.", _name, _status.PluginId);
+            }
+        }
+
+        /// <summary>The server stops, since now unless it did already.</summary>
+        private void MarkStopping()
+        {
+            Interlocked.CompareExchange(ref _stoppingSince, Stopwatch.GetTimestamp(), 0);
+        }
+
+        private TimeSpan LeftOfTheStartGrace()
+        {
+            TimeSpan left = _startGrace - Stopwatch.GetElapsedTime(Interlocked.Read(ref _stoppingSince));
+            return left > TimeSpan.Zero ? left : TimeSpan.Zero;
         }
 
         private async Task RunStopStepAsync(Task before, Func<IHostedService, CancellationToken, Task?> step, CancellationToken cancellationToken)
@@ -213,7 +244,7 @@ namespace EasyReasy.Plugins
             }
             catch (Exception exception)
             {
-                Fail("stopped", exception);
+                Fail(HostedServiceProblemKind.Stopped, exception);
             }
         }
 
@@ -222,11 +253,14 @@ namespace EasyReasy.Plugins
             _logger.LogError(exception, "The hosted service {Service} of the plugin {Id} threw as its start or stop was cancelled.", _name, _status.PluginId);
         }
 
-        private Task Queue(Func<Task, Task> step)
+        /// <summary>Has <paramref name="step"/> follow the last one there is, which it is given, and answers both.</summary>
+        private (Task Before, Task Ended) Queue(Func<Task, Task> step)
         {
             lock (_lock)
             {
-                return _steps = step(_steps);
+                Task before = _steps;
+                _steps = step(before);
+                return (before, _steps);
             }
         }
 
@@ -247,10 +281,15 @@ namespace EasyReasy.Plugins
             return _startLimit > _waited ? _startLimit - _waited : TimeSpan.Zero;
         }
 
-        private void Fail(string what, Exception exception)
+        private void Fail(HostedServiceProblemKind kind, Exception exception)
         {
-            _status.Fail($"{_name} {what}: {PluginFailure.CauseOf(exception).Message}");
-            _logger.LogError(exception, "The hosted service {Service} of the plugin {Id} {What}. The server goes on without it.", _name, _status.PluginId, what);
+            _status.Fail(ProblemOf(kind, PluginFailure.CauseOf(exception).Message));
+            _logger.LogError(exception, "The hosted service {Service} of the plugin {Id} {What}. The server goes on without it.", _name, _status.PluginId, HostedServiceProblem.What(kind));
+        }
+
+        private HostedServiceProblem ProblemOf(HostedServiceProblemKind kind, string reason)
+        {
+            return new HostedServiceProblem { Service = _name, Kind = kind, Reason = reason };
         }
 
         /// <summary>Runs a step where one that blocks its thread, or takes long before it first waits, holds nobody else.</summary>
