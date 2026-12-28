@@ -25,6 +25,18 @@ namespace EasyReasy.Plugins
         /// <summary>The id of the plugin whose assemblies these are.</summary>
         public string PluginId { get; }
 
+        /// <summary>Whether <paramref name="assembly"/> is of any plugin, of whichever host.</summary>
+        public static bool IsOfAPlugin(Assembly assembly)
+        {
+            return GetLoadContext(assembly) is PluginLoadContext;
+        }
+
+        /// <summary>Whether <paramref name="assembly"/> is one of this plugin's, rather than one it shares with the host.</summary>
+        public bool Owns(Assembly assembly)
+        {
+            return GetLoadContext(assembly) == this;
+        }
+
         /// <summary>
         /// What of the shared assemblies the assembly at <paramref name="path"/> references, and what the plugin's own
         /// assemblies do that its references lead to, read without loading any.

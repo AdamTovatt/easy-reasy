@@ -70,7 +70,9 @@ namespace EasyReasy.Plugins
         /// <param name="manifest">Its <c>plugin.json</c>.</param>
         /// <param name="services">
         /// The plugin's own copy of the host's services, to add its own to: a copy rather than an empty collection, since
-        /// the framework's own registrations (<c>AddHttpClient</c>, <c>AddLogging</c>) add to what is already there.
+        /// the framework's own registrations (<c>AddHttpClient</c>, <c>AddLogging</c>) add to what is already there. When this
+        /// returns, a plugin is refused that has removed or moved one of the host's, or added another of a type the host has that
+        /// does not take several.
         /// </param>
         public abstract TRegistrations Register(TPlugin plugin, PluginManifest<TSection> manifest, IServiceCollection services);
 

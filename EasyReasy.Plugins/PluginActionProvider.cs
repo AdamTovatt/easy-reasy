@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Reflection;
-using System.Runtime.Loader;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
@@ -43,7 +42,7 @@ namespace EasyReasy.Plugins
         {
             foreach (ControllerActionDescriptor action in context.Results.OfType<ControllerActionDescriptor>().ToList())
             {
-                if (AssemblyLoadContext.GetLoadContext(action.ControllerTypeInfo.Assembly) != plugin)
+                if (!plugin.Owns(action.ControllerTypeInfo.Assembly))
                 {
                     continue;
                 }

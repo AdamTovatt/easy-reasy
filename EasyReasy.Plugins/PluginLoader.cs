@@ -48,6 +48,7 @@ namespace EasyReasy.Plugins
             List<SkippedPlugin> skipped = new List<SkippedPlugin>();
             PluginCatalog<TSection, TRegistrations>? catalog = null;
             AddCatalog(mvc.Services, () => catalog);
+            ListServices lists = new ListServices(mvc.Services);
             IReadOnlyList<PluginCandidate<TSection>> candidates = FindOrLog(pluginsFolder, logger);
             ILookup<string?, PluginCandidate<TSection>> byId = candidates.ToLookup(candidate => candidate.Id);
 
@@ -61,7 +62,7 @@ namespace EasyReasy.Plugins
                         throw new PluginRefusedException($"The plugin in {other.Folder} has the id {candidate.Id} too.");
                     }
 
-                    LoadedPlugin<TSection, TRegistrations> plugin = LoadAtStartup(candidate, mvc);
+                    LoadedPlugin<TSection, TRegistrations> plugin = LoadAtStartup(candidate, mvc, lists);
                     loaded.Add(plugin);
                     logger.LogInformation("Loaded the plugin {Id} {Version} from {Folder}.", plugin.Manifest.Id, plugin.Manifest.Version, candidate.Folder);
                 }
@@ -87,7 +88,7 @@ namespace EasyReasy.Plugins
             using TrialParts parts = new TrialParts(mvc.PartManager);
             ServiceCollection services = CopyOf(mvc.Services);
             AddCatalog(services, () => null);
-            return Load(Read(folder), services, parts).Plugin;
+            return Load(Read(folder), services, new ListServices(services), parts).Plugin;
         }
 
         /// <summary>
@@ -101,7 +102,7 @@ namespace EasyReasy.Plugins
             PluginManifest<TSection> manifest = Read(folder).RequireManifest();
             return manifest.ServerAssemblyPath == null
                 ? throw new PluginRefusedException($"The plugin in {manifest.Folder} has no server assembly.")
-                : Register(manifest, manifest.ServerAssemblyPath, services).Plugin;
+                : Register(manifest, manifest.ServerAssemblyPath, services, new ListServices(services)).Plugin;
         }
 
         /// <summary>
@@ -149,10 +150,10 @@ namespace EasyReasy.Plugins
             }
         }
 
-        private LoadedPlugin<TSection, TRegistrations> LoadAtStartup(PluginCandidate<TSection> candidate, IMvcBuilder mvc)
+        private LoadedPlugin<TSection, TRegistrations> LoadAtStartup(PluginCandidate<TSection> candidate, IMvcBuilder mvc, ListServices lists)
         {
             using TrialParts parts = new TrialParts(mvc.PartManager);
-            (LoadedPlugin<TSection, TRegistrations> plugin, IServiceCollection services) = Load(candidate, mvc.Services, parts);
+            (LoadedPlugin<TSection, TRegistrations> plugin, IServiceCollection services) = Load(candidate, mvc.Services, lists, parts);
             Attempt("It could not be prepared", () => _host.Prepare(plugin));
 
             parts.Keep();
@@ -164,7 +165,7 @@ namespace EasyReasy.Plugins
         /// Loads a plugin, its controllers added to <paramref name="parts"/>, for the caller to keep. Answers the host's services
         /// with the plugin's among them, as a collection of their own.
         /// </summary>
-        private (LoadedPlugin<TSection, TRegistrations> Plugin, IServiceCollection Services) Load(PluginCandidate<TSection> candidate, IServiceCollection hostServices, TrialParts parts)
+        private (LoadedPlugin<TSection, TRegistrations> Plugin, IServiceCollection Services) Load(PluginCandidate<TSection> candidate, IServiceCollection hostServices, ListServices lists, TrialParts parts)
         {
             PluginManifest<TSection> manifest = candidate.RequireManifest();
             PluginUi? ui = Attempt("Its ui folder could not be read", () => PluginUiReader.Read(manifest.Id, manifest.Folder));
@@ -173,7 +174,7 @@ namespace EasyReasy.Plugins
                 return (new LoadedPlugin<TSection, TRegistrations>(manifest, ui, null), CopyOf(hostServices));
             }
 
-            (RegisteredPlugin<TSection, TRegistrations> registered, PluginAssembly loaded, IServiceCollection services) = Register(manifest, manifest.ServerAssemblyPath, hostServices);
+            (RegisteredPlugin<TSection, TRegistrations> registered, PluginAssembly loaded, IServiceCollection services) = Register(manifest, manifest.ServerAssemblyPath, hostServices, lists);
 
             // Here rather than the host's to add, so that no host lets a plugin's controllers take its own addresses.
             PluginActionProvider actions = new PluginActionProvider(loaded.Context, _host.AccessTo);
@@ -188,11 +189,12 @@ namespace EasyReasy.Plugins
             return (new LoadedPlugin<TSection, TRegistrations>(manifest, ui, registered.Registrations), services);
         }
 
-        private (RegisteredPlugin<TSection, TRegistrations> Plugin, PluginAssembly Assembly, IServiceCollection Services) Register(PluginManifest<TSection> manifest, string assemblyPath, IServiceCollection hostServices)
+        private (RegisteredPlugin<TSection, TRegistrations> Plugin, PluginAssembly Assembly, IServiceCollection Services) Register(PluginManifest<TSection> manifest, string assemblyPath, IServiceCollection hostServices, ListServices lists)
         {
             PluginAssembly loaded = Attempt("Its server assembly could not be loaded", () => PluginAssembly.Load(manifest.Id, assemblyPath, _shared, typeof(TPlugin)));
             IServiceCollection services = CopyOf(hostServices);
             TRegistrations registrations = Attempt("Registering its services failed", () => _host.Register((TPlugin)Activator.CreateInstance(loaded.Entry)!, manifest, services));
+            Attempt("Its services could not be read", () => new HostServices(hostServices, lists).RequireKept(services, loaded.Context));
             return (new RegisteredPlugin<TSection, TRegistrations>(manifest, registrations), loaded, services);
         }
 

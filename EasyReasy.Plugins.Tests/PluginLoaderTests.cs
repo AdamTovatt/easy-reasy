@@ -598,16 +598,14 @@ namespace EasyReasy.Plugins.Tests
         private void LoadAllAndAssertSkippedAlone(string reason)
         {
             _folders.Add("z-after", PluginFolders.Manifest("z-after"));
-            ServiceDescriptor[] services = _mvc.Services.ToArray();
-            ApplicationPart[] parts = _mvc.PartManager.ApplicationParts.ToArray();
+            HostState before = new HostState(_mvc);
 
             PluginCatalog<string, IReadOnlyList<string>> catalog = LoadAll();
 
             StringAssert.StartsWith(catalog.Skipped.Single().Reason, reason);
             Assert.IsNotNull(catalog.Skipped.Single().Id);
             Assert.AreEqual("z-after", catalog.Loaded.Single().Manifest.Id);
-            CollectionAssert.AreEqual(services, _mvc.Services.Where(service => service.ServiceType != catalog.GetType()).ToArray());
-            CollectionAssert.AreEqual(parts, _mvc.PartManager.ApplicationParts.ToArray());
+            before.AssertIsAsItWas();
         }
 
         private sealed class Scoped
