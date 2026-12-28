@@ -28,5 +28,5 @@ it('works as it is published', () => {
   execFileSync(process.execPath, [createRequire(import.meta.url).resolve('typescript/bin/tsc'), '-p', '.'], { cwd: folder.path, stdio: 'pipe' });
   const { stdout, stderr } = folder.run('host.ts');
 
-  expect(stdout.trim(), stderr).toBe('shop buildPlugin definePluginHost sharedModules testPlugin');
+  expect(stdout.trim(), stderr).toBe('shop PluginRefusedError buildPlugin definePluginHost sharedModules testPlugin');
 });

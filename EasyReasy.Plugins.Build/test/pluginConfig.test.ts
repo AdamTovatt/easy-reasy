@@ -4,6 +4,7 @@ import { build, type Plugin } from 'vite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { pluginConfig } from '../src/pluginConfig.ts';
 import type { PluginBuildHost } from '../src/pluginHost.ts';
+import type { PluginManifest } from '../src/pluginManifest.ts';
 import { sampleHost } from './sampleHost.ts';
 import { useTestFolder } from './testFolder.ts';
 
@@ -239,9 +240,17 @@ describe('building a plugin', () => {
     await expect(buildProbe()).rejects.toThrow(`${name}, which`);
   });
 
+  it('gives the host\'s checks the plugin\'s whole manifest', async () => {
+    const given: PluginManifest[] = [];
+
+    await buildProbe({ checks: (manifest) => { given.push(manifest); return []; } });
+
+    expect(given).toEqual([{ id: 'probe', name: 'Probe', api: 1, version: '0.4.0' }]);
+  });
+
   it('runs the host\'s own checks', async () => {
     const check: Plugin = { name: 'check', generateBundle() { this.error('Not as this app likes it.'); } };
 
-    await expect(buildProbe({ checks: [check] })).rejects.toThrow('Not as this app likes it.');
+    await expect(buildProbe({ checks: () => [check] })).rejects.toThrow('Not as this app likes it.');
   });
 });

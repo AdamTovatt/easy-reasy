@@ -27,7 +27,7 @@ export function pluginConfig(host: PluginBuildHost, folder: string, manifest: Pl
       refuseUnshared(host),
       ownClassesOnly(host),
       writesManifest(host, manifest),
-      ...(host.checks ?? []),
+      ...(host.checks?.(manifest) ?? []),
     ],
     css: {
       postcss: { plugins: [pluginStyles(host, manifest.id, [join(root, 'src/**/*.{ts,tsx}')]), withoutArbitraryProperties(), autoprefixer()] },
