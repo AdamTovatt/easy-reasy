@@ -35,6 +35,13 @@ namespace EasyReasy.Plugins
         public virtual IEnumerable<string> SharedAssemblies => [];
 
         /// <summary>
+        /// How long the server waits, as it starts, for each hosted service of a plugin's to start: 30 seconds unless overridden.
+        /// It then goes on without it, and the service may still start. <see cref="Timeout.InfiniteTimeSpan"/> waits for as long
+        /// as it takes; zero, less, or more than 49 days is refused as the loader is made.
+        /// </summary>
+        public virtual TimeSpan HostedServiceStartLimit => TimeSpan.FromSeconds(30);
+
+        /// <summary>
         /// Who may call an action of a plugin's controllers. A policy guards it whatever it declares, <c>[AllowAnonymous]</c>
         /// included; roles, schemes and named policies of an <c>[Authorize]</c> of its own hold too, but a plain one asks for
         /// this policy rather than the host's default. Endpoint routing, ASP.NET Core's default, is required: with

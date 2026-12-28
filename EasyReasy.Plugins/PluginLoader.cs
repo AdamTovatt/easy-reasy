@@ -10,7 +10,8 @@ namespace EasyReasy.Plugins
     /// <summary>
     /// Loads a host's plugins. Loading one runs its code with the host's own trust; what goes wrong in loading it, in
     /// registering what it adds, in its services or controllers as the host would build them or in preparing it is the plugin's
-    /// failure alone. What a loaded plugin does afterwards, as in a hosted service, is the host's.
+    /// failure alone. So is what a hosted service of its own throws afterwards, or how long that takes to start. Anything else a
+    /// loaded plugin does is the host's.
     /// </summary>
     /// <typeparam name="TPlugin">The entry interface of the host's contract.</typeparam>
     /// <typeparam name="TSection">The host's own part of <c>plugin.json</c>.</typeparam>
@@ -20,9 +21,13 @@ namespace EasyReasy.Plugins
         where TSection : notnull
         where TRegistrations : class
     {
+        /// <summary>A task cannot be waited for with a limit of 50 days or more.</summary>
+        private static readonly TimeSpan LongestLimit = TimeSpan.FromDays(49);
+
         private readonly PluginHost<TPlugin, TSection, TRegistrations> _host;
         private readonly PluginManifestReader<TSection> _manifests;
         private readonly SharedAssemblyNames _shared;
+        private readonly TimeSpan _hostedServiceStartLimit;
 
         /// <summary>Makes the loader of the plugins of <paramref name="host"/>.</summary>
         public PluginLoader(PluginHost<TPlugin, TSection, TRegistrations> host)
@@ -30,6 +35,11 @@ namespace EasyReasy.Plugins
             _host = host;
             _manifests = new PluginManifestReader<TSection>(host.Api, host.ReadSection);
             _shared = new SharedAssemblyNames([.. FrameworkAssemblies.OfTheProjectOf(host.GetType()), .. host.SharedAssemblies, typeof(TPlugin).Assembly.GetName().Name!]);
+            _hostedServiceStartLimit = host.HostedServiceStartLimit;
+            if (_hostedServiceStartLimit != Timeout.InfiniteTimeSpan && (_hostedServiceStartLimit <= TimeSpan.Zero || _hostedServiceStartLimit > LongestLimit))
+            {
+                throw new InvalidOperationException($"{host.GetType().Name}.{nameof(host.HostedServiceStartLimit)} is {_hostedServiceStartLimit}. It must be more than zero and at most {LongestLimit}, or Timeout.InfiniteTimeSpan for no limit.");
+            }
         }
 
         /// <summary>
@@ -46,6 +56,7 @@ namespace EasyReasy.Plugins
         {
             List<LoadedPlugin<TSection, TRegistrations>> loaded = new List<LoadedPlugin<TSection, TRegistrations>>();
             List<SkippedPlugin> skipped = new List<SkippedPlugin>();
+            List<HostedServiceStatus> hostedServices = new List<HostedServiceStatus>();
             PluginCatalog<TSection, TRegistrations>? catalog = null;
             AddCatalog(mvc.Services, () => catalog);
             ListServices lists = new ListServices(mvc.Services);
@@ -62,7 +73,7 @@ namespace EasyReasy.Plugins
                         throw new PluginRefusedException($"The plugin in {other.Folder} has the id {candidate.Id} too.");
                     }
 
-                    LoadedPlugin<TSection, TRegistrations> plugin = LoadAtStartup(candidate, mvc, lists);
+                    LoadedPlugin<TSection, TRegistrations> plugin = LoadAtStartup(candidate, mvc, lists, hostedServices);
                     loaded.Add(plugin);
                     logger.LogInformation("Loaded the plugin {Id} {Version} from {Folder}.", plugin.Manifest.Id, plugin.Manifest.Version, candidate.Folder);
                 }
@@ -73,7 +84,7 @@ namespace EasyReasy.Plugins
                 }
             }
 
-            catalog = new PluginCatalog<TSection, TRegistrations>(loaded, skipped.OrderBy(plugin => plugin.Folder, StringComparer.Ordinal).ToList());
+            catalog = new PluginCatalog<TSection, TRegistrations>(loaded, skipped.OrderBy(plugin => plugin.Folder, StringComparer.Ordinal).ToList(), hostedServices);
             return catalog;
         }
 
@@ -150,28 +161,30 @@ namespace EasyReasy.Plugins
             }
         }
 
-        private LoadedPlugin<TSection, TRegistrations> LoadAtStartup(PluginCandidate<TSection> candidate, IMvcBuilder mvc, ListServices lists)
+        private LoadedPlugin<TSection, TRegistrations> LoadAtStartup(PluginCandidate<TSection> candidate, IMvcBuilder mvc, ListServices lists, List<HostedServiceStatus> hostedServices)
         {
             using TrialParts parts = new TrialParts(mvc.PartManager);
-            (LoadedPlugin<TSection, TRegistrations> plugin, IServiceCollection services) = Load(candidate, mvc.Services, lists, parts);
-            Attempt("It could not be prepared", () => _host.Prepare(plugin));
+            Trial trial = Load(candidate, mvc.Services, lists, parts);
+            Attempt("It could not be prepared", () => _host.Prepare(trial.Plugin));
+
+            if (trial.Context != null)
+            {
+                hostedServices.AddRange(HostedServiceGuarding.PutIn(trial.Services, trial.Context, trial.Plugin.Manifest.Id, _hostedServiceStartLimit));
+            }
 
             parts.Keep();
-            Replace(mvc.Services, services);
-            return plugin;
+            Replace(mvc.Services, trial.Services);
+            return trial.Plugin;
         }
 
-        /// <summary>
-        /// Loads a plugin, its controllers added to <paramref name="parts"/>, for the caller to keep. Answers the host's services
-        /// with the plugin's among them, as a collection of their own.
-        /// </summary>
-        private (LoadedPlugin<TSection, TRegistrations> Plugin, IServiceCollection Services) Load(PluginCandidate<TSection> candidate, IServiceCollection hostServices, ListServices lists, TrialParts parts)
+        /// <summary>Loads a plugin, its controllers added to <paramref name="parts"/>, for the caller to keep.</summary>
+        private Trial Load(PluginCandidate<TSection> candidate, IServiceCollection hostServices, ListServices lists, TrialParts parts)
         {
             PluginManifest<TSection> manifest = candidate.RequireManifest();
             PluginUi? ui = Attempt("Its ui folder could not be read", () => PluginUiReader.Read(manifest.Id, manifest.Folder));
             if (manifest.ServerAssemblyPath == null)
             {
-                return (new LoadedPlugin<TSection, TRegistrations>(manifest, ui, null), CopyOf(hostServices));
+                return new Trial(new LoadedPlugin<TSection, TRegistrations>(manifest, ui, null), null, CopyOf(hostServices));
             }
 
             (RegisteredPlugin<TSection, TRegistrations> registered, PluginAssembly loaded, IServiceCollection services) = Register(manifest, manifest.ServerAssemblyPath, hostServices, lists);
@@ -186,7 +199,7 @@ namespace EasyReasy.Plugins
             Attempt("Its services could not be made", () => ServiceValidation.RequireMakeable(hostServices, services));
             Attempt("Its controllers could not be built", () => ControllerEndpoints.RequireRoutable(loaded.Context, services, actions, parts.Manager));
 
-            return (new LoadedPlugin<TSection, TRegistrations>(manifest, ui, registered.Registrations), services);
+            return new Trial(new LoadedPlugin<TSection, TRegistrations>(manifest, ui, registered.Registrations), loaded.Context, services);
         }
 
         private (RegisteredPlugin<TSection, TRegistrations> Plugin, PluginAssembly Assembly, IServiceCollection Services) Register(PluginManifest<TSection> manifest, string assemblyPath, IServiceCollection hostServices, ListServices lists)
@@ -246,5 +259,11 @@ namespace EasyReasy.Plugins
                 throw new PluginRefusedException($"{failure}: {cause.Message}", cause);
             }
         }
+
+        /// <summary>A plugin as it is loaded, before the host has any of it.</summary>
+        /// <param name="Plugin">The plugin.</param>
+        /// <param name="Context">Its assemblies; null when it has no server assembly.</param>
+        /// <param name="Services">The host's services with the plugin's among them, as a collection of their own.</param>
+        private sealed record Trial(LoadedPlugin<TSection, TRegistrations> Plugin, PluginLoadContext? Context, IServiceCollection Services);
     }
 }

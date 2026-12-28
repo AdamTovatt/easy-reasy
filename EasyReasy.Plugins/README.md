@@ -9,11 +9,12 @@ controllers and web UI files, and whatever else the server's own contract lets i
 
 - Each plugin has an `AssemblyLoadContext` of its own, so it may use another version of a package than the server does.
 - A plugin that cannot be loaded is skipped with the reason and leaves nothing behind, and the server starts without it.
+- A hosted service of a plugin's that throws as it starts or runs, or never finishes starting, does not take the server with it.
 - A plugin's controllers answer under `/api/plugins/{id}/` whatever routes they declare.
 
-Plugins run with **full trust**: there is no sandbox, and what a loaded plugin does as the server runs, such as a hosted
-service that throws, can stop it. Only the server (the *host*) references this package. A plugin
-references the host's contract, an assembly of the host's own.
+Plugins run with **full trust**: there is no sandbox, and what a loaded plugin does as the server runs can stop it. Only
+a hosted service that fails is [guarded against](#a-plugins-hosted-services), and that section says what the guard does not cover.
+Only the server (the *host*) references this package. A plugin references the host's contract, an assembly of the host's own.
 
 ## A plugin folder
 
@@ -137,7 +138,8 @@ app.MapControllers();
 
 `LoadAll` registers the catalog it answers, so a service can take it, to be made once the plugins are loaded: asked for before,
 it throws. `plugins.Loaded` has each plugin's manifest, web UI addresses and registrations; `plugins.Skipped` has the folders
-that were not loaded and why. Neither changes while the server runs: a changed plugin takes a restart.
+that were not loaded and why. Neither changes while the server runs: a changed plugin takes a restart. `plugins.FailuresOf(id)` says
+which hosted services of a loaded plugin have failed since, see [hosted services](#a-plugins-hosted-services).
 
 A plugin with a service that cannot be made, because something it depends on is not registered, is skipped.
 
@@ -223,6 +225,46 @@ plugin can call it, and none where the host does itself. Where each plugin bring
 What a plugin adds to options is not looked at, and the names there are the whole server's. A health check or an authentication
 scheme with a name that is taken fails the server, not the plugin, so put the plugin's id in: `AddCheck("{id}.storage", ...)`.
 
+## A plugin's hosted services
+
+ASP.NET Core does not start a server when a hosted service throws as it is made or started, and stops it when a `BackgroundService`
+throws later. The loader puts a guard before each hosted service of a plugin's: a failure is logged with the plugin's id, and the
+server and the rest of the plugin go on without the service, which is not started again. One that cannot be made because something
+it depends on is not registered still has its plugin skipped.
+
+Guarded are the hosted services of classes in the plugin's own assemblies and in packages it brings, and any that a method of
+theirs makes.
+
+The server waits 30 seconds for each to start, then goes on. The service may still start after that. Override
+`HostedServiceStartLimit` in the host's class for another limit, or `Timeout.InfiniteTimeSpan` for none.
+
+```csharp
+IReadOnlyList<string> reasons = plugins.FailuresOf("markdown");
+// "SyncWorker could not be started: No connection."
+// "SyncWorker stopped: No connection."
+// "SyncWorker has not started within 30 seconds."    until it has
+```
+
+The list has one reason for each guarded service that has failed or is late. It is empty when there is none, and for an id that is
+not loaded. A `BackgroundService` that has done its work and ended is no failure.
+
+A service gets each call once the one before has ended, also when the server is already further on. When the server stops while
+the service still starts, the token of its start is cancelled, and it is told to stop once that has ended. The server waits for
+it until `HostOptions.ShutdownTimeout` is up and two seconds more. A service still busy then is told nothing further, not even to
+stop if it was still starting. What a service throws as it stops is only logged.
+
+The guard does not cover:
+
+- a hosted service of a class the plugin shares with the host, such as the one `AddHealthChecks` adds, and the plugin's code it runs
+- a hosted service's `Dispose` that throws
+- a `HostOptions.StartupTimeout` of the host's that is up before the limit above: the server does not start
+- options with `ValidateOnStart`, and an `IStartupFilter`, that throw: the server does not start
+- an exception on a thread the plugin has started itself, which ends any .NET process
+
+A plugin that looks for its own service among `GetServices<IHostedService>()` does not find it there. It registers the class as a
+service too, and hands that out:
+`services.AddSingleton<SyncWorker>().AddHostedService(provider => provider.GetRequiredService<SyncWorker>())`.
+
 ## Controllers
 
 Every controller in a plugin's assembly answers under `/api/plugins/{id}/`, followed by the route it declares, and is left
@@ -302,7 +344,8 @@ if (args.Contains(PluginCheckCommand.Flag))
 `<server> --check-plugin <folder>` loads the plugin as the server does, among the same registrations, but for `Prepare`, and
 throws it all away. It exits with 0 when nothing it looks at would have the server skip the plugin, 1 when something would,
 with the reason on standard error, and 2 when the arguments are wrong. It does not see what only the server does: a failure in
-`Prepare`, or another plugin with the same id or one loaded before it that has registered the same type.
+`Prepare`, or another plugin with the same id or one loaded before it that has registered the same type. Nor does it start the
+plugin's hosted services, so one that fails at once passes.
 
 ## Running a plugin's work in a child process
 
