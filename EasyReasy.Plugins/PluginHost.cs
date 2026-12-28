@@ -35,6 +35,16 @@ namespace EasyReasy.Plugins
         public virtual IEnumerable<string> SharedAssemblies => [];
 
         /// <summary>
+        /// The host's service types that plugins may add to: those of which it reads every service there is, as an
+        /// <see cref="IEnumerable{T}"/>. An open generic stands for each type it can be. A plugin that adds one more of any other
+        /// type from the assemblies of this class or of <typeparamref name="TPlugin"/> is skipped. For types of any other assembly,
+        /// the framework's, packages' and those of the host's other projects, the loader looks at what constructors take; one it does
+        /// not find that way can be named here too. Where the host also takes a single service of a type it names, it gets the last
+        /// one added, which may be a plugin's. A key the host has a type under stays closed, named or not.
+        /// </summary>
+        public virtual IEnumerable<Type> ExtensibleServices => [];
+
+        /// <summary>
         /// How long the server waits, as it starts, for each hosted service of a plugin's to start: 30 seconds unless overridden.
         /// It then goes on without it, and the service may still start. <see cref="Timeout.InfiniteTimeSpan"/> waits for as long
         /// as it takes; zero, less, or more than 49 days is refused as the loader is made.
@@ -79,7 +89,7 @@ namespace EasyReasy.Plugins
         /// The plugin's own copy of the host's services, to add its own to: a copy rather than an empty collection, since
         /// the framework's own registrations (<c>AddHttpClient</c>, <c>AddLogging</c>) add to what is already there. When this
         /// returns, a plugin is refused that has removed or moved one of the host's, or added another of a type the host has that
-        /// does not take several.
+        /// does not take several, which <see cref="ExtensibleServices"/> has a say in.
         /// </param>
         public abstract TRegistrations Register(TPlugin plugin, PluginManifest<TSection> manifest, IServiceCollection services);
 

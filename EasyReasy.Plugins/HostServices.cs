@@ -39,7 +39,8 @@ namespace EasyReasy.Plugins
             ServiceDescriptor? instead = byHost[false].FirstOrDefault(added => IsInsteadOfTheHosts(added, plugin));
             if (instead != null)
             {
-                throw new PluginRefusedException($"It registers {NameOf(instead)}, which the server or a plugin loaded before it has already.");
+                string hint = instead.IsKeyedService ? string.Empty : $" A server that reads all there are of a type can say so in its PluginHost.{nameof(PluginHost<,,>.ExtensibleServices)}.";
+                throw new PluginRefusedException($"It registers {NameOf(instead)}, which the server or a plugin loaded before it has already.{hint}");
             }
         }
 

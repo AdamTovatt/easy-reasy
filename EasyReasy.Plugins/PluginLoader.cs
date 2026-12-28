@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,6 +28,8 @@ namespace EasyReasy.Plugins
         private readonly PluginHost<TPlugin, TSection, TRegistrations> _host;
         private readonly PluginManifestReader<TSection> _manifests;
         private readonly SharedAssemblyNames _shared;
+        private readonly IReadOnlySet<Type> _extensibleServices;
+        private readonly IReadOnlySet<Assembly> _hostsOwn;
         private readonly TimeSpan _hostedServiceStartLimit;
 
         /// <summary>Makes the loader of the plugins of <paramref name="host"/>.</summary>
@@ -35,6 +38,13 @@ namespace EasyReasy.Plugins
             _host = host;
             _manifests = new PluginManifestReader<TSection>(host.Api, host.ReadSection);
             _shared = new SharedAssemblyNames([.. FrameworkAssemblies.OfTheProjectOf(host.GetType()), .. host.SharedAssemblies, typeof(TPlugin).Assembly.GetName().Name!]);
+            _extensibleServices = host.ExtensibleServices.ToHashSet();
+            if (_extensibleServices.FirstOrDefault(ListServices.IsList) is { } list)
+            {
+                throw new InvalidOperationException($"{host.GetType().Name}.{nameof(host.ExtensibleServices)} has {list}. It must name the type of a single service, not of all there are.");
+            }
+
+            _hostsOwn = new HashSet<Assembly> { host.GetType().Assembly, typeof(TPlugin).Assembly };
             _hostedServiceStartLimit = host.HostedServiceStartLimit;
             if (_hostedServiceStartLimit != Timeout.InfiniteTimeSpan && (_hostedServiceStartLimit <= TimeSpan.Zero || _hostedServiceStartLimit > LongestLimit))
             {
@@ -59,7 +69,7 @@ namespace EasyReasy.Plugins
             List<HostedServiceStatus> hostedServices = new List<HostedServiceStatus>();
             PluginCatalog<TSection, TRegistrations>? catalog = null;
             AddCatalog(mvc.Services, () => catalog);
-            ListServices lists = new ListServices(mvc.Services);
+            ListServices lists = ListsAmong(mvc.Services);
             IReadOnlyList<PluginCandidate<TSection>> candidates = FindOrLog(pluginsFolder, logger);
             ILookup<string?, PluginCandidate<TSection>> byId = candidates.ToLookup(candidate => candidate.Id);
 
@@ -99,7 +109,7 @@ namespace EasyReasy.Plugins
             using TrialParts parts = new TrialParts(mvc.PartManager);
             ServiceCollection services = CopyOf(mvc.Services);
             AddCatalog(services, () => null);
-            return Load(Read(folder), services, new ListServices(services), parts).Plugin;
+            return Load(Read(folder), services, ListsAmong(services), parts).Plugin;
         }
 
         /// <summary>
@@ -113,7 +123,7 @@ namespace EasyReasy.Plugins
             PluginManifest<TSection> manifest = Read(folder).RequireManifest();
             return manifest.ServerAssemblyPath == null
                 ? throw new PluginRefusedException($"The plugin in {manifest.Folder} has no server assembly.")
-                : Register(manifest, manifest.ServerAssemblyPath, services, new ListServices(services)).Plugin;
+                : Register(manifest, manifest.ServerAssemblyPath, services, ListsAmong(services)).Plugin;
         }
 
         /// <summary>
@@ -159,6 +169,11 @@ namespace EasyReasy.Plugins
                 logger.LogError("No plugins are loaded: {Problem}", exception.Message);
                 return [];
             }
+        }
+
+        private ListServices ListsAmong(IServiceCollection hostServices)
+        {
+            return new ListServices(hostServices, _extensibleServices, _hostsOwn);
         }
 
         private LoadedPlugin<TSection, TRegistrations> LoadAtStartup(PluginCandidate<TSection> candidate, IMvcBuilder mvc, ListServices lists, List<HostedServiceStatus> hostedServices)

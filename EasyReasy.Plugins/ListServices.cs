@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Hosting;
@@ -12,7 +13,9 @@ namespace EasyReasy.Plugins
 {
     /// <summary>
     /// The types of which a host reads all the services there are, so that one more takes the place of none. How many it has says
-    /// nothing: the framework registers a <see cref="TimeProvider"/> that a host adds its own after.
+    /// nothing: the framework registers a <see cref="TimeProvider"/> that a host adds its own after. For a type of the
+    /// assembly of the host's class or of its contract the host says so. For any other, which is mostly the framework's or a
+    /// package's that no host would think of naming, constructors tell, as they do for those of the host's other projects.
     /// </summary>
     internal sealed class ListServices
     {
@@ -32,29 +35,40 @@ namespace EasyReasy.Plugins
             .. new[] { typeof(IComponent).Assembly.GetType("Microsoft.AspNetCore.Components.ICascadingValueSupplier") }.OfType<Type>(),
         ];
 
+        private readonly IReadOnlySet<Type> _named;
+        private readonly IReadOnlySet<Assembly> _hostsOwn;
         private readonly HashSet<Type> _hostTypes;
 
         // Seldom needed: most of what a plugin registers is of types the host has none of.
         private readonly Lazy<HashSet<Type>> _hostLists;
 
         /// <param name="host">The host's services before any plugin is loaded.</param>
-        public ListServices(IEnumerable<ServiceDescriptor> host)
+        /// <param name="named">The types the host says it reads all services of; an open generic stands for each it can be.</param>
+        /// <param name="hostsOwn">The assemblies whose types are lists only when named.</param>
+        public ListServices(IEnumerable<ServiceDescriptor> host, IReadOnlySet<Type> named, IReadOnlySet<Assembly> hostsOwn)
         {
+            _named = named;
+            _hostsOwn = hostsOwn;
             List<ServiceDescriptor> services = host.ToList();
             _hostTypes = services.Select(service => Definition(service.ServiceType)).ToHashSet();
             _hostLists = new Lazy<HashSet<Type>>(() => In(services));
         }
 
         /// <summary>
-        /// Whether all services of <paramref name="type"/> are read. Of a type the host has itself, its own classes tell: one a
-        /// plugin has registered, of the framework's as may be, does not decide what the plugins after it may do to the host's.
+        /// Whether all services of <paramref name="type"/> are read. Of a type the host has registered, its own classes tell: one
+        /// a plugin has registered, of the framework's as may be, does not decide what the plugins after it may do to the host's.
         /// </summary>
         /// <param name="type">The type of a service.</param>
         /// <param name="services">The services there are, those of the plugins already loaded among them.</param>
         public bool Include(Type type, IReadOnlyCollection<ServiceDescriptor> services)
         {
             Type definition = Definition(type);
-            return (_hostTypes.Contains(definition) ? _hostLists.Value : In(services)).Contains(definition);
+            if (_named.Contains(type) || _named.Contains(definition))
+            {
+                return true;
+            }
+
+            return !_hostsOwn.Contains(definition.Assembly) && (_hostTypes.Contains(definition) ? _hostLists.Value : In(services)).Contains(definition);
         }
 
         /// <summary>The class made for a service, null when it is an object or comes from a method.</summary>
