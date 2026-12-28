@@ -6,9 +6,12 @@ import { useTestFolder } from './testFolder.ts';
 describe('buildPlugin', () => {
   const folder = useTestFolder('probe');
 
-  /** In a process of its own, since what it starts writes to the process's own output. */
+  /**
+   * In a process of its own, since what it starts writes to the process's own output. In color, as in a terminal, where
+   * Vite colors the messages of its errors.
+   */
   function run(path = process.env.PATH) {
-    return folder.run('../build.ts', [], { PATH: path });
+    return folder.run('../build.ts', [], { PATH: path, FORCE_COLOR: '1', NO_COLOR: undefined });
   }
 
   function expectRefused({ status, stdout, stderr }: ReturnType<typeof run>) {
@@ -35,7 +38,7 @@ describe('buildPlugin', () => {
             },
           }];
         };
-        console.log('built:', await buildPlugin({ ...sampleHost(), appStylesheets: [], checks }, process.cwd()));`,
+        console.log('built: ' + await buildPlugin({ ...sampleHost(), appStylesheets: [], checks }, process.cwd()));`,
       'plugin.json': '{ "id": "probe", "name": "Probe", "api": 1 }',
       'tsconfig.json': '{ "compilerOptions": { "strict": true, "noEmit": true, "jsx": "react-jsx", "module": "esnext", "moduleResolution": "bundler", "skipLibCheck": true }, "include": ["src"] }',
       'src/plugin.tsx': 'import { useState } from \'react\'; export default { draw: () => <b>{useState(1)[0]}</b> };',
