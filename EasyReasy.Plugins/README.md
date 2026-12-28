@@ -119,7 +119,7 @@ public sealed class ShopPluginHost : PluginHost<IShopPlugin, ShopSection, ShopRe
 Whatever these throw while a plugin is loaded skips that plugin alone, with the message in the reason. A `PluginRefusedException`'s message is
 the whole reason.
 
-**3. Loading**, once every service of the host's own that a plugin may need is registered:
+**3. Loading**, once every service of the host's own is registered, since no plugin can replace those:
 
 ```csharp
 IMvcBuilder mvc = builder.Services.AddControllers();
@@ -184,9 +184,44 @@ parameters. Its project references the contract without copying it:
 </ItemGroup>
 ```
 
-It registers its services in a copy of the host's collection, which replaces the host's once the plugin has loaded. Not undone
-for a plugin that fails is what it did to an object already registered: `AddHttpClient<T>` keeps the names of typed clients
-in one, so a typed client needs a class name no other plugin's has.
+It registers its services in a copy of the host's collection, which replaces the host's once the plugin has loaded: see
+[what it may do there](#what-a-plugin-may-do-to-the-hosts-services). Not undone for a plugin that fails is what it did to an
+object already registered. `AddHttpClient<T>()` keeps the names of typed clients in one, and fails where another class of the same
+name is registered, so give a typed client a name with the plugin's id in: `AddHttpClient<T>("{id}.api")`.
+
+### What a plugin may do to the host's services
+
+A plugin adds services and leaves the host's as they are, along with those of the plugins loaded before it. One that does not is
+skipped, with the type named in the reason: its own `TimeProvider`, say, would otherwise be the whole server's. Plugins load in
+order of id, so of two that register the same type, the later is skipped.
+
+| It may | It is refused for |
+|---|---|
+| add a service of a type the host has none of | `Replace`, `Remove`, `RemoveAll` or `Clear` of the host's, `ClearProviders` in `AddLogging` included, or changing their order |
+| add one more of a type that takes several, such as an `IHostedService`, `IConfigureOptions<T>` or `ILoggerProvider` | adding or inserting another of any other type the host has: the last one registered is what everyone gets |
+| `TryAdd`, which adds nothing when the host has the type | adding an `IEnumerable<T>` itself, but of a `T` of its own: it would be used in place of every `T` there is |
+| add the class the host uses for a type once more, with the same lifetime, as a second `AddCookie("mine")` does | |
+| call what the host has called too, such as `AddHttpClient`, `AddLogging` or `AddMemoryCache` | |
+| add a service under a key of its own | adding one under a key the host has the type under, or under any key where the host has it for `KeyedService.AnyKey` |
+| add an `IValidator<T>` for a `T` of its own where the host has registered the open `IValidator<>` | adding one for a `T` of the host's or the framework's there |
+
+A type takes several when a constructor takes an `IEnumerable<T>` of it and none takes a single one, among the host's controllers
+and the classes it has registered before it loads the plugins; what they take by key does not count. For a type that only plugins
+have registered, the classes they have registered from assemblies shared with the host count too. `IHostedService`,
+`IStartupFilter`, `IExceptionHandler`, `IDeveloperPageExceptionFilter`, `IProblemDetailsWriter`, `IApiDescriptionProvider` and
+`ICascadingValueSupplier` always take several. What an endpoint, an action's parameters, a middleware or a factory method takes is
+not seen:
+
+- A list of the host's own that only one of those reads takes no more from a plugin. Have a registered class read it.
+- A type that a constructor reads as a list, and one of those takes one of, takes more, and the one taken is then the plugin's.
+
+Only what is registered before `LoadAll` is protected: a `TryAdd` of the host's after it adds nothing where a plugin has the type.
+
+Every `AddDbContext` registers a `DbContextOptions`. In a host that names Entity Framework Core in `SharedAssemblies` only one
+plugin can call it, and none where the host does itself. Where each plugin brings its own copy, the types are its own.
+
+What a plugin adds to options is not looked at, and the names there are the whole server's. A health check or an authentication
+scheme with a name that is taken fails the server, not the plugin, so put the plugin's id in: `AddCheck("{id}.storage", ...)`.
 
 ## Controllers
 
@@ -267,7 +302,7 @@ if (args.Contains(PluginCheckCommand.Flag))
 `<server> --check-plugin <folder>` loads the plugin as the server does, among the same registrations, but for `Prepare`, and
 throws it all away. It exits with 0 when nothing it looks at would have the server skip the plugin, 1 when something would,
 with the reason on standard error, and 2 when the arguments are wrong. It does not see what only the server does: a failure in
-`Prepare`, or another plugin with the same id.
+`Prepare`, or another plugin with the same id or one loaded before it that has registered the same type.
 
 ## Running a plugin's work in a child process
 

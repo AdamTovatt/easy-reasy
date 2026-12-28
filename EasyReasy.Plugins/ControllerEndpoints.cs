@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Reflection;
-using System.Runtime.Loader;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Abstractions;
@@ -15,7 +14,7 @@ namespace EasyReasy.Plugins
     /// <summary>What a plugin's controllers become when the host starts: endpoints, where a bad route or action shows, and services in a host that makes them so.</summary>
     internal static class ControllerEndpoints
     {
-        private static readonly Type[] _optionsSetups = [typeof(IConfigureOptions<>), typeof(IPostConfigureOptions<>), typeof(IValidateOptions<>)];
+        private static readonly Type[] OptionsSetups = [typeof(IConfigureOptions<>), typeof(IPostConfigureOptions<>), typeof(IValidateOptions<>)];
 
         /// <summary>
         /// Refuses a plugin whose controllers would fail the host: routes one request among the endpoints of the controllers of <paramref name="plugin"/>, and throws it all away. The
@@ -67,7 +66,7 @@ namespace EasyReasy.Plugins
         private static ApplicationPartManager PartsOf(PluginLoadContext plugin, ApplicationPartManager hostParts)
         {
             ApplicationPartManager parts = new ApplicationPartManager();
-            foreach (AssemblyPart part in hostParts.ApplicationParts.OfType<AssemblyPart>().Where(part => AssemblyLoadContext.GetLoadContext(part.Assembly) == plugin))
+            foreach (AssemblyPart part in hostParts.ApplicationParts.OfType<AssemblyPart>().Where(part => plugin.Owns(part.Assembly)))
             {
                 parts.ApplicationParts.Add(part);
             }
@@ -118,7 +117,7 @@ namespace EasyReasy.Plugins
 
         private static bool IsOptionsSetup(Type type)
         {
-            return type.IsGenericType && _optionsSetups.Contains(type.GetGenericTypeDefinition());
+            return type.IsGenericType && OptionsSetups.Contains(type.GetGenericTypeDefinition());
         }
 
         /// <summary>What the methods in <paramref name="assembly"/> take, and for a generic type its definition too, which it may be registered as.</summary>
