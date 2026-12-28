@@ -1,19 +1,21 @@
 using System.Net;
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using EasyReasy.Plugins.Tests.TestUtilities;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
-using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using SampleContract;
 
@@ -41,7 +43,7 @@ namespace EasyReasy.Plugins.Tests
                 .Order(StringComparer.Ordinal)
                 .ToList();
 
-            string[] declared = ["api/host", "api/host/relative", "api/host/version", "api/host/guarded", "api/host/for-admins", "api/host/open", "api/host/services", "api/host/route-name", "api/host/endpoint-name", "absolute", "api/escaped", "bare"];
+            string[] declared = ["api/host", "api/host/relative", "api/host/version", "api/host/guarded", "api/host/for-admins", "api/host/open", "api/host/services", "api/host/route-name", "api/host/endpoint-name", "absolute", "api/escaped", "bare", "inheriting"];
             string[] expected = new[] { "first", "second" }.SelectMany(id => declared.Select(route => $"api/plugins/{id}/{route}")).Order(StringComparer.Ordinal).ToArray();
             Assert.AreEqual(string.Join('\n', expected), string.Join('\n', endpoints));
         }
@@ -134,7 +136,7 @@ namespace EasyReasy.Plugins.Tests
             others.AddSample("other");
             _folders.AddSample("sample");
             SampleHost otherHost = new SampleHost { OnAccessTo = SignedInUnlessOpen };
-            await using WebApplication app = await StartAsync(afterLoading: mvc => new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(otherHost)
+            await using WebApplication app = await StartAsync(afterLoading: mvc => otherHost.Loader()
                 .LoadAll(others.Root, mvc, NullLogger.Instance));
             HttpClient client = app.GetTestClient();
 
@@ -183,6 +185,42 @@ namespace EasyReasy.Plugins.Tests
         }
 
         [TestMethod]
+        public async Task Controllers_AskingTheHostForAccess_GiveInheritedAttributesToo()
+        {
+            _folders.AddSample("sample");
+            List<string> given = new List<string>();
+            _host.OnAccessTo = attributes =>
+            {
+                given.Add(string.Join(", ", attributes.Where(attribute => attribute is OpenToAnyoneAttribute or AllowAnonymousAttribute).Select(attribute => attribute.GetType().Name)));
+                return null;
+            };
+            await using WebApplication app = await StartAsync();
+
+            CollectionAssert.Contains(given, "OpenToAnyoneAttribute, AllowAnonymousAttribute");
+        }
+
+        [TestMethod]
+        public async Task Controllers_InAHostWhoseControllersAreServices_Answer()
+        {
+            _folders.AddSample("sample");
+            await using WebApplication app = await StartAsync(beforeLoading: mvc => mvc.AddControllersAsServices());
+
+            Assert.AreEqual("bare", await app.GetTestClient().GetStringAsync("/api/plugins/sample/bare"));
+        }
+
+        /// <summary>Loading sees options set by an object, not by a class, which would have to be made.</summary>
+        [TestMethod]
+        public async Task StartAsync_WhenAClassTurnsEndpointRoutingOff_FailsRatherThanServeThePluginUnguarded()
+        {
+            _folders.AddSample("sample");
+
+            OptionsValidationException exception = await Assert.ThrowsExceptionAsync<OptionsValidationException>(() =>
+                StartAsync(services => services.AddSingleton<IConfigureOptions<MvcOptions>, NoEndpointRouting>()));
+
+            StringAssert.Contains(exception.Message, "need endpoint routing");
+        }
+
+        [TestMethod]
         public async Task Controllers_WhenTheHostWouldAnswerOtherwiseLater_KeepTheAccessTheyWereLoadedWith()
         {
             _folders.AddSample("sample");
@@ -204,7 +242,7 @@ namespace EasyReasy.Plugins.Tests
         {
             _folders.AddSample("sample");
             _host.OnAccessTo = SignedInUnlessOpen;
-            await using WebApplication app = await StartAsync(afterLoading: mvc => mvc.ConfigureApplicationPartManager(parts => parts.FeatureProviders.Add(new LateController())));
+            await using WebApplication app = await StartAsync(afterLoading: mvc => mvc.ConfigureApplicationPartManager(parts => parts.FeatureProviders.Add(new LateGreetingControllerProvider())));
             HttpClient client = app.GetTestClient();
 
             Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/plugins/sample/late")).StatusCode);
@@ -257,23 +295,57 @@ namespace EasyReasy.Plugins.Tests
         }
 
         [TestMethod]
-        public async Task Assets_InTheUiFolder_AreServedForGood()
+        public async Task Assets_Module_IsServedAsJavaScriptAtAnAddressWithTheHash()
         {
-            string folder = _folders.Add("markdown", PluginFolders.Manifest("markdown"));
-            PluginFolders.Write(folder, "ui/plugin.js", "code");
-            PluginFolders.Write(folder, "ui/plugin.css", "a {}");
-            PluginFolders.Write(folder, "ui/fonts/table.unheard-of", "table");
+            AddUi();
             await using WebApplication app = await StartAsync();
-            HttpClient client = app.GetTestClient();
-            PluginUi ui = app.Services.GetRequiredService<PluginCatalog<string, IReadOnlyList<string>>>().Uis.Single();
+            string address = UiOf(app).ModuleAddress;
 
-            StringAssert.Matches(ui.ModuleAddress, new System.Text.RegularExpressions.Regex("^/plugins/markdown/[0-9a-f]{32}/plugin.js$"));
-            HttpResponseMessage module = await client.GetAsync(ui.ModuleAddress);
+            HttpResponseMessage module = await app.GetTestClient().GetAsync(address);
+
+            StringAssert.Matches(address, new Regex("^/plugins/markdown/[0-9a-f]{32}/plugin.js$"));
             Assert.AreEqual("code", await module.Content.ReadAsStringAsync());
             Assert.AreEqual("text/javascript", module.Content.Headers.ContentType!.MediaType);
+        }
+
+        [TestMethod]
+        public async Task Assets_InTheUiFolder_AreCachedForGood()
+        {
+            AddUi();
+            await using WebApplication app = await StartAsync();
+
+            HttpResponseMessage module = await app.GetTestClient().GetAsync(UiOf(app).ModuleAddress);
+
             Assert.AreEqual("public, max-age=31536000, immutable", module.Headers.GetValues("Cache-Control").Single());
-            Assert.AreEqual("a {}", await client.GetStringAsync(ui.StylesheetAddress));
-            Assert.AreEqual("table", await client.GetStringAsync($"{ui.RequestPath}/fonts/table.unheard-of"));
+        }
+
+        [TestMethod]
+        public async Task Assets_Stylesheet_IsServedAtItsAddress()
+        {
+            PluginFolders.Write(AddUi(), "ui/plugin.css", "a {}");
+            await using WebApplication app = await StartAsync();
+
+            Assert.AreEqual("a {}", await app.GetTestClient().GetStringAsync(UiOf(app).StylesheetAddress));
+        }
+
+        [TestMethod]
+        public async Task Assets_FileOfAnUnknownType_IsServed()
+        {
+            PluginFolders.Write(AddUi(), "ui/fonts/table.unheard-of", "table");
+            await using WebApplication app = await StartAsync();
+
+            Assert.AreEqual("table", await app.GetTestClient().GetStringAsync($"{UiOf(app).RequestPath}/fonts/table.unheard-of"));
+        }
+
+        [TestMethod]
+        [DataRow(".secret")]
+        [DataRow(".hidden/file.js")]
+        public async Task Assets_WhoseNameStartsWithADot_AreNotServed(string file)
+        {
+            PluginFolders.Write(AddUi(), $"ui/{file}", "secret");
+            await using WebApplication app = await StartAsync();
+
+            Assert.AreEqual(HttpStatusCode.NotFound, (await app.GetTestClient().GetAsync($"{UiOf(app).RequestPath}/{file}")).StatusCode);
         }
 
         [TestMethod]
@@ -284,9 +356,9 @@ namespace EasyReasy.Plugins.Tests
         [DataRow("/plugins/markdown/00000000000000000000000000000000/plugin.js")]
         public async Task Assets_OutsideTheUiFolder_AreNotServed(string path)
         {
-            PluginFolders.Write(_folders.Add("markdown", PluginFolders.Manifest("markdown")), "ui/plugin.js", "code");
+            AddUi();
             await using WebApplication app = await StartAsync();
-            PluginUi ui = app.Services.GetRequiredService<PluginCatalog<string, IReadOnlyList<string>>>().Uis.Single();
+            PluginUi ui = UiOf(app);
             Assert.IsNull(ui.StylesheetAddress);
 
             // As it is written, since a Uri collapses the dots before it is sent.
@@ -299,6 +371,19 @@ namespace EasyReasy.Plugins.Tests
         public void Dispose()
         {
             _folders.Dispose();
+        }
+
+        /// <summary>Makes a plugin with a module, and answers its folder.</summary>
+        private string AddUi()
+        {
+            string folder = _folders.Add("markdown", PluginFolders.Manifest("markdown"));
+            PluginFolders.Write(folder, "ui/plugin.js", "code");
+            return folder;
+        }
+
+        private static PluginUi UiOf(WebApplication app)
+        {
+            return app.Services.GetRequiredService<PluginCatalog<string, IReadOnlyList<string>>>().Uis.Single();
         }
 
         private static List<RouteEndpoint> PluginEndpointsOf(WebApplication app)
@@ -320,7 +405,7 @@ namespace EasyReasy.Plugins.Tests
         }
 
         /// <summary>Starts a host in Development, which looks at every service as it starts, with endpoints of its own named as the sample plugin's are.</summary>
-        private async Task<WebApplication> StartAsync(Action<IServiceCollection>? addServices = null, int skipped = 0, bool usesAuthorization = true, Action<IMvcBuilder>? afterLoading = null)
+        private async Task<WebApplication> StartAsync(Action<IServiceCollection>? addServices = null, int skipped = 0, bool usesAuthorization = true, Action<IMvcBuilder>? beforeLoading = null, Action<IMvcBuilder>? afterLoading = null)
         {
             WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
@@ -332,7 +417,8 @@ namespace EasyReasy.Plugins.Tests
             });
             addServices?.Invoke(builder.Services);
             IMvcBuilder mvc = builder.Services.AddControllers();
-            PluginCatalog<string, IReadOnlyList<string>> catalog = new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(_host)
+            beforeLoading?.Invoke(mvc);
+            PluginCatalog<string, IReadOnlyList<string>> catalog = _host.Loader()
                 .LoadAll(_folders.Root, mvc, NullLogger.Instance);
             Assert.AreEqual(skipped, catalog.Skipped.Count);
 
@@ -363,13 +449,11 @@ namespace EasyReasy.Plugins.Tests
             return app;
         }
 
-        /// <summary>Has MVC take the sample plugin's LateGreeting for a controller.</summary>
-        private sealed class LateController : IApplicationFeatureProvider<ControllerFeature>
+        private sealed class NoEndpointRouting : IConfigureOptions<MvcOptions>
         {
-            public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature)
+            public void Configure(MvcOptions options)
             {
-                // First, since the plugin adds its assembly too.
-                feature.Controllers.Add(parts.OfType<AssemblyPart>().SelectMany(part => part.Types).First(type => type.Name == "LateGreeting"));
+                options.EnableEndpointRouting = false;
             }
         }
 

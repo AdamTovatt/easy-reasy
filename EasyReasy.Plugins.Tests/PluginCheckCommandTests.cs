@@ -2,7 +2,6 @@ using EasyReasy.Plugins.Tests.TestUtilities;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.Extensions.DependencyInjection;
-using SampleContract;
 
 namespace EasyReasy.Plugins.Tests
 {
@@ -42,11 +41,7 @@ namespace EasyReasy.Plugins.Tests
         [TestMethod]
         public void Run_ControllerTheHostWouldFailToBuild_IsOneWithTheReason()
         {
-            string folder = _folders.AddEmitted(assembly =>
-            {
-                assembly.AddEntry("Entry");
-                assembly.AddController("{broken");
-            });
+            string folder = _folders.AddWithController("{broken");
 
             Assert.AreEqual(1, Run("--check-plugin", folder));
             StringAssert.StartsWith(_errors.ToString(), "Its controllers could not be built: ");
@@ -80,7 +75,7 @@ namespace EasyReasy.Plugins.Tests
 
         private int Run(params string[] arguments)
         {
-            return PluginCheckCommand.Run(arguments, new PluginLoader<ISamplePlugin, string, IReadOnlyList<string>>(_host), HostServices, _output, _errors);
+            return PluginCheckCommand.Run(arguments, _host.Loader(), HostServices, _output, _errors);
         }
     }
 }

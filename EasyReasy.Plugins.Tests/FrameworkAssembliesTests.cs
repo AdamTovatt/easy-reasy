@@ -8,9 +8,9 @@ namespace EasyReasy.Plugins.Tests
     public sealed class FrameworkAssembliesTests
     {
         [TestMethod]
-        public void NamesIn_ProjectWithTheTargets_AreTheFrameworksAndNoPackages()
+        public void OfTheProjectOf_ProjectWithTheTargets_AreTheFrameworksAndNoPackages()
         {
-            IReadOnlyList<string> names = FrameworkAssemblies.NamesIn(typeof(FrameworkAssembliesTests).Assembly);
+            IReadOnlyList<string> names = FrameworkAssemblies.OfTheProjectOf(typeof(FrameworkAssembliesTests));
 
             CollectionAssert.IsSubsetOf(new[] { "System.Runtime", "System.Data.Common", "Microsoft.AspNetCore.Mvc.Core", "Microsoft.Extensions.DependencyInjection.Abstractions" }, names.ToList());
             CollectionAssert.DoesNotContain(names.ToList(), "Microsoft.AspNetCore.TestHost");
@@ -18,11 +18,11 @@ namespace EasyReasy.Plugins.Tests
         }
 
         [TestMethod]
-        public void NamesIn_ProjectWithoutTheTargets_SaysWhatIsMissing()
+        public void OfTheProjectOf_ProjectWithoutTheTargets_SaysWhatIsMissing()
         {
-            InvalidOperationException exception = Assert.ThrowsException<InvalidOperationException>(() => FrameworkAssemblies.NamesIn(typeof(PluginLoader<,,>).Assembly));
+            InvalidOperationException exception = Assert.ThrowsException<InvalidOperationException>(() => FrameworkAssemblies.OfTheProjectOf(typeof(EnvironmentVariables.VariableName)));
 
-            StringAssert.Contains(exception.Message, "must reference the EasyReasy.Plugins package itself");
+            StringAssert.Contains(exception.Message, "The project that holds the host's class VariableName, EasyReasy.EnvironmentVariables, must reference the EasyReasy.Plugins package itself");
         }
 
         /// <summary>The tests import the targets by path, not from the package.</summary>

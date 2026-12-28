@@ -151,7 +151,7 @@ A folder named after the plugin's id:
 ```
 plugin.json
 tsconfig.json
-src/plugin.tsx      the module the app loads
+src/plugin.tsx      the module the app loads, as EasyReasy.Plugins' README shows
 src/plugin.css      @tailwind components; @tailwind utilities; imported by plugin.tsx
 server/             a .NET project, when plugin.json names a serverAssembly
 ```
@@ -168,6 +168,11 @@ leaves the plugin folder for the server in `dist`. An SVG imported as `./icon.sv
 
 `node <app>/testPlugin.ts` runs its tests, `src/**/*.test.ts` and `.tsx`, in happy-dom with the app's own copy of what is shared,
 also in the packages the plugin brings. What follows it picks files by part of their path: `testPlugin.ts viewer`.
+
+### Web workers
+
+A worker gets nothing from the app: an import map holds for the page alone. A package a worker imports, React too, is bundled
+into it as a copy of its own, and importing one of the app's own modules fails the build.
 
 ### Classes
 

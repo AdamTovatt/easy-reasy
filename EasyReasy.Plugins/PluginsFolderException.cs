@@ -1,6 +1,6 @@
 namespace EasyReasy.Plugins
 {
-    /// <summary>The plugins folder could not be read, so what plugins there are is not known.</summary>
+    /// <summary>Thrown when the plugins folder cannot be read, which says nothing about whether it holds plugins.</summary>
     public sealed class PluginsFolderException : Exception
     {
         internal PluginsFolderException(string message, Exception innerException)

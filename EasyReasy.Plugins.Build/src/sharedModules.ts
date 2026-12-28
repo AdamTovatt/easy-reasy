@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { createIdResolver, type HtmlTagDescriptor, type Plugin, type ResolvedConfig, type Rollup } from 'vite';
 import { hasDefaultExport } from './defaultExport.ts';
-import { type PluginBuildHost, type SharedModule, packagesFrom, sharedNames, sourceOf } from './pluginHost.ts';
+import { type PluginBuildHost, type SharedModule, appPackageJson, sharedNames, sourceOf } from './pluginHost.ts';
 
 /**
  * For the app's own Vite config: makes the shared modules reachable to plugins, which the browser imports as they are. Each
@@ -39,7 +39,7 @@ export function sharedModules(host: PluginBuildHost): Plugin {
     },
     resolveId(id, importer) {
       if (id.startsWith(prefix)) return id;
-      return importer?.startsWith(prefix) ? this.resolve(id, packagesFrom(host), { skipSelf: true }) : undefined;
+      return importer?.startsWith(prefix) ? this.resolve(id, appPackageJson(host), { skipSelf: true }) : undefined;
     },
     async load(id) {
       const module = host.shared.find(({ name }) => id === prefix + name);
@@ -47,7 +47,7 @@ export function sharedModules(host: PluginBuildHost): Plugin {
 
       // The package's own file, which in the dev server is not the one it is served from.
       return reExport(host, module, async (name) => {
-        const file = await createIdResolver(config)(this.environment, name, packagesFrom(host));
+        const file = await createIdResolver(config)(this.environment, name, appPackageJson(host));
         if (!file) throw new Error(`The shared module ${name} is not installed in ${host.root}.`);
         return file.split('?')[0];
       });
@@ -92,7 +92,7 @@ async function reExport(host: PluginBuildHost, module: SharedModule, fileOf: (id
 
 /** The names the CommonJS module `name` exports. Its default is the whole of it, unless it was compiled from an ES module. */
 function commonJsNames(host: PluginBuildHost, name: string): string[] {
-  const exported = createRequire(packagesFrom(host))(name) as { __esModule?: boolean };
+  const exported = createRequire(appPackageJson(host))(name) as { __esModule?: boolean };
   const names = Object.keys(exported).filter((each) => each !== 'default' && /^[A-Za-z_$][\w$]*$/.test(each));
   return exported.__esModule && !('default' in exported) ? names : ['default', ...names];
 }

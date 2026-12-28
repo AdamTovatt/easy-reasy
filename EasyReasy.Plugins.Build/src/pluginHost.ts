@@ -68,8 +68,8 @@ export function sourceOf(host: PluginBuildHost, source: string): string {
   return normalizePath(resolve(host.root, source));
 }
 
-/** The file whose imports of packages find the app's copies: the one place that says where a shared package is. */
-export function packagesFrom(host: PluginBuildHost): string {
+/** The path of the app's `package.json`. Resolved as if imported from it, a shared package is the app's copy. */
+export function appPackageJson(host: PluginBuildHost): string {
   return normalizePath(resolve(host.root, 'package.json'));
 }
 

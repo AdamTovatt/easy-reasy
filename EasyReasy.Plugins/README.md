@@ -25,10 +25,22 @@ ui/...              whatever plugin.js loads
 <server assembly>   named in plugin.json (optional), with its own packages and deps.json
 ```
 
+```json
+{
+  "id": "markdown",
+  "name": "Markdown",
+  "version": "1.0.0",
+  "api": 1,
+  "serverAssembly": "Markdown.dll"
+}
+```
+
+All but `serverAssembly` are required: a plugin without one of them is skipped.
+
 | `plugin.json` | Meaning |
 |---|---|
 | `id` | Lowercase letters, digits and hyphens. The folder's name means nothing. Of two folders with one id neither is loaded; two links to one folder are one plugin. |
-| `name`, `version` | For people to read. |
+| `name`, `version` | For people to read, as text. |
 | `api` | The number the host asks for. Another is not loaded. |
 | `serverAssembly` | The path of the server assembly in the folder; left out when there is none. |
 
@@ -69,6 +81,7 @@ public sealed class ShopPluginHost : PluginHost<IShopPlugin, ShopSection, ShopRe
 {
     public override int Api => 1;
 
+    // The name of the setting the host reads the folder from, for the message that it cannot be read. Nothing reads it here.
     public override string FolderSetting => "SHOP_PLUGINS";
 
     // The host's own part of plugin.json.
@@ -157,8 +170,7 @@ types. A plugin built against a later version of one than the host has is refuse
 exposes types of another assembly, override `SharedAssemblies` to name it.
 
 This package's build targets embed the framework's list in the project referencing it, and it is read from the assembly of the
-host's class. When another project references the package, override `FrameworkAssemblyNames` to answer
-`FrameworkAssemblies.NamesIn` of that project's assembly.
+host's class. So the project that holds that class must reference the package itself; making the loader throws when it does not.
 
 A plugin's server assembly holds one public class implementing the contract's interface, with a constructor without
 parameters. Its project references the contract without copying it:
@@ -192,6 +204,8 @@ plugin.
 - A policy guards the action whatever it declares, `[AllowAnonymous]` included. Roles, schemes and named policies of an
   `[Authorize]` of its own hold too; a plain `[Authorize]` asks for this policy, not the host's default one. A host that does
   not call `UseAuthorization` answers such an action with an error.
+- A policy needs endpoint routing, ASP.NET Core's default. In a host that turns `MvcOptions.EnableEndpointRouting` off for
+  `UseMvc`, plugins with a server assembly are skipped, or the server does not start.
 - Null leaves it as it is written: open to anyone, unless it carries `[Authorize]` or the host has a fallback policy, which
   `[AllowAnonymous]` opts out of.
 
@@ -205,6 +219,36 @@ whose name starts with a dot.
 **Anyone may read these files.** A browser loads modules and styles without a token, so `UsePluginAssets` comes before
 authorization, and `AccessTo` does not cover them: nothing secret belongs in `ui`.
 
+What a module exports is between the app and its plugins. The server tells the app where they are:
+
+```csharp
+app.MapGet("/api/plugin-uis", () => plugins.Uis.Select(ui => new { ui.PluginId, ui.ModuleAddress, ui.StylesheetAddress }));
+```
+
+and the app loads each, its stylesheet first:
+
+```ts
+interface PluginUi { pluginId: string; moduleAddress: string; stylesheetAddress: string | null }
+
+async function loadPlugin({ moduleAddress, stylesheetAddress }: PluginUi): Promise<unknown> {
+  if (stylesheetAddress) {
+    const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: stylesheetAddress });
+    await new Promise((resolve, reject) => {
+      link.onload = resolve;
+      link.onerror = reject;
+      document.head.append(link);
+    });
+  }
+
+  // The address is known only now, so Vite is told to leave it alone.
+  const module = await import(/* @vite-ignore */ moduleAddress);
+  return module.default;
+}
+
+const uis: PluginUi[] = await (await fetch('/api/plugin-uis')).json();
+const loaded = await Promise.allSettled(uis.map(loadPlugin)); // one that fails leaves the rest
+```
+
 [`@easyreasy/plugin-build`](../EasyReasy.Plugins.Build/README.md) builds such a folder from a plugin's TypeScript, sharing React and
 the app's own modules with it.
 
@@ -216,6 +260,9 @@ if (args.Contains(PluginCheckCommand.Flag))
     return PluginCheckCommand.Run(args, loader, () => AddServerServices(WebApplication.CreateBuilder().Services), Console.Out, Console.Error);
 }
 ```
+
+`AddServerServices` is the host's own method: it registers all that the server does before `LoadAll`, and returns the
+`IMvcBuilder` that `AddControllers` answers.
 
 `<server> --check-plugin <folder>` loads the plugin as the server does, among the same registrations, but for `Prepare`, and
 throws it all away. It exits with 0 when nothing it looks at would have the server skip the plugin, 1 when something would,

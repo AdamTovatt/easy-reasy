@@ -119,6 +119,18 @@ describe('building a plugin', () => {
     expect(uiFiles().filter((file) => file.endsWith('.css'))).toEqual(['plugin.css']);
   });
 
+  it('keeps the name of its stylesheet from one imported by its address', async () => {
+    folder.write({
+      'src/style.css': `.probe-print { color: black } ${'/*! long enough to be a file of its own */'.repeat(200)}`,
+      'src/Heavy.tsx': 'import address from \'./style.css?url\'; export default function Heavy() { return <b className="probe-flex">{address}</b>; }',
+    });
+
+    await buildProbe();
+
+    expect(folder.read('dist/ui/plugin.css')).toContain('.probe-flex{');
+    expect(uiFiles().filter((file) => file.endsWith('.css'))).toEqual(['plugin.css', 'style-*.css']);
+  });
+
   it('puts all but the manifest flat in ui', async () => {
     await buildProbe();
 
@@ -141,6 +153,21 @@ describe('building a plugin', () => {
     await buildProbe();
 
     expect(uiFiles()).toContain('later-*.js');
+  });
+
+  it('bundles a copy of a shared package into a worker, which no import map reaches', async () => {
+    folder.write({ 'src/count.ts': 'import { useState } from \'react\'; postMessage(typeof useState);' });
+
+    await buildProbe();
+
+    expect(readChunk('count')).toContain('useState');
+    expect(readChunk('count')).not.toMatch(/(from|import)\s*["']react["']/);
+  });
+
+  it('fails on a worker that imports one of the app\'s own modules', async () => {
+    folder.write({ 'src/count.ts': 'import { Card } from \'@sample/plugin\'; postMessage(typeof Card);' });
+
+    await expect(buildProbe()).rejects.toThrow('failed to resolve import "@sample/plugin"');
   });
 
   it('makes a component of an SVG imported with ?react', async () => {

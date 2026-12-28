@@ -21,7 +21,7 @@ The npm package in `EasyReasy.Plugins.Build` has its own commands, run in its fo
 npm ci && npm run build && npm test
 ```
 
-CI's main test job skips every `*IntegrationTests` class. The exception is the `*KeycloakIntegrationTests`, which run against a Keycloak container in the `keycloak` job of `tests.yml`, and in `publish.yml` before a package with a real sign-in flow is packed (`publish.yml` lists them). Without `KEYCLOAK_URL` they are inconclusive, so a plain `dotnet test` passes without Keycloak. `.github/scripts/keycloak.sh` holds the image, port and admin, and how the tests are run:
+CI's main test job skips every `*IntegrationTests` class. The exceptions run in jobs of their own. The `*KeycloakIntegrationTests` run against a Keycloak container in the `keycloak` job of `tests.yml`, and in `publish.yml` before a package with a real sign-in flow is packed (`publish.yml` lists them). Without `KEYCLOAK_URL` they are inconclusive, so a plain `dotnet test` passes without Keycloak. The `PluginBuildIntegrationTests`, which build a plugin with the npm package and load it with `EasyReasy.Plugins`, run in the `plugin-build` job, and are inconclusive where the npm package's own packages are not installed. `.github/scripts/keycloak.sh` holds the image, port and admin, and how the tests are run:
 
 ```bash
 export KEYCLOAK_PORT=18080   # optional, default 8080; export it so start, wait and test all use it
@@ -52,7 +52,7 @@ Each .NET library project has a corresponding test project; the npm package has 
 | `EasyReasy.Plugins.Build` | The npm package `@easyreasy/plugin-build`, not a .NET project: builds and tests the web UI half of the plugins `EasyReasy.Plugins` loads (the import map for shared modules, a Tailwind class prefix per plugin, the builds and test runs of plugins), with each host's names and lists as one object. Compiled to `dist` when packed, since Node strips no types under `node_modules` | — |
 | `EasyReasy.VectorStorage` | In-memory cosine similarity vector search | — |
 
-`EasyReasy.ByteShelfProvider` depends on `EasyReasy`. `EasyReasy.Tests.Fixtures` holds class libraries `EasyReasy.Tests` references, each built with `EasyReasy`'s `buildTransitive` targets imported and an assembly name that differs from its root namespace, so the tests prove resource lookups against real built assemblies. `EasyReasy.Plugins.Tests.Fixtures` holds the contract and the plugin `EasyReasy.Plugins.Tests` loads as a host does, the plugin built but never referenced by the tests. `EasyReasy.Auth.Google`, `EasyReasy.Auth.OpenIdConnect`, `EasyReasy.Auth.Saml` and `EasyReasy.Auth.Testing` depend on `EasyReasy.Auth`. `EasyReasy.Auth.Microsoft` depends on `EasyReasy.Auth.OpenIdConnect`. All other libraries are fully independent of each other. `EasyReasy.Auth.Tests` uses `EasyReasy.Auth.Testing`'s authenticator for its key, COSE encoding and signatures, and its OAuth test client, in-memory store and metadata document server to drive the OAuth server; `EasyReasy.Auth.Testing.Tests` proves the authenticator's ceremonies against the real verifier, and the OAuth client, store and metadata document server against a real OAuth server. `EasyReasy.Auth.Tests` also holds `FakeBrowser`, the cookie jar the OpenID Connect, Microsoft and SAML test projects link in, `RefreshTokenCookieProviderSupport`, the refresh-token cookie's test values, stored sessions and assertion the Google, OpenID Connect, Microsoft and SAML test projects link in, and under `Keycloak/` the `KeycloakAdmin` and `KeycloakLoginBrowser` the OpenID Connect and SAML Keycloak tests link in, each adding only its protocol's client and response.
+`EasyReasy.ByteShelfProvider` depends on `EasyReasy`. `EasyReasy.Tests.Fixtures` holds class libraries `EasyReasy.Tests` references, each built with `EasyReasy`'s `buildTransitive` targets imported and an assembly name that differs from its root namespace, so the tests prove resource lookups against real built assemblies. `EasyReasy.Plugins.Tests.Fixtures` holds the contract and the plugin `EasyReasy.Plugins.Tests` loads as a host does, the plugin built but never referenced by the tests, and `web-plugin`, a plugin with a web UI and a server part that `PluginBuildIntegrationTests` builds. `EasyReasy.Auth.Google`, `EasyReasy.Auth.OpenIdConnect`, `EasyReasy.Auth.Saml` and `EasyReasy.Auth.Testing` depend on `EasyReasy.Auth`. `EasyReasy.Auth.Microsoft` depends on `EasyReasy.Auth.OpenIdConnect`. All other libraries are fully independent of each other. `EasyReasy.Auth.Tests` uses `EasyReasy.Auth.Testing`'s authenticator for its key, COSE encoding and signatures, and its OAuth test client, in-memory store and metadata document server to drive the OAuth server; `EasyReasy.Auth.Testing.Tests` proves the authenticator's ceremonies against the real verifier, and the OAuth client, store and metadata document server against a real OAuth server. `EasyReasy.Auth.Tests` also holds `FakeBrowser`, the cookie jar the OpenID Connect, Microsoft and SAML test projects link in, `RefreshTokenCookieProviderSupport`, the refresh-token cookie's test values, stored sessions and assertion the Google, OpenID Connect, Microsoft and SAML test projects link in, and under `Keycloak/` the `KeycloakAdmin` and `KeycloakLoginBrowser` the OpenID Connect and SAML Keycloak tests link in, each adding only its protocol's client and response.
 
 ## Architecture
 
@@ -72,7 +72,7 @@ Each .NET library project has a corresponding test project; the npm package has 
 
 ### Testing
 
-All test projects use MSTest. Tests are organized into focused files by concern (e.g., `ResourceManagerBasicTests`, `ResourceManagerValidationTests`). Test helpers and fakes live alongside test files in subdirectories.
+The .NET test projects use MSTest, and the npm package Vitest. Tests are organized into focused files by concern (e.g., `ResourceManagerBasicTests`, `ResourceManagerValidationTests`). Test helpers and fakes live alongside test files in subdirectories.
 
 ## Code Style
 
@@ -93,4 +93,4 @@ When implementing a feature or change, look at how similar features are done in 
 
 ## Documentation
 
-Each project has its own `README.md` with comprehensive usage examples, included in the NuGet package. The root [README.md](./README.md) serves as the solution index.
+Each project has its own `README.md` with comprehensive usage examples, included in the package it publishes. The root [README.md](./README.md) serves as the solution index.

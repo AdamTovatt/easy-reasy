@@ -1,0 +1,8 @@
+{
+  "id": "web-plugin",
+  "name": "Web plugin",
+  "version": "0.4.0",
+  "api": 2,
+  "serverAssembly": "WebPlugin.dll",
+  "color": "blue"
+}

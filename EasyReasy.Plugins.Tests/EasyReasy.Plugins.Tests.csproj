@@ -26,9 +26,11 @@
     <ProjectReference Include="..\EasyReasy.Plugins.Tests.Fixtures\SamplePlugin\SamplePlugin.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
-  <!-- Where FrameworkAssembliesTests finds the package EasyReasy.Plugins packs on build. -->
+  <!-- Where FrameworkAssembliesTests finds the package EasyReasy.Plugins packs on build, and PluginBuildIntegrationTests what it builds and with what. -->
   <ItemGroup>
     <AssemblyMetadata Include="EasyReasyPluginsDirectory" Value="$(MSBuildThisFileDirectory)../EasyReasy.Plugins" />
+    <AssemblyMetadata Include="PluginBuildDirectory" Value="$(MSBuildThisFileDirectory)../EasyReasy.Plugins.Build" />
+    <AssemblyMetadata Include="WebPluginDirectory" Value="$(MSBuildThisFileDirectory)../EasyReasy.Plugins.Tests.Fixtures/web-plugin" />
     <AssemblyMetadata Include="Configuration" Value="$(Configuration)" />
   </ItemGroup>
 

@@ -15,6 +15,11 @@ namespace EasyReasy.Plugins
         /// <inheritdoc/>
         public override string? Version => Skipped.Version;
 
+        internal override PluginManifest<TSection> RequireManifest()
+        {
+            throw new PluginRefusedException(Skipped.Reason);
+        }
+
         internal override SkippedPlugin SkippedFor(string reason)
         {
             return Skipped with { Reason = reason };
