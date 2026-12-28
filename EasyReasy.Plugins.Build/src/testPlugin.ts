@@ -10,26 +10,37 @@ export interface PluginTestOptions {
   filters?: string[];
   /** More modules of the app's own that plugins' tests may import, such as helpers: from name to file, from the host's `root`. */
   modules?: Readonly<Record<string, string>>;
+  /**
+   * What the app's own files import the app's folders by, such as `{ '@': 'src' }` for `@/lib/cn`: from name to folder, from the
+   * host's `root`. It is for those files alone: a plugin's build does not know it, so in the plugin's own it fails here too, but
+   * for an import of types, which is gone before anything looks for it.
+   */
+  alias?: Readonly<Record<string, string>>;
 }
 
 /**
  * Runs the tests of the plugin in `folder`, the .test.ts and .test.tsx files in its `src`, in happy-dom, with what it shares
  * with the app being the app's. Sets the process's exit code when one fails.
  */
-export async function testPlugin(host: PluginBuildHost, folder: string, { filters = [], modules = {} }: PluginTestOptions = {}): Promise<void> {
+export async function testPlugin(host: PluginBuildHost, folder: string, { filters = [], modules = {}, alias = {} }: PluginTestOptions = {}): Promise<void> {
   // Only here, so that an app's Vite config does not load the test runner.
   const { startVitest } = await import('vitest/node');
-  const vitest = await startVitest('test', filters, { root: resolve(folder), config: false, run: true }, testConfig(host, resolve(folder), modules));
+  const vitest = await startVitest('test', filters, { root: resolve(folder), config: false, run: true }, testConfig(host, resolve(folder), modules, alias));
   await vitest.close();
 }
 
-function testConfig(host: PluginBuildHost, folder: string, modules: Readonly<Record<string, string>>): ViteUserConfig {
+function testConfig(
+  host: PluginBuildHost,
+  folder: string,
+  modules: Readonly<Record<string, string>>,
+  alias: Readonly<Record<string, string>>,
+): ViteUserConfig {
   const packages = join(folder, 'node_modules');
 
   return {
-    plugins: [svgr(), modulesOfTheApp(host, modules)],
+    plugins: [svgr(), modulesOfTheApp(host, modules), aliasInTheApp(host, folder, alias)],
     // Vite refuses a file from elsewhere that is imported with a query, as the app's `icon.svg?react` is.
-    server: { fs: { allow: [folder, host.root] } },
+    server: { fs: { allow: [folder, sourceOf(host, '.')] } },
     test: {
       environment: 'happy-dom',
       include: ['src/**/*.test.{ts,tsx}'],
@@ -53,6 +64,25 @@ function modulesOfTheApp(host: PluginBuildHost, modules: Readonly<Record<string,
       const source = files.get(id);
       if (source) return sourceOf(host, source);
       return packages.has(packageOf(id)) ? this.resolve(id, appPackageJson(host), { skipSelf: true }) : undefined;
+    },
+  };
+}
+
+/** Has the app's own files find each other by `alias`, and no file of the plugin's, which may lie in the app's folder. */
+function aliasInTheApp(host: PluginBuildHost, folder: string, alias: Readonly<Record<string, string>>): Plugin {
+  const app = sourceOf(host, '.');
+  const plugin = normalizePath(folder);
+  const sources = Object.entries(alias).map(([name, source]) => [name.replace(/\/$/, ''), source] as const);
+
+  return {
+    name: `${host.name}:alias-in-the-app`,
+    enforce: 'pre',
+    resolveId(id, importer) {
+      if (!importer?.startsWith(`${app}/`) || importer.startsWith(`${plugin}/`)) return undefined;
+      const found = sources.find(([name]) => id === name || id.startsWith(`${name}/`));
+      if (!found) return undefined;
+      const [name, source] = found;
+      return this.resolve(sourceOf(host, source) + id.slice(name.length), importer, { skipSelf: true });
     },
   };
 }
