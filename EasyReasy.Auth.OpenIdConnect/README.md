@@ -6,8 +6,6 @@ Providers are not configuration: your application resolves them per request by a
 
 The package never creates users. An identity is the issuer plus `sub`: your handler links it to one of your users by that pair, never by email.
 
-Versions 1.0.0-preview.x are previews until a security review by someone who did not write it.
-
 ## Quick Start
 
 ### 1. Install
