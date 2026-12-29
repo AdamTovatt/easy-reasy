@@ -8,8 +8,6 @@ The same service also lets your application link an account, or re-check who som
 
 The package never creates users. Your handler links a verified `SamlIdentity` to one of your users: the identity provider's key, its entity id and the subject it asserted, never an email address. See [Identity](#identity).
 
-> Versions `1.0.0-preview.N` have not had an independent security review.
-
 ## How a sign-in runs
 
 1. **Begin.** The browser asks your application to sign in with an identity provider. The package builds an AuthnRequest and keeps the pending sign-in in your store, sealed. It sets a short-lived `__Host-` binding cookie and returns the identity provider's URL. Only the HTTP-Redirect binding is used, signed in the query string when you configure a signing key.

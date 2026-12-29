@@ -6,7 +6,7 @@ Beyond signing in, the same service lets your application re-check who someone i
 
 Personal Microsoft accounts are always refused. The package never creates users: your handler links a verified identity to one of your users by tenant id and object id, never by email.
 
-The flow itself is [EasyReasy.Auth.OpenIdConnect](../EasyReasy.Auth.OpenIdConnect/README.md)'s, with Microsoft's tenants as its providers and the Entra rules on top. Versions 2.0.0-preview.x are previews until a security review by someone who did not write it; coming from 1.x, see "Migration from 1.x" at the end.
+The flow itself is [EasyReasy.Auth.OpenIdConnect](../EasyReasy.Auth.OpenIdConnect/README.md)'s, with Microsoft's tenants as its providers and the Entra rules on top. Coming from 1.x, see "Migration from 1.x" at the end.
 
 ## Quick Start
 
