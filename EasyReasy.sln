@@ -72,6 +72,18 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "EasyReasy.Commands", "EasyR
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "EasyReasy.Commands.Tests", "EasyReasy.Commands.Tests\EasyReasy.Commands.Tests.csproj", "{C97C52A6-9D34-4F5B-B7E9-DDEFF6A38EA6}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "EasyReasy.Commands.Kiota", "EasyReasy.Commands.Kiota\EasyReasy.Commands.Kiota.csproj", "{C1A2367E-D899-4E34-82A3-1E2EAEBE6DB2}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "EasyReasy.Commands.Kiota.Tests", "EasyReasy.Commands.Kiota.Tests\EasyReasy.Commands.Kiota.Tests.csproj", "{43069430-2631-4DFE-977E-579B7BEFCB49}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "EasyReasy.Commands.Mcp", "EasyReasy.Commands.Mcp\EasyReasy.Commands.Mcp.csproj", "{C77D4FD3-2450-40C2-9ADE-BA0652D6C7AE}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "EasyReasy.Commands.Mcp.Tests", "EasyReasy.Commands.Mcp.Tests\EasyReasy.Commands.Mcp.Tests.csproj", "{DFAA289F-5B5F-4CC7-913B-F47D219AC33A}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "EasyReasy.Commands.Tests.Fixtures", "EasyReasy.Commands.Tests.Fixtures", "{FCE9CF35-BEDF-4561-82E1-54BCC1301049}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SampleApplication", "EasyReasy.Commands.Tests.Fixtures\SampleApplication\SampleApplication.csproj", "{200FB1B4-BEAC-4AE5-93D2-C897D3B4F390}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -210,6 +222,26 @@ Global
 		{C97C52A6-9D34-4F5B-B7E9-DDEFF6A38EA6}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{C97C52A6-9D34-4F5B-B7E9-DDEFF6A38EA6}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{C97C52A6-9D34-4F5B-B7E9-DDEFF6A38EA6}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C1A2367E-D899-4E34-82A3-1E2EAEBE6DB2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C1A2367E-D899-4E34-82A3-1E2EAEBE6DB2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C1A2367E-D899-4E34-82A3-1E2EAEBE6DB2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C1A2367E-D899-4E34-82A3-1E2EAEBE6DB2}.Release|Any CPU.Build.0 = Release|Any CPU
+		{43069430-2631-4DFE-977E-579B7BEFCB49}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{43069430-2631-4DFE-977E-579B7BEFCB49}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{43069430-2631-4DFE-977E-579B7BEFCB49}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{43069430-2631-4DFE-977E-579B7BEFCB49}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C77D4FD3-2450-40C2-9ADE-BA0652D6C7AE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C77D4FD3-2450-40C2-9ADE-BA0652D6C7AE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C77D4FD3-2450-40C2-9ADE-BA0652D6C7AE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C77D4FD3-2450-40C2-9ADE-BA0652D6C7AE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{DFAA289F-5B5F-4CC7-913B-F47D219AC33A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{DFAA289F-5B5F-4CC7-913B-F47D219AC33A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{DFAA289F-5B5F-4CC7-913B-F47D219AC33A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{DFAA289F-5B5F-4CC7-913B-F47D219AC33A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{200FB1B4-BEAC-4AE5-93D2-C897D3B4F390}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{200FB1B4-BEAC-4AE5-93D2-C897D3B4F390}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{200FB1B4-BEAC-4AE5-93D2-C897D3B4F390}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{200FB1B4-BEAC-4AE5-93D2-C897D3B4F390}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -222,6 +254,7 @@ Global
 		{1CE48A63-4CC9-4B32-BD64-7D4B311432D6} = {882AA5FD-93DD-A8E8-8079-76656ED37F52}
 		{2BA5E19F-74A2-4D34-B8E8-793272D4539C} = {9AB0690A-4059-48DD-9267-91CFC301A015}
 		{E6CE2BE3-B2B1-4C52-97C0-C8BF236DF277} = {9AB0690A-4059-48DD-9267-91CFC301A015}
+		{200FB1B4-BEAC-4AE5-93D2-C897D3B4F390} = {FCE9CF35-BEDF-4561-82E1-54BCC1301049}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {B9096596-9A5D-4C67-898A-C9D1A651881D}
