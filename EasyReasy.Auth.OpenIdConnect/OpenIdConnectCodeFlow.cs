@@ -232,7 +232,10 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <typeparam name="TIdentity">The package's own type for an account, handed back as
         /// <see cref="OpenIdConnectCodeFlowResult{TIdentity, TRefusal}.Identity"/>.</typeparam>
         /// <typeparam name="TRefusal">What the package refuses with, handed back as
-        /// <see cref="OpenIdConnectCodeFlowResult{TIdentity, TRefusal}.ProviderRefusal"/>.</typeparam>
+        /// <see cref="OpenIdConnectCodeFlowResult{TIdentity, TRefusal}.ProviderRefusal"/>. The flow never looks inside it,
+        /// so it is any class the package chooses, a reason or its whole completion result, and not a narrower contract of
+        /// the flow's: a package can change its choice without a change here, and may refuse with reasons of its own as well
+        /// as the flow's.</typeparam>
         /// <param name="response">The code, state and <c>iss</c> from the redirect, and the redirect URI it arrived at.</param>
         /// <param name="expectedCallerBinding">The caller binding the completing endpoint begins its own flows with. A flow
         /// begun with another is refused as <see cref="OpenIdConnectAuthFailureReason.CallerBindingMismatch"/> before its
