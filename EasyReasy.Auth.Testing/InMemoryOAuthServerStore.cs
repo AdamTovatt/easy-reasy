@@ -185,21 +185,6 @@ namespace EasyReasy.Auth.Testing
         }
 
         /// <inheritdoc />
-        public Task<bool> ConsumeRefreshTokenAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default)
-        {
-            lock (_lock)
-            {
-                if (!_refreshTokens.TryGetValue(tokenHash, out OAuthRefreshToken? token) || token.ConsumedAt != null)
-                {
-                    return Task.FromResult(false);
-                }
-
-                token.ConsumedAt = consumedAt;
-                return Task.FromResult(true);
-            }
-        }
-
-        /// <inheritdoc />
         public Task ConsumeSupersededRefreshTokensAsync(string familyId, string presentedTokenHash, DateTime consumedAt, CancellationToken cancellationToken = default)
         {
             lock (_lock)

@@ -345,10 +345,10 @@ using HttpResponseMessage response = await httpClient.SendAsync(request);
 
 - **Owner-only files**: the tokens are as good as a password until they expire. On Unix the folder and the token file are created readable only by their owner; on Windows the permissions of the user's profile do that.
 - **A new file moved over the old one**: a run that stops halfway through writing leaves the old file whole.
-- **The lock file**: a refresh token works once, and a server that treats a second use as theft ends the session. The lock lets one run renew at a time, and the others then read the tokens it saved.
+- **The lock file**: a renewal replaces the refresh token, and a server that is then given the old one can treat it as stolen and end the session. The lock lets one run renew at a time, and the others then read the tokens it saved.
 - **The request outside the lock**: runs wait for each other's renewals, never for each other's requests. The request goes through a plain `HttpClient` because an `AuthorizedHttpClient` answers a `401` by renewing, which here would happen without the lock. A `401` therefore reaches your code: the server no longer accepts the token, so have the user sign in again.
 
-If the save after a renewal fails, `GetAccessTokenAsync` throws. The refresh token still on disk has then been used, so the user has to sign in again.
+If the save after a renewal fails, `GetAccessTokenAsync` throws. On a server with EasyReasy.Auth 5.24.0 or later, the refresh token still on disk keeps working, since the one that replaced it was never used, so the next run renews with it. On an earlier version it has been used up, and the user has to sign in again.
 
 `AuthResponse.FromJson` throws `ArgumentException` for JSON it cannot read as an auth response: not JSON at
 all, the literal `null`, a `token` or `expiresAt` that is missing or written out as `null`, or an `expiresAt`

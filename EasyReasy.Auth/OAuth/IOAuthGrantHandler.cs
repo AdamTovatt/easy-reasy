@@ -28,13 +28,13 @@ namespace EasyReasy.Auth
         Task<OAuthApprovalDecision> ApproveAsync(OAuthApprovalContext context, CancellationToken cancellationToken);
 
         /// <summary>
-        /// Called on every refresh, before the refresh token is consumed. Re-derive the claims and roles from the grant as
+        /// Called on every refresh, before anything is written. Re-derive the claims and roles from the grant as
         /// it stands now, or deny: a person who has lost their access, a revoked connection, a switch turned off.
         /// </summary>
         /// <remarks>
         /// Works as <see cref="IRefreshClaimsResolver.ResolveAsync"/> does for a first-party session, and is separate from
-        /// it, so a resolver written for browser sessions never runs on a client's connection. A denial or a throw does not
-        /// consume the refresh token. What an allow returns replaces the stored claims and roles on the new access token
+        /// it, so a resolver written for browser sessions never runs on a client's connection. A denial or a throw
+        /// leaves the refresh token usable. What an allow returns replaces the stored claims and roles on the new access token
         /// and the new refresh token; a <see cref="EasyReasyClaimTypes.ClientId"/> or
         /// <see cref="EasyReasyClaimTypes.RefreshFamilyId"/> claim in it is dropped and the server's own value is used.
         /// </remarks>

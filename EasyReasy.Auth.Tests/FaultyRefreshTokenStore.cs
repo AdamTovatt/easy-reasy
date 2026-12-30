@@ -73,8 +73,6 @@ namespace EasyReasy.Auth.Tests
             return Task.CompletedTask;
         }
 
-        public Task<bool> MarkAsConsumedAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
         public Task<int> InvalidateAllFamiliesForUserAsync(string subject, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 }

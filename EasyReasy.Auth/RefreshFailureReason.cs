@@ -21,23 +21,23 @@ namespace EasyReasy.Auth
         TokenInvalidated,
 
         /// <summary>
-        /// The refresh token has already been consumed, indicating potential token theft.
-        /// The entire token family has been invalidated as a security measure.
+        /// The refresh token has been consumed: a token issued in exchange for it, or for the same token
+        /// as it, was used before it was presented or while this refresh ran. Potential token theft. The entire token family has been invalidated as a security measure.
         /// </summary>
         TheftDetected,
 
         /// <summary>
         /// The consumer-supplied <see cref="IRefreshClaimsResolver"/> denied the refresh
         /// (for example because the user's password has expired, the account has been
-        /// disabled, or the role required for the session was revoked). The stored refresh
-        /// token is not consumed, so a subsequent legitimate refresh after the deny condition
+        /// disabled, or the role required for the session was revoked). Nothing is
+        /// written to the store, so a subsequent legitimate refresh after the deny condition
         /// clears is not affected.
         /// </summary>
         DeniedByResolver,
 
         /// <summary>
         /// The consumer-supplied <see cref="IRefreshClaimsResolver"/> threw an exception.
-        /// The stored refresh token is not consumed, so the client can retry once the
+        /// Nothing is written to the store, so the client can retry once the
         /// underlying issue is resolved. Emitted to <see cref="IAuthAuditLogger.OnRefreshAsync"/>
         /// so the audit trail records every refresh outcome, including faults (ISO 27001
         /// A.12.4.1). The original exception still propagates out of

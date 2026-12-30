@@ -67,8 +67,6 @@ namespace EasyReasy.Auth.Tests
 
         public virtual Task<OAuthRefreshToken?> GetRefreshTokenAsync(string tokenHash, CancellationToken cancellationToken = default) => _inner.GetRefreshTokenAsync(tokenHash, cancellationToken);
 
-        public Task<bool> ConsumeRefreshTokenAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default) => _inner.ConsumeRefreshTokenAsync(tokenHash, consumedAt, cancellationToken);
-
         public virtual Task ConsumeSupersededRefreshTokensAsync(string familyId, string presentedTokenHash, DateTime consumedAt, CancellationToken cancellationToken = default) => _inner.ConsumeSupersededRefreshTokensAsync(familyId, presentedTokenHash, consumedAt, cancellationToken);
 
         public virtual Task InvalidateRefreshTokenFamilyAsync(string familyId, CancellationToken cancellationToken = default) => _inner.InvalidateRefreshTokenFamilyAsync(familyId, cancellationToken);

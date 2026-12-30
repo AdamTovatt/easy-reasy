@@ -17,7 +17,7 @@ namespace EasyReasy.Auth
 
         /// <summary>
         /// The family the token belongs to. Every token rotated from one authorization code shares it, and a token
-        /// presented twice invalidates the whole family.
+        /// presented after it was consumed invalidates the whole family.
         /// </summary>
         public required string FamilyId { get; init; }
 
@@ -71,7 +71,9 @@ namespace EasyReasy.Auth
         public required DateTime ExpiresAt { get; init; }
 
         /// <summary>
-        /// The UTC time the token was used to obtain the next pair, or null while it has not been.
+        /// The UTC time the token was superseded for good: a token issued in exchange for it, or for the same token as
+        /// it, was presented. Null until then, also after it has been used itself, since the reply to that refresh may
+        /// have been lost.
         /// </summary>
         public DateTime? ConsumedAt { get; set; }
 
@@ -79,5 +81,59 @@ namespace EasyReasy.Auth
         /// Whether the token's family or grant has been invalidated.
         /// </summary>
         public bool IsInvalidated { get; set; }
+
+        /// <summary>
+        /// Binds a refresh token to the client and grant it is issued to. Every other value is kept.
+        /// </summary>
+        /// <param name="token">The token.</param>
+        /// <param name="clientId">The client to bind it to.</param>
+        /// <param name="grantId">The grant it is issued under.</param>
+        /// <returns>The client's refresh token.</returns>
+        public static OAuthRefreshToken FromStoredRefreshToken(StoredRefreshToken token, string clientId, string grantId)
+        {
+            ArgumentNullException.ThrowIfNull(token);
+            ArgumentNullException.ThrowIfNull(clientId);
+            ArgumentNullException.ThrowIfNull(grantId);
+
+            return new OAuthRefreshToken
+            {
+                TokenHash = token.TokenHash,
+                FamilyId = token.FamilyId,
+                ReplacesTokenHash = token.ReplacesTokenHash,
+                GrantId = grantId,
+                ClientId = clientId,
+                Subject = token.Subject,
+                AuthType = token.AuthType,
+                SerializedClaims = token.SerializedClaims,
+                SerializedRoles = token.SerializedRoles,
+                CreatedAt = token.CreatedAt,
+                ExpiresAt = token.ExpiresAt,
+                ConsumedAt = token.ConsumedAt,
+                IsInvalidated = token.IsInvalidated,
+            };
+        }
+
+        /// <summary>
+        /// This token without its client and grant, which <see cref="StoredRefreshToken"/> has no place for. Check that
+        /// they are the expected ones first.
+        /// </summary>
+        /// <returns>The token as a <see cref="StoredRefreshToken"/>.</returns>
+        public StoredRefreshToken ToStoredRefreshToken()
+        {
+            return new StoredRefreshToken
+            {
+                TokenHash = TokenHash,
+                Subject = Subject,
+                AuthType = AuthType,
+                FamilyId = FamilyId,
+                ReplacesTokenHash = ReplacesTokenHash,
+                CreatedAt = CreatedAt,
+                ExpiresAt = ExpiresAt,
+                ConsumedAt = ConsumedAt,
+                IsInvalidated = IsInvalidated,
+                SerializedClaims = SerializedClaims,
+                SerializedRoles = SerializedRoles,
+            };
+        }
     }
 }

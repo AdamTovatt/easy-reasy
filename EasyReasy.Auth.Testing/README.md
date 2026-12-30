@@ -4,6 +4,7 @@ Test helpers for apps built on EasyReasy.Auth:
 
 - **A WebAuthn authenticator in software**, for testing passkey and security-key endpoints against the real `WebAuthnVerifier`. It reads the options your endpoint returned, holds a real key pair, and answers with the body the browser's `PublicKeyCredential.toJSON()` posts, so a test drives your endpoints the way a browser and an authenticator would.
 - **An OAuth test client, an in-memory store and a metadata document server**, for driving your app's OAuth 2.1 authorization server end to end the way an MCP client and your consent page do ([below](#the-oauth-authorization-server)).
+- **A contract check for your refresh token store**, run over your real database ([below](#checking-your-refresh-token-store)).
 
 > **For test projects only.** The authenticator signs ceremonies with a private key it holds in memory, and the store keeps nothing past the process. Never reference this package from production code.
 
@@ -106,6 +107,30 @@ For a ceremony wrong in a way the settings above do not cover, build it yourself
 The raw EC or RSA parameters are not exposed. A test that needs them reads them out of `CosePublicKey` in its own helper: for ES256 the x and y coordinates are the byte strings under labels -2 and -3, for RS256 the modulus and exponent under -1 and -2.
 
 Only the `none` attestation format is written.
+
+## Checking your refresh token store
+
+`StoreContract` checks the store you wrote against what EasyReasy.Auth's refresh token rotation relies on. A store that gets it wrong still passes every ordinary sign-in and refresh, and shows it only when a stolen token goes undetected or a session ends for no reason. Run it in an integration test over the real database, not over a fake:
+
+```csharp
+[TestMethod]
+public async Task RefreshTokenStore_RealDatabase_KeepsTheContract()
+{
+    await StoreContract.CheckRefreshTokenStoreAsync(new MyRefreshTokenStore(connection), subject: existingUserId);
+}
+
+[TestMethod]
+public async Task OAuthStore_RealDatabase_KeepsTheContract()
+{
+    await StoreContract.CheckOAuthServerStoreAsync(new MyOAuthStore(connection), clientId, grantId, subject: existingUserId);
+}
+```
+
+- **It checks** that `ReplacesTokenHash` is stored and returned, that the consume operation reaches exactly the tokens it should (a family's first token, whose link is null, included) and keeps the time of one already consumed, and that invalidating a family reaches consumed tokens and no other family.
+- **Pass ids that exist** when your tables refer to users, clients or grants by foreign key.
+- **A store that breaks the contract** makes it throw `StoreContractException`. The message lists everything found, and `Failures` holds the same as a list.
+- **It leaves its rows behind.** The interfaces have no delete, so the rows stay, in families of their own, and expire after a day. Run it against a test database, or inside a transaction you roll back.
+- **It cannot show that a write is atomic**, or that it is committed when the call returns. Those stay yours to get right.
 
 ## The OAuth authorization server
 

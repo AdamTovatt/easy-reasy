@@ -186,7 +186,7 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public async Task RefreshAsync_WithResolverDenyingWithAReason_ReturnsTheRefusalWithoutConsumingTheToken()
+        public async Task RefreshAsync_WithResolverDenyingWithAReason_ReturnsTheRefusalWithoutExchangingTheToken()
         {
             FakeRefreshClaimsResolver resolver = new FakeRefreshClaimsResolver(_ => RefreshClaimsDecision.Deny("session_idle"));
             RefreshTokenService service = BuildService(resolver);
@@ -200,7 +200,7 @@ namespace EasyReasy.Auth.Tests
             Assert.AreEqual("session_idle", result.Refusal?.Reason);
             Assert.AreEqual("user-1", result.Subject);
             Assert.AreEqual(expectedFamilyId, result.FamilyId);
-            Assert.IsNull(_store.Tokens[SecureToken.Hash(rawToken)].ConsumedAt);
+            Assert.IsFalse(_store.WasExchanged(rawToken));
         }
 
         [TestMethod]
@@ -213,21 +213,6 @@ namespace EasyReasy.Auth.Tests
 
             Assert.AreEqual(RefreshFailureReason.DeniedByResolver, result.FailureReason);
             Assert.IsNull(result.Refusal);
-        }
-
-        [TestMethod]
-        public async Task RefreshAsync_WithResolverDenying_ShouldNotConsumeStoredToken()
-        {
-            FakeRefreshClaimsResolver resolver = Denying();
-            RefreshTokenService service = BuildService(resolver);
-
-            string rawToken = await service.CreateRefreshTokenAsync("user-1", "user", null, null);
-            string hash = SecureToken.Hash(rawToken);
-
-            await service.RefreshAsync(rawToken, _jwtTokenService);
-
-            Assert.IsNull(_store.Tokens[hash].ConsumedAt);
-            Assert.IsFalse(_store.Tokens[hash].IsInvalidated);
         }
 
         [TestMethod]
@@ -265,22 +250,6 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public async Task RefreshAsync_WithResolverThrowing_ShouldNotConsumeStoredToken()
-        {
-            FakeRefreshClaimsResolver resolver = Throwing(new InvalidOperationException("resolver blew up"));
-            RefreshTokenService service = BuildService(resolver);
-
-            string rawToken = await service.CreateRefreshTokenAsync("user-1", "user", null, null);
-            string hash = SecureToken.Hash(rawToken);
-
-            await Assert.ThrowsExceptionAsync<InvalidOperationException>(
-                () => service.RefreshAsync(rawToken, _jwtTokenService));
-
-            Assert.IsNull(_store.Tokens[hash].ConsumedAt);
-            Assert.IsFalse(_store.Tokens[hash].IsInvalidated);
-        }
-
-        [TestMethod]
         public async Task RefreshAsync_WithResolverAllowing_ShouldStillDetectSequentialReuseAsTheft()
         {
             FakeRefreshClaimsResolver resolver = AllowReturning(Array.Empty<Claim>(), Array.Empty<string>());
@@ -290,12 +259,13 @@ namespace EasyReasy.Auth.Tests
             string familyId = _store.Tokens[SecureToken.Hash(rawToken)].FamilyId;
 
             RefreshResult firstResult = await service.RefreshAsync(rawToken, _jwtTokenService);
-            Assert.IsTrue(firstResult.Success);
+            RefreshResult secondResult = await service.RefreshAsync(firstResult.NewRefreshToken!, _jwtTokenService);
+            Assert.IsTrue(secondResult.Success);
 
-            RefreshResult secondResult = await service.RefreshAsync(rawToken, _jwtTokenService);
+            RefreshResult replayResult = await service.RefreshAsync(rawToken, _jwtTokenService);
 
-            Assert.IsFalse(secondResult.Success);
-            Assert.AreEqual(RefreshFailureReason.TheftDetected, secondResult.FailureReason);
+            Assert.IsFalse(replayResult.Success);
+            Assert.AreEqual(RefreshFailureReason.TheftDetected, replayResult.FailureReason);
 
             foreach (StoredRefreshToken token in _store.Tokens.Values)
             {

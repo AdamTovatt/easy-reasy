@@ -369,8 +369,8 @@ namespace EasyReasy.Auth
         /// credentials, since a cookie set for another page could never be read back. A refresh without the cookie, or
         /// refused by the service, expires the cookie. When <see cref="EasyReasyAuthOptions.CookieTokenPaths"/> is
         /// non-empty, the access-token cookie is set and cleared alongside, as on the body routes. The cookie's token
-        /// rotates and is checked for reuse like any refresh token, so tabs sharing the cookie must not refresh at the
-        /// same time: the second would present a used token and end the session.
+        /// rotates and is checked for reuse like any refresh token, so tabs sharing the cookie should refresh one at a
+        /// time: a request sent with the old cookie that arrives once the new one has been used ends the session.
         /// </remarks>
         /// <param name="app">The web application.</param>
         /// <param name="allowUsernamePassword">Whether to map the username/password sign-in. Default is true. Without

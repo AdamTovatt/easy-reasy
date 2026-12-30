@@ -44,8 +44,9 @@ namespace EasyReasy.Auth
         public required DateTime ExpiresAt { get; init; }
 
         /// <summary>
-        /// The UTC time when this refresh token was consumed (used to obtain a new token pair).
-        /// Null if the token has not yet been consumed.
+        /// The UTC time when this refresh token was superseded for good: a token issued in exchange for it, or for the
+        /// same token as it, was presented. Null until then, also after it has been used itself, since the reply to
+        /// that refresh may have been lost.
         /// </summary>
         public DateTime? ConsumedAt { get; set; }
 

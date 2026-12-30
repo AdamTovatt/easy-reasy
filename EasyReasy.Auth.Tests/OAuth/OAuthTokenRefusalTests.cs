@@ -49,11 +49,25 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public async Task Refresh_Reused_IsInvalidGrantAndInvalidatesTheFamily()
+        public async Task Refresh_SameTokenAfterALostReply_AnswersATokenThatWorks()
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
             HostedOAuthServer.ConnectedClient connected = await server.ConnectPublicClientAsync();
-            OAuthTestTokens rotated = await server.OAuth.RefreshAsync(connected.Client, connected.Tokens.RefreshToken);
+            await server.OAuth.RefreshAsync(connected.Client, connected.Tokens.RefreshToken);
+
+            OAuthTestTokens retried = await server.OAuth.RefreshAsync(connected.Client, connected.Tokens.RefreshToken);
+
+            await server.OAuth.RefreshAsync(connected.Client, retried.RefreshToken);
+            Assert.IsFalse(server.Store.RefreshTokens.Any(token => token.IsInvalidated));
+        }
+
+        [TestMethod]
+        public async Task Refresh_ReusedAfterItsReplacementWasUsed_IsInvalidGrantAndInvalidatesTheFamily()
+        {
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
+            HostedOAuthServer.ConnectedClient connected = await server.ConnectPublicClientAsync();
+            OAuthTestTokens replacement = await server.OAuth.RefreshAsync(connected.Client, connected.Tokens.RefreshToken);
+            OAuthTestTokens rotated = await server.OAuth.RefreshAsync(connected.Client, replacement.RefreshToken);
 
             OAuthTestFlowException reused = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(
                 () => server.OAuth.RefreshAsync(connected.Client, connected.Tokens.RefreshToken));

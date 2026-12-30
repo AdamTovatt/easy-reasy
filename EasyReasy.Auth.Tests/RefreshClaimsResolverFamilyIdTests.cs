@@ -49,8 +49,8 @@ namespace EasyReasy.Auth.Tests
 
             Assert.AreEqual(HttpStatusCode.OK, active.StatusCode);
             Assert.AreEqual(HttpStatusCode.Unauthorized, idle.StatusCode);
-            Assert.IsNotNull(host.App.Store.Tokens[SecureToken.Hash(host.ActiveToken)].ConsumedAt);
-            Assert.IsNull(host.App.Store.Tokens[SecureToken.Hash(host.IdleToken)].ConsumedAt);
+            Assert.IsTrue(host.App.Store.WasExchanged(host.ActiveToken));
+            Assert.IsFalse(host.App.Store.WasExchanged(host.IdleToken));
             CollectionAssert.DoesNotContain(host.App.Store.InvalidatedFamilyIds.ToList(), host.IdleFamily);
         }
 

@@ -63,16 +63,6 @@ namespace EasyReasy.Auth.Testing.Tests
         }
 
         [TestMethod]
-        public async Task ConsumeRefreshTokenAsync_SecondCall_IsFalse()
-        {
-            InMemoryOAuthServerStore store = new InMemoryOAuthServerStore();
-            await store.StoreRefreshTokenAsync(Token("token-1", "family-1", "grant-1"));
-
-            Assert.IsTrue(await store.ConsumeRefreshTokenAsync("token-1", Now));
-            Assert.IsFalse(await store.ConsumeRefreshTokenAsync("token-1", Now));
-        }
-
-        [TestMethod]
         public async Task InvalidateGrant_ReachesOnlyThatGrantsCodesAndTokens()
         {
             InMemoryOAuthServerStore store = new InMemoryOAuthServerStore();
@@ -128,7 +118,7 @@ namespace EasyReasy.Auth.Testing.Tests
             await store.StoreAuthorizationCodeAsync(Code("code-live", expiresAt: Now.AddSeconds(1)));
             await store.StoreRefreshTokenAsync(Token("token-expired-consumed", expiresAt: Now));
             await store.StoreRefreshTokenAsync(Token("token-live", expiresAt: Now.AddSeconds(1)));
-            await store.ConsumeRefreshTokenAsync("token-expired-consumed", Now.AddMinutes(-1));
+            await store.ConsumeSupersededRefreshTokensAsync("family-1", "token-live", Now.AddMinutes(-1));
 
             await store.DeleteExpiredAsync(Now, Cutoff);
 
@@ -177,7 +167,7 @@ namespace EasyReasy.Auth.Testing.Tests
                     await store.StoreRefreshTokenAsync(Token("token-1", clientId: "client-old", expiresAt: Now.AddDays(1)));
                     if (holds == ClientHolds.ConsumedToken)
                     {
-                        await store.ConsumeRefreshTokenAsync("token-1", Now);
+                        await store.ConsumeSupersededRefreshTokensAsync("family-1", "token-2", Now);
                     }
                     else if (holds == ClientHolds.InvalidatedToken)
                     {

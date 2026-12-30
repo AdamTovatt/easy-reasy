@@ -21,8 +21,8 @@ namespace EasyReasy.Auth
         /// <summary>
         /// The family of the refresh token that just validated: the session it belongs to, the same id every token
         /// rotated from one sign-in carries and <see cref="RefreshResult.FamilyId"/> reports. Never null or empty, so a
-        /// resolver can judge the session by it, for example refuse a family that has gone idle, before the token is
-        /// consumed.
+        /// resolver can judge the session by it, for example refuse a family that has gone idle, before anything is
+        /// written.
         /// </summary>
         public string FamilyId { get; }
 

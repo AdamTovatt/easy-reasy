@@ -7,12 +7,12 @@ namespace EasyReasy.Auth
     /// store only as its SHA-256 hash.
     /// </summary>
     /// <remarks>
-    /// The three methods that return <c>bool</c> must be atomic compare-and-set operations that succeed for the first
+    /// The two methods that return <c>bool</c> must be atomic compare-and-set operations that succeed for the first
     /// caller only (in SQL, an <c>UPDATE ... WHERE completed_at IS NULL</c> and a check that one row was affected): they
-    /// are what makes an approval, a code and a refresh token usable once. Every method's write must be committed when
-    /// its task completes: the server orders separate calls (it marks a code invalidated before it invalidates the
-    /// refresh tokens, and checks the code, or the refresh token it consumed, again after storing a new refresh token),
-    /// and that order is what keeps a redemption or refresh racing a revocation or a replay from leaving a token alive.
+    /// are what makes an approval and a code usable once. Every method's write must be committed when its task
+    /// completes: the server orders separate calls (it marks a code invalidated before it invalidates the refresh
+    /// tokens, and checks the code, or the refresh token presented, again after storing a new refresh token), and that
+    /// order is what keeps a redemption or refresh racing a revocation or a replay from leaving a token alive.
     /// Rows past their <c>ExpiresAt</c> are never accepted, and the server deletes them itself through
     /// <see cref="DeleteExpiredAsync"/>.
     /// </remarks>
@@ -97,15 +97,6 @@ namespace EasyReasy.Auth
         Task<OAuthRefreshToken?> GetRefreshTokenAsync(string tokenHash, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Atomically marks a refresh token as consumed (used to obtain the next pair).
-        /// </summary>
-        /// <param name="tokenHash">The SHA-256 hash of the raw refresh token.</param>
-        /// <param name="consumedAt">The UTC time of the consumption.</param>
-        /// <param name="cancellationToken">A token to cancel the operation.</param>
-        /// <returns>True for the first caller only; false if the token was already consumed or does not exist.</returns>
-        Task<bool> ConsumeRefreshTokenAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default);
-
-        /// <summary>
         /// Marks every unconsumed refresh token of a family as consumed, except the presented one and those issued in
         /// exchange for it (whose <see cref="OAuthRefreshToken.ReplacesTokenHash"/> is
         /// <paramref name="presentedTokenHash"/>). The contract is
@@ -159,7 +150,8 @@ namespace EasyReasy.Auth
         /// <remarks>
         /// A row at or past its <c>ExpiresAt</c> is refused whatever its state, so deleting it changes no answer but one:
         /// a consumed refresh token presented again after it expired is refused as unknown rather than as reuse, so its
-        /// family is not invalidated. That token could not be redeemed either way. A client registered before the cutoff
+        /// family is not invalidated. That token could not be redeemed either way, and no live token depends on the row
+        /// its <see cref="OAuthRefreshToken.ReplacesTokenHash"/> names, so put no foreign key on that link. A client registered before the cutoff
         /// but still named by a live row (an authorization under way, a code, a refresh token) is kept; one registered
         /// after it is kept whatever it holds, so a client that registered a moment ago survives until its first
         /// authorization. A client deleted here is unknown from then on: once every refresh token of a client registered

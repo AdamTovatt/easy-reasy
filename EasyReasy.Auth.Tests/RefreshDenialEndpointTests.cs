@@ -25,7 +25,7 @@ namespace EasyReasy.Auth.Tests
             using HttpResponseMessage response = await host.Client.PostAsJsonAsync(BodyRefresh, new RefreshRequest(token));
 
             await AssertReasonedDenialAsync(response, "session_idle");
-            Assert.IsNull(host.Store.Tokens[SecureToken.Hash(token)].ConsumedAt);
+            Assert.IsFalse(host.Store.WasExchanged(token));
         }
 
         [TestMethod]
@@ -39,7 +39,7 @@ namespace EasyReasy.Auth.Tests
             using HttpResponseMessage response = await host.PostAsync(path, refreshTokenCookie: token);
 
             await AssertReasonedDenialAsync(response, "session_idle");
-            Assert.IsNull(host.Store.Tokens[SecureToken.Hash(token)].ConsumedAt);
+            Assert.IsFalse(host.Store.WasExchanged(token));
             CollectionAssert.AreEqual(new[] { RefreshTokenCookieTestApp.ClearedRefreshCookie }, RefreshTokenCookieTestApp.SetCookieHeaders(response));
         }
 
@@ -52,7 +52,7 @@ namespace EasyReasy.Auth.Tests
             using HttpResponseMessage response = await host.Client.PostAsJsonAsync(BodyRefresh, new RefreshRequest(token));
 
             await AssertBareUnauthorizedAsync(response);
-            Assert.IsNull(host.Store.Tokens[SecureToken.Hash(token)].ConsumedAt);
+            Assert.IsFalse(host.Store.WasExchanged(token));
         }
 
         [TestMethod]
@@ -66,7 +66,7 @@ namespace EasyReasy.Auth.Tests
             using HttpResponseMessage response = await host.PostAsync(path, refreshTokenCookie: token);
 
             await AssertBareUnauthorizedAsync(response);
-            Assert.IsNull(host.Store.Tokens[SecureToken.Hash(token)].ConsumedAt);
+            Assert.IsFalse(host.Store.WasExchanged(token));
             CollectionAssert.AreEqual(new[] { RefreshTokenCookieTestApp.ClearedRefreshCookie }, RefreshTokenCookieTestApp.SetCookieHeaders(response));
         }
 

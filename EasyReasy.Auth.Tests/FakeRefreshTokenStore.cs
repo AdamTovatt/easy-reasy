@@ -20,21 +20,6 @@ namespace EasyReasy.Auth.Tests
             return Task.FromResult(_tokens.TryGetValue(tokenHash, out StoredRefreshToken? token) ? Copy(token) : null);
         }
 
-        public Task<bool> MarkAsConsumedAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default)
-        {
-            if (_tokens.TryGetValue(tokenHash, out StoredRefreshToken? token))
-            {
-                if (token.ConsumedAt != null)
-                {
-                    return Task.FromResult(false);
-                }
-
-                token.ConsumedAt = consumedAt;
-                return Task.FromResult(true);
-            }
-            return Task.FromResult(false);
-        }
-
         public Task ConsumeSupersededAsync(string familyId, string presentedTokenHash, DateTime consumedAt, CancellationToken cancellationToken = default)
         {
             foreach (StoredRefreshToken token in _tokens.Values)
@@ -87,6 +72,27 @@ namespace EasyReasy.Auth.Tests
         /// assert exactly which families were retired and how many times.
         /// </summary>
         public IReadOnlyList<string> InvalidatedFamilyIds => _invalidatedFamilyIds;
+
+        /// <summary>
+        /// Whether a token was issued in exchange for <paramref name="rawToken"/>. A refresh leaves the presented token
+        /// itself unconsumed, so its <see cref="StoredRefreshToken.ConsumedAt"/> does not tell.
+        /// </summary>
+        public bool WasExchanged(string rawToken)
+        {
+            string tokenHash = SecureToken.Hash(rawToken);
+            return _tokens.Values.Any(token => token.ReplacesTokenHash == tokenHash);
+        }
+
+        /// <summary>
+        /// Deletes every token whose expiry is at or before <paramref name="now"/>, as an application's sweep does.
+        /// </summary>
+        public void DeleteExpired(DateTime now)
+        {
+            foreach (string tokenHash in _tokens.Values.Where(token => token.ExpiresAt <= now).Select(token => token.TokenHash).ToList())
+            {
+                _tokens.Remove(tokenHash);
+            }
+        }
 
         private static StoredRefreshToken Copy(StoredRefreshToken token)
         {

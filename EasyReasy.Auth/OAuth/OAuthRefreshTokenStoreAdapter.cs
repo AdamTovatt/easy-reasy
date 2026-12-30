@@ -32,23 +32,7 @@ namespace EasyReasy.Auth
         /// <inheritdoc />
         public Task StoreAsync(StoredRefreshToken refreshToken, CancellationToken cancellationToken = default)
         {
-            OAuthRefreshToken row = new OAuthRefreshToken
-            {
-                TokenHash = refreshToken.TokenHash,
-                FamilyId = refreshToken.FamilyId,
-                ReplacesTokenHash = refreshToken.ReplacesTokenHash,
-                GrantId = _grantId,
-                ClientId = _clientId,
-                Subject = refreshToken.Subject,
-                AuthType = refreshToken.AuthType,
-                SerializedClaims = refreshToken.SerializedClaims,
-                SerializedRoles = refreshToken.SerializedRoles,
-                CreatedAt = refreshToken.CreatedAt,
-                ExpiresAt = refreshToken.ExpiresAt,
-                ConsumedAt = refreshToken.ConsumedAt,
-                IsInvalidated = refreshToken.IsInvalidated,
-            };
-            return _store.StoreRefreshTokenAsync(row, cancellationToken);
+            return _store.StoreRefreshTokenAsync(OAuthRefreshToken.FromStoredRefreshToken(refreshToken, _clientId, _grantId), cancellationToken);
         }
 
         /// <inheritdoc />
@@ -62,26 +46,7 @@ namespace EasyReasy.Auth
                 return null;
             }
 
-            return new StoredRefreshToken
-            {
-                TokenHash = row.TokenHash,
-                Subject = row.Subject,
-                AuthType = row.AuthType,
-                FamilyId = row.FamilyId,
-                ReplacesTokenHash = row.ReplacesTokenHash,
-                CreatedAt = row.CreatedAt,
-                ExpiresAt = row.ExpiresAt,
-                ConsumedAt = row.ConsumedAt,
-                IsInvalidated = row.IsInvalidated,
-                SerializedClaims = row.SerializedClaims,
-                SerializedRoles = row.SerializedRoles,
-            };
-        }
-
-        /// <inheritdoc />
-        public Task<bool> MarkAsConsumedAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default)
-        {
-            return _store.ConsumeRefreshTokenAsync(tokenHash, consumedAt, cancellationToken);
+            return row.ToStoredRefreshToken();
         }
 
         /// <inheritdoc />
