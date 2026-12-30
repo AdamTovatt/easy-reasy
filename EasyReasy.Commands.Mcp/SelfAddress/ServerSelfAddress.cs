@@ -32,8 +32,14 @@ namespace EasyReasy.Commands.Mcp
         /// The address without a trailing slash, e.g. <c>http://127.0.0.1:5000</c>.
         /// </summary>
         /// <exception cref="InvalidOperationException">If the server is not listening yet, or not on plain HTTP.</exception>
-        // Worked out on first use too, since the server takes requests a little before it reports having started.
-        public string Url => _url ??= Choose(_server.Features.Get<IServerAddressesFeature>()?.Addresses ?? Array.Empty<string>());
+        // The server takes requests a little before it reports having started, so it is worked out until then too, but kept only
+        // from then on: before, the addresses may still be the configured ones rather than those it listens on.
+        public string Url => _url ?? Current();
+
+        private string Current()
+        {
+            return Choose(_server.Features.Get<IServerAddressesFeature>()?.Addresses ?? Array.Empty<string>());
+        }
 
         internal static string Choose(IEnumerable<string> listeningOn)
         {
@@ -44,7 +50,8 @@ namespace EasyReasy.Commands.Mcp
         }
 
         /// <summary>
-        /// The address to dial for one the server listens on, or null for one that is not plain HTTP over a network.
+        /// The address to dial for one the server listens on, or null for one that is not plain HTTP over a network or whose
+        /// port the server has yet to pick.
         /// </summary>
         private static string? Dialled(string listeningOn)
         {
@@ -58,7 +65,7 @@ namespace EasyReasy.Commands.Mcp
                 return null;
             }
 
-            if (!string.Equals(address.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) || address.IsUnixPipe || address.IsNamedPipe)
+            if (!string.Equals(address.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) || address.IsUnixPipe || address.IsNamedPipe || address.Port == 0)
             {
                 return null;
             }
@@ -72,7 +79,7 @@ namespace EasyReasy.Commands.Mcp
         /// </summary>
         Task IHostedLifecycleService.StartedAsync(CancellationToken cancellationToken)
         {
-            _ = Url;
+            _url = Current();
             return Task.CompletedTask;
         }
 

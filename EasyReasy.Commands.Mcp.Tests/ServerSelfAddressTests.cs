@@ -1,5 +1,7 @@
+using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -35,6 +37,7 @@ namespace EasyReasy.Commands.Mcp.Tests
         [DataRow("https://+:7196", "https://+:7196")]
         [DataRow("http://unix:/run/app.sock", "http://unix:/run/app.sock")]
         [DataRow("not an address", "not an address")]
+        [DataRow("http://127.0.0.1:0", "http://127.0.0.1:0")]
         public void Choose_NothingToDial_IsRefusedNamingTheAddresses(string? listeningOn, string named)
         {
             InvalidOperationException exception = Assert.ThrowsException<InvalidOperationException>(
@@ -54,6 +57,22 @@ namespace EasyReasy.Commands.Mcp.Tests
         }
 
         [TestMethod]
+        public async Task Url_AskedForBeforeTheServerStarted_IsNotKept()
+        {
+            await using WebApplication app = Server("http://localhost:5196", selfAddress: true, kestrel => kestrel.Listen(IPAddress.Loopback, 0));
+            ServerSelfAddress address = app.Services.GetRequiredService<ServerSelfAddress>();
+            Assert.ThrowsException<InvalidOperationException>(() => address.Url);
+            app.Urls.Add("http://localhost:5196");
+            Assert.AreEqual("http://localhost:5196", address.Url);
+
+            // Kestrel listens where it is told to itself, whatever the configured address.
+            await app.StartAsync();
+
+            Assert.AreNotEqual("http://localhost:5196", address.Url);
+            Assert.AreEqual(app.Urls.Single(), address.Url);
+        }
+
+        [TestMethod]
         public async Task StartAsync_NoPlainHttpListener_FailsOnlyForAServerThatAsksForItsAddress()
         {
             string socket = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.sock");
@@ -64,10 +83,10 @@ namespace EasyReasy.Commands.Mcp.Tests
             await other.StartAsync();
         }
 
-        private static WebApplication Server(string url, bool selfAddress)
+        private static WebApplication Server(string url, bool selfAddress, Action<KestrelServerOptions>? configure = null)
         {
             WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
-            builder.WebHost.UseUrls(url);
+            builder.WebHost.UseUrls(url).ConfigureKestrel(options => configure?.Invoke(options));
             builder.Logging.ClearProviders();
             builder.Services.AddMcpServer()
                 .WithHttpTransport(options => options.Stateless = true)

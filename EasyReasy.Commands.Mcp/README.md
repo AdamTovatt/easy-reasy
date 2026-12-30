@@ -27,13 +27,13 @@ The second argument makes what a call's command is built from. It gets the calle
 |---|---|
 | The words `rooms rename` | The name `rooms_rename` |
 | `Summary` and the usage | The description |
-| The arguments | The input schema, each by its name without dashes |
+| The arguments | The input schema, a positional by its name and a flag without its leading dashes: `--start-date` is `start-date` |
 | `CommandEffect.ReadOnly` | `readOnlyHint` true |
 | `CommandEffect.Destructive` | `destructiveHint` true, and otherwise false, since a client takes a tool that says nothing for a destructive one |
 
 ## Files
 
-A command that answers with a file (`CommandResult.File`) sends it beside the JSON. A PNG, JPEG, GIF or WebP small enough for a model to take, 5 MB once encoded, is sent as an image. Anything else is an embedded resource at `<fileScheme>://files/<name>`, an address that only names the file.
+A command that answers with a file (`CommandResult.File`) sends it beside the JSON. A PNG, JPEG, GIF or WebP small enough for a model to take, 5 MB once encoded, is sent as an image. Anything else is an embedded resource at `<fileScheme>://files/<name>`, an address that only names the file. `fileScheme` is typically the application's name: a letter, then letters, digits, `+`, `-` and `.`. Any other stops the server from starting.
 
 ## Failures
 
