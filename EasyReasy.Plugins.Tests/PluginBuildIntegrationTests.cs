@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using EasyReasy.Plugins.Tests.TestUtilities;
@@ -13,6 +14,12 @@ namespace EasyReasy.Plugins.Tests
     [TestClass]
     public sealed class PluginBuildIntegrationTests
     {
+        /// <summary>For the build and for reading what it writes together.</summary>
+        private static readonly TimeSpan BuildLimit = TimeSpan.FromMinutes(2);
+
+        /// <summary>For a killed build to be gone and the last of its output to be read.</summary>
+        private static readonly TimeSpan KillLimit = TimeSpan.FromSeconds(10);
+
         [TestMethod]
         public async Task Check_PluginBuiltByTheNpmPackage_LoadsItsServerPartAndWebUi()
         {
@@ -55,11 +62,37 @@ namespace EasyReasy.Plugins.Tests
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             })!;
-            Task<string> output = build.StandardOutput.ReadToEndAsync();
-            Task<string> errors = build.StandardError.ReadToEndAsync();
-            await build.WaitForExitAsync();
+            ConcurrentQueue<string> output = new ConcurrentQueue<string>();
+            build.OutputDataReceived += (_, line) => output.Enqueue(line.Data ?? "");
+            build.ErrorDataReceived += (_, line) => output.Enqueue(line.Data ?? "");
+            build.BeginOutputReadLine();
+            build.BeginErrorReadLine();
 
-            Assert.AreEqual(0, build.ExitCode, await output + await errors);
+            if (!await EndsWithinAsync(build, BuildLimit))
+            {
+                // Every process of the build runs as this test's user, so the kill is not refused. One that node left behind by exiting
+                // first is not looked for: it no longer belongs to node's tree.
+                build.Kill(entireProcessTree: true);
+                string leftover = await EndsWithinAsync(build, KillLimit) ? "" : " Something it started still runs and holds its output open.";
+                Assert.Fail($"The build did not finish within {BuildLimit}.{leftover} It wrote:{Environment.NewLine}{string.Join(Environment.NewLine, output)}");
+            }
+
+            Assert.AreEqual(0, build.ExitCode, string.Join(Environment.NewLine, output));
+        }
+
+        /// <summary>Whether the process exits and its output closes within the limit. A process it started can keep the output open after it.</summary>
+        private static async Task<bool> EndsWithinAsync(Process process, TimeSpan limit)
+        {
+            using CancellationTokenSource timeout = new CancellationTokenSource(limit);
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
         }
     }
 }
