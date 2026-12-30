@@ -169,15 +169,18 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public async Task RefreshAsync_WithValidToken_ShouldMarkOldTokenAsConsumed()
+        public async Task RefreshAsync_WithValidToken_ShouldConsumeItOnlyWhenItsReplacementIsUsed()
         {
             string rawToken = await _service.CreateRefreshTokenAsync("user-1", "user", null, null);
             string oldHash = SecureToken.Hash(rawToken);
 
-            await _service.RefreshAsync(rawToken, _jwtTokenService);
+            RefreshResult first = await _service.RefreshAsync(rawToken, _jwtTokenService);
+            Assert.IsTrue(first.Success);
+            Assert.IsNull(_store.Tokens[oldHash].ConsumedAt);
 
-            StoredRefreshToken oldToken = _store.Tokens[oldHash];
-            Assert.IsNotNull(oldToken.ConsumedAt);
+            RefreshResult second = await _service.RefreshAsync(first.NewRefreshToken!, _jwtTokenService);
+            Assert.IsTrue(second.Success);
+            Assert.IsNotNull(_store.Tokens[oldHash].ConsumedAt);
         }
 
         [TestMethod]
@@ -191,6 +194,19 @@ namespace EasyReasy.Auth.Tests
 
             string newHash = SecureToken.Hash(result.NewRefreshToken!);
             Assert.AreEqual(originalFamilyId, _store.Tokens[newHash].FamilyId);
+        }
+
+        [TestMethod]
+        public async Task RefreshAsync_Twice_ShouldLinkEachNewTokenToTheOnePresented()
+        {
+            string rawToken = await _service.CreateRefreshTokenAsync("user-1", "user", null, null);
+
+            RefreshResult first = await _service.RefreshAsync(rawToken, _jwtTokenService);
+            RefreshResult second = await _service.RefreshAsync(first.NewRefreshToken!, _jwtTokenService);
+
+            Assert.IsNull(_store.Tokens[SecureToken.Hash(rawToken)].ReplacesTokenHash);
+            Assert.AreEqual(SecureToken.Hash(rawToken), _store.Tokens[SecureToken.Hash(first.NewRefreshToken!)].ReplacesTokenHash);
+            Assert.AreEqual(SecureToken.Hash(first.NewRefreshToken!), _store.Tokens[SecureToken.Hash(second.NewRefreshToken!)].ReplacesTokenHash);
         }
 
         [TestMethod]
@@ -262,15 +278,15 @@ namespace EasyReasy.Auth.Tests
             string hash = SecureToken.Hash(rawToken);
             string familyId = _store.Tokens[hash].FamilyId;
 
-            // First refresh — should succeed
+            // Using the replacement consumes the token it replaced
             RefreshResult firstResult = await _service.RefreshAsync(rawToken, _jwtTokenService);
-            Assert.IsTrue(firstResult.Success);
+            RefreshResult secondResult = await _service.RefreshAsync(firstResult.NewRefreshToken!, _jwtTokenService);
+            Assert.IsTrue(secondResult.Success);
 
-            // Second refresh with the same (now consumed) token — should detect theft
-            RefreshResult secondResult = await _service.RefreshAsync(rawToken, _jwtTokenService);
+            RefreshResult replayResult = await _service.RefreshAsync(rawToken, _jwtTokenService);
 
-            Assert.IsFalse(secondResult.Success);
-            Assert.AreEqual(RefreshFailureReason.TheftDetected, secondResult.FailureReason);
+            Assert.IsFalse(replayResult.Success);
+            Assert.AreEqual(RefreshFailureReason.TheftDetected, replayResult.FailureReason);
 
             // Verify the entire family is invalidated
             foreach (StoredRefreshToken token in _store.Tokens.Values)
@@ -387,9 +403,10 @@ namespace EasyReasy.Auth.Tests
             string originalHash = SecureToken.Hash(rawToken);
             string familyId = _store.Tokens[originalHash].FamilyId;
 
-            // Rotate once — the original token is now consumed but the family is not invalidated
-            RefreshResult refreshResult = await _service.RefreshAsync(rawToken, _jwtTokenService);
-            Assert.IsTrue(refreshResult.Success);
+            // Rotate twice — the original token is now consumed but the family is not invalidated
+            RefreshResult firstResult = await _service.RefreshAsync(rawToken, _jwtTokenService);
+            RefreshResult secondResult = await _service.RefreshAsync(firstResult.NewRefreshToken!, _jwtTokenService);
+            Assert.IsTrue(secondResult.Success);
             Assert.IsNotNull(_store.Tokens[originalHash].ConsumedAt);
             Assert.IsFalse(_store.Tokens[originalHash].IsInvalidated);
 
@@ -528,7 +545,8 @@ namespace EasyReasy.Auth.Tests
             string hash = SecureToken.Hash(rawToken);
             string expectedFamilyId = _store.Tokens[hash].FamilyId;
 
-            await _service.RefreshAsync(rawToken, _jwtTokenService);
+            RefreshResult firstResult = await _service.RefreshAsync(rawToken, _jwtTokenService);
+            await _service.RefreshAsync(firstResult.NewRefreshToken!, _jwtTokenService);
 
             RefreshResult replayResult = await _service.RefreshAsync(rawToken, _jwtTokenService);
 

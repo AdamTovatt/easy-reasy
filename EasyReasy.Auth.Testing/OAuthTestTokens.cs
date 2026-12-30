@@ -21,7 +21,7 @@ namespace EasyReasy.Auth.Testing
         public required long ExpiresIn { get; init; }
 
         /// <summary>
-        /// The refresh token, single use: refreshing returns the next one.
+        /// The refresh token. Refreshing returns the next one, and this one works until that one is used.
         /// </summary>
         public required string RefreshToken { get; init; }
 

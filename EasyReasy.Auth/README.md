@@ -395,7 +395,7 @@ public class MyRefreshTokenStore : IRefreshTokenStore
 {
     public Task StoreAsync(StoredRefreshToken refreshToken, CancellationToken cancellationToken = default) { /* INSERT into DB */ }
     public Task<StoredRefreshToken?> GetByTokenHashAsync(string tokenHash, CancellationToken cancellationToken = default) { /* SELECT by hash */ }
-    public Task<bool> MarkAsConsumedAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default) { /* see note below */ }
+    public Task ConsumeSupersededAsync(string familyId, string presentedTokenHash, DateTime consumedAt, CancellationToken cancellationToken = default) { /* see "What the Store Must Do" below */ }
     public Task InvalidateFamilyAsync(string familyId, CancellationToken cancellationToken = default) { /* UPDATE SET invalidated WHERE family_id = ... */ }
     public Task<int> InvalidateAllFamiliesForUserAsync(string subject, CancellationToken cancellationToken = default) { /* UPDATE SET invalidated WHERE subject = ... AND invalidated = false; return affected-family count */ }
 }
@@ -478,20 +478,37 @@ public class MyAuthService : IAuthRequestValidationService
 #### How It Works
 
 - Refresh tokens are 32-byte cryptographic random strings, stored as SHA-256 hashes
-- Each token belongs to a **family** — when a token is used, a new one is issued in the same family (rotation)
-- If a token that was already used gets presented again, the library detects theft and **invalidates the entire family**
-- A refresh that a theft detection, logout or revocation lands in the middle of gives its new token up: after storing the new token it reads the one it consumed again, and if that one's family was invalidated meanwhile, it invalidates the new token too and fails with `TokenInvalidated`. So `InvalidateFamilyAsync` must mark every token of the family, consumed ones included, and commit before it returns
+- Each token belongs to a **family** — when a token is used, a new one is issued in the same family (rotation), and its row records the token it replaced
+- **A replaced token stays usable until its replacement is used.** Presenting the replacement proves the client received it, and only then is the old token consumed. A client whose reply was lost (a dropped connection, a closed laptop, a crash before it saved the new token) therefore presents the old token again and gets a new pair, whether a second or a week later, for as long as that token has not expired
+- If a consumed token is presented, the library detects theft and **invalidates the entire family**
+- A refresh that a theft detection, logout or revocation lands in the middle of gives its new token up: after storing the new token it reads the presented one again. If that one's family was invalidated meanwhile, it invalidates the new token too and fails with `TokenInvalidated`; if the presented token was consumed meanwhile, that is reuse and it fails with `TheftDetected`
 - Everything is opt-in: you must register the service, enable the endpoint, and inject `IRefreshTokenService` in your validation service
+
+#### When Reuse Is Detected
+
+Presenting a token `T` twice gives two successors, `A` and `B`. The first of them to be presented wins: it consumes `T` and the other successor, and whoever presents either of those afterwards ends the session for both.
+
+| Presented | Result |
+|---|---|
+| `T`, then `T` again | Both succeed. Nobody has used `A` or `B` yet |
+| `A` | Succeeds. `T` and `B` are consumed |
+| `B` or `T` after that | `TheftDetected`, and the whole family is invalidated |
+| `A` and `B` at once | No live token is left once both have been handled, or the next one presented is refused as reuse |
+| `T` again, while `A` is being used | Usually refused as reuse. Under a database's `READ COMMITTED` isolation there can be two live tokens until one is used, then reuse is caught (reasoned from the isolation rules, not covered by a test) |
+
+**The cost: theft is detected later.** When a thief and the client share a token, both can exchange it, and the library finds out only once one of them has used what it got and the other then presents the shared token or its own successor. When each goes on with its new token, that is one refresh later than if the shared token were consumed at once. Until a successor is used, the shared token can be exchanged any number of times, each time for a new access token and one more stored row, until it expires; delete expired rows regularly. A client that never comes back leaves its last token valid until that token's own expiry, because nothing ever proves the reply arrived. Choose `refreshTokenLifetime` with that in mind, and end sessions with logout or `InvalidateAllSessionsAsync` when you know they are over.
+
+**This differs from RFC 9700 on purpose.** Section 4.14.2 describes the previous refresh token as invalidated when a new one is issued. The server cannot tell a thief's second use from a client that never got its reply, so that rule signs people out for losing a response. Consuming the token when its replacement is used keeps the detection, since two holders of one session still cannot both go on, and gives up only how early it comes.
 
 #### Mid-session re-evaluation: `IRefreshClaimsResolver`
 
 By default, the refresh path inherits the claims and roles from the previous token in the family. That works fine for stable sessions, but it does not let policy changes ride into the new access token: a password that expires mid-session, a role that gets revoked, an account that gets disabled — none of these reach the user until they log in again.
 
-Register an `IRefreshClaimsResolver` and the library calls it on every refresh, before the atomic consume. The resolver either returns the claims and roles to put on the new tokens (replacing what was stored) or denies the refresh outright with `RefreshFailureReason.DeniedByResolver`. When no resolver is registered, refresh behaviour is identical to today.
+Register an `IRefreshClaimsResolver` and the library calls it on every refresh, before anything is written. The resolver either returns the claims and roles to put on the new tokens (replacing what was stored) or denies the refresh outright with `RefreshFailureReason.DeniedByResolver`. When no resolver is registered, refresh behaviour is identical to today.
 
 The intended pattern is **re-derive from the current user state on every refresh**, not "take what's stored and patch it." Anything the resolver outputs replaces the stored claims and roles on both the new access token and the new stored refresh row, so any value you want to ride forward must be returned each time.
 
-The context carries the `Subject` and `AuthType` the session was issued to, its `StoredClaims` and `StoredRoles`, the `HttpContext` (null outside a request) and `FamilyId`: the family of the refresh token that just validated, never null or empty. The family is the session, the same id the access token carries as its `family_id` claim, so a rule kept per session, such as an idle timeout, is judged here and refuses the refresh before the token is spent. The example below does both: it refuses a session that has gone idle, then re-derives the claims from the current user.
+The context carries the `Subject` and `AuthType` the session was issued to, its `StoredClaims` and `StoredRoles`, the `HttpContext` (null outside a request) and `FamilyId`: the family of the refresh token that just validated, never null or empty. The family is the session, the same id the access token carries as its `family_id` claim, so a rule kept per session, such as an idle timeout, is judged here and refuses the refresh before a new token is issued. The example below does both: it refuses a session that has gone idle, then re-derives the claims from the current user.
 
 ```csharp
 public class PolicyAwareRefreshResolver : IRefreshClaimsResolver
@@ -524,7 +541,7 @@ public class PolicyAwareRefreshResolver : IRefreshClaimsResolver
         }
         else if (now - lastActivity.Value > IdleTimeout)
         {
-            // Refused before its token is consumed: no new token is issued, the audit logger records
+            // Refused before anything is written: no new token is issued, the audit logger records
             // a DeniedByResolver refresh, and the client is told why (see below).
             return RefreshClaimsDecision.Deny("session_idle");
         }
@@ -580,33 +597,48 @@ if (refreshed.status === 401 && refreshed.headers.get("Content-Type")?.startsWit
 
 A .NET client on EasyReasy.Auth.Client 2.2.0 or later gets the code as `SessionNotRenewableException.Reason`.
 
-The refusal is on `RefreshResult.Refusal` and `BrowserSessionRefreshResult.Refusal` (null unless the resolver gave a reason), and an endpoint of your own answers a refused refresh as the built-in ones do through `RefreshResult.ToRefusalHttpResult()`, or `BrowserSessionRefreshResult.ToHttpResult()` for the cookie. A reasoned denial leaves the token unconsumed, a cookie refresh still expires the cookie, and it counts toward the brute-force delay exactly as `Deny()` does. The OAuth server's token endpoint answers any refused refresh in RFC 6749's error format, without the reason; an `IOAuthGrantHandler`'s reason reaches `IAuthAuditLogger.OnOAuthTokenAsync` as `OAuthTokenResult.Refusal`. An `IRefreshTokenService` of your own passes on a resolver's denial with `RefreshResult.Denied(decision.Refusal, ...)`.
+The refusal is on `RefreshResult.Refusal` and `BrowserSessionRefreshResult.Refusal` (null unless the resolver gave a reason), and an endpoint of your own answers a refused refresh as the built-in ones do through `RefreshResult.ToRefusalHttpResult()`, or `BrowserSessionRefreshResult.ToHttpResult()` for the cookie. A reasoned denial leaves the token usable, a cookie refresh still expires the cookie, and it counts toward the brute-force delay exactly as `Deny()` does. The OAuth server's token endpoint answers any refused refresh in RFC 6749's error format, without the reason; an `IOAuthGrantHandler`'s reason reaches `IAuthAuditLogger.OnOAuthTokenAsync` as `OAuthTokenResult.Refusal`. An `IRefreshTokenService` of your own passes on a resolver's denial with `RefreshResult.Denied(decision.Refusal, ...)`.
 
 A few contract notes worth knowing:
 
-- **Resolver runs before the atomic consume.** A `Deny()` or a thrown resolver does **not** burn the stored refresh token. The client can retry once the consumer fixes the underlying issue. Theft detection is unchanged — it still fires at the atomic consume on the legitimate winning request.
+- **Resolver runs before the first write.** A `Deny()` or a thrown resolver leaves the family exactly as it was: the presented token stays usable, and nothing it would have superseded is consumed. The client can retry once the consumer fixes the underlying issue. A token that is already consumed is refused as reuse before the resolver is called.
 - **Throws propagate, with an audit row first.** If your resolver fails (DB blip, transient error), the exception bubbles out of `RefreshAsync` — but before it propagates, the audit logger receives a synthetic `RefreshFailureReason.ResolverError` result so the audit trail remains the authoritative record of every refresh outcome (ISO 27001 A.12.4.1). Consumers that prefer a graceful denial without surfacing an exception should catch internally and return `RefreshClaimsDecision.Deny()`.
-- **Side effects must be idempotent.** Even on `Allow`, the subsequent atomic consume can still fail (concurrent reuse → `TheftDetected`). Any side effects the resolver already committed will persist.
-- **Keep it fast.** The resolver runs inside the read-then-consume window. A slow resolver widens the race window in which two legitimate near-simultaneous refreshes trip theft detection. Cache hot lookups; avoid per-refresh network calls.
+- **Side effects must be idempotent.** A client that lost its reply refreshes with the same token again, so the resolver can run more than once for one token. Even on `Allow`, the refresh can still be refused afterwards (a concurrent logout → `TokenInvalidated`, concurrent reuse → `TheftDetected`). Any side effects the resolver already committed will persist.
+- **Keep it fast.** A client that gives up on a slow refresh and retries leaves the first request running. If it uses the retry's token while that request still runs, the request finds its own token consumed, which counts as reuse and ends the session. Cache hot lookups; avoid per-refresh network calls.
 - **`DeniedByResolver` flows through `IAuthAuditLogger.OnRefreshAsync`** like any other refresh failure — your existing audit pipeline picks it up automatically. Log `result.Refusal?.Reason` beside it to record why.
 
-#### Important: `MarkAsConsumedAsync` Must Be Atomic
+#### Important: What the Store Must Do
 
-`MarkAsConsumedAsync` returns `bool` — it must return `true` only for the **first** caller and `false` for any concurrent requests that try to consume the same token. This prevents a race condition where two simultaneous requests both redeem the same refresh token before either marks it consumed.
+A store that gets one of these wrong still passes every ordinary sign-in and refresh. It shows only when a stolen token goes undetected or a session ends for no reason.
 
-In SQL, use a conditional update and check affected rows:
+- **Store and return `ReplacesTokenHash`**, the hash of the token each one was issued in exchange for: null on a family's first token. Give the column no foreign key, since the row it names may be deleted first.
+- **`ConsumeSupersededAsync` consumes every unconsumed token of the family except the presented one and its own successors**, in one atomic write. A token already consumed keeps its time.
+- **`InvalidateFamilyAsync` marks every token of the family**, consumed ones included.
+- **Every write is committed when its call returns**, since a refresh reads its token again to see what other requests did.
+- **Expired rows can be deleted whatever their state.** No live token depends on the row it replaced.
+
 ```csharp
-public async Task<bool> MarkAsConsumedAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default)
+public Task ConsumeSupersededAsync(string familyId, string presentedTokenHash, DateTime consumedAt, CancellationToken cancellationToken = default)
 {
-    // Only updates if consumed_at is still NULL — returns true if 1 row was affected
-    int affected = await db.ExecuteAsync(
-        "UPDATE refresh_tokens SET consumed_at = @consumedAt WHERE token_hash = @tokenHash AND consumed_at IS NULL",
-        new { tokenHash, consumedAt });
-    return affected == 1;
+    return db.ExecuteAsync(
+        """
+        UPDATE refresh_tokens SET consumed_at = @consumedAt
+        WHERE family_id = @familyId
+          AND consumed_at IS NULL
+          AND token_hash <> @presentedTokenHash
+          AND replaces_token_hash IS DISTINCT FROM @presentedTokenHash
+        """,
+        new { familyId, presentedTokenHash, consumedAt });
 }
 ```
 
-For other stores (Redis, MongoDB, etc.), use the equivalent atomic compare-and-set operation. If your store cannot guarantee atomicity, concurrent refresh requests could both succeed, issuing duplicate token pairs.
+**The last condition must be null-safe.** `<>` is never true of null, so with `replaces_token_hash <> @presentedTokenHash` a family's first token is never consumed and its theft never detected. `IS DISTINCT FROM` works in PostgreSQL, SQLite 3.39 and SQL Server 2022; anywhere, `(replaces_token_hash IS NULL OR replaces_token_hash <> @presentedTokenHash)` does the same.
+
+**Check your store against the contract** in an integration test over the real database, with EasyReasy.Auth.Testing. It throws with everything the store gets wrong:
+
+```csharp
+await StoreContract.CheckRefreshTokenStoreAsync(new MyRefreshTokenStore(connection), subject: existingUserId);
+```
 
 #### Browser sessions: the refresh token in a cookie
 
@@ -679,7 +711,7 @@ app.AddGoogleAuthEndpoints().SignIn.WithRefreshTokenCookie();
 
 Map a provider's sign-in once in one transport or the other: its route is fixed. Login and every provider sign-in hand over only an `AuthResponse`, so the cookie reads the refresh token's expiry from `IRefreshTokenStore`, and a session not in the store fails the sign-in with a 500. Start sessions through `IRefreshTokenService.StartSessionAsync`. When `CookieTokenPaths` is non-empty, the access-token cookie (section 15) is set and cleared alongside, as on the body routes.
 
-**Endpoints of your own** that start or refresh sessions use the helpers, and never handle the refresh token's string. Each throws `InvalidOperationException` when the option is unset; ask `HttpContext.IsRefreshTokenCookieEnabled()` in code that runs either way. `SetRefreshTokenCookieAsync` also throws on a request `HttpContext.CanSetRefreshTokenCookie()` refuses, before writing anything but after your session or refresh is made, so ask that first: a refresh already made has used up the browser's token. The refresh and sign-out helpers also throw when the endpoint lies outside the cookie's path, where the browser never sends it.
+**Endpoints of your own** that start or refresh sessions use the helpers, and never handle the refresh token's string. Each throws `InvalidOperationException` when the option is unset; ask `HttpContext.IsRefreshTokenCookieEnabled()` in code that runs either way. `SetRefreshTokenCookieAsync` also throws on a request `HttpContext.CanSetRefreshTokenCookie()` refuses, before writing anything but after your session or refresh is made, so ask that first: a session or refresh already made leaves a live token behind that nobody receives. The refresh and sign-out helpers also throw when the endpoint lies outside the cookie's path, where the browser never sends it.
 
 ```csharp
 // Sign-in: writes the cookie and returns the body to answer with.
@@ -713,7 +745,7 @@ app.MapPost("/api/auth/session/my-logout", async (HttpContext context) =>
 `SetRefreshTokenCookieAsync` also takes a successful `RefreshResult`, for a refresh you made yourself. The helpers that issue a session mark the request with `MarkAuthenticationSucceeded`. `BrowserSessionResponse` has no public constructor: only these helpers and the built-in endpoints make one. A refresh the service refuses, or one without the cookie, expires the cookie. The audit hooks fire only for a request that reaches the service: a refresh or sign-out the `Origin` check refuses, or a refresh without the cookie, fires none (section 10). `SessionStartResult.RefreshTokenExpiresAt` and `RefreshResult.RefreshTokenExpiresAt` carry the stored expiry, which the built-in service always sets.
 
 **What stays with your application:**
-- **Serialize refreshes across tabs.** Every tab shares the one cookie, and the cookie's token rotates and is checked for reuse like any refresh token: two tabs refreshing at once means the second presents a token the first has just used, which counts as reuse and ends the session. Let one tab refresh at a time, for example with the Web Locks API (`navigator.locks.request("refresh", ...)`), and have the others wait for its result.
+- **Serialize refreshes across tabs.** Every tab shares the one cookie, and the cookie's token rotates and is checked for reuse like any refresh token. Two tabs refreshing at once both succeed, but only the cookie written last is kept, and a refresh still running when another tab uses a newer token counts as reuse and ends the session. Let one tab refresh at a time, for example with the Web Locks API (`navigator.locks.request("refresh", ...)`), and have the others wait for its result.
 - **Keep the access token in memory.** The cookie protects the refresh token only; an access token written to storage is readable by any script in the page for as long as it lives.
 - **Send `credentials: "include"` on a cross-origin call.** Same-origin `fetch` sends the cookie by default; a page on another origin of the same site needs `credentials: "include"` and CORS that allows credentials from that origin.
 - **Keep the cookie out of your own logs,** as for the access-token cookie: requests under the path carry it in `Cookie`, and sign-in and refresh responses in `Set-Cookie`.
@@ -1583,7 +1615,7 @@ window.open(`/files/${fileId}`, "_blank");
 - **Logout** clears it on every 204, so the response still does not reveal whether the token was known.
 - **The API-key endpoint never sets it**: it serves programs, not browsers.
 - **The JSON responses are unchanged**, so your app's API calls keep sending the header.
-- **A token too large for the cookie does not fail the sign-in.** When the cookie's name and value together would exceed 4096 bytes, login, provider sign-ins and refresh still answer 200 with the token, expire the cookie instead of writing it, and log an error naming the size and the limit under the category `EasyReasy.Auth.AccessTokenCookie`. By then the session is already committed (a refresh has used up the old refresh token), so a 500 would lose it. That browser cannot open cookie-path tabs until a token fits, so watch for that error. A token without `exp` is a bug in the issuer and still fails the request.
+- **A token too large for the cookie does not fail the sign-in.** When the cookie's name and value together would exceed 4096 bytes, login, provider sign-ins and refresh still answer 200 with the token, expire the cookie instead of writing it, and log an error naming the size and the limit under the category `EasyReasy.Auth.AccessTokenCookie`. By then the session is already committed, so a 500 would keep its tokens from the client. That browser cannot open cookie-path tabs until a token fits, so watch for that error. A token without `exp` is a bug in the issuer and still fails the request.
 
 **Endpoints of your own** get none of this automatically. Call `HttpContext.SetAccessTokenCookie(accessToken)` wherever you hand a browser an access token, and `HttpContext.ClearAccessTokenCookie()` wherever you end or refuse a session: every failed or refused refresh (an idle-timeout refusal included) and your own logout. Where the session is already committed when you write the cookie, as after a refresh, call `HttpContext.TrySetAccessTokenCookie(accessToken)` instead: it behaves as the built-in endpoints do for an oversized token and returns `false`. All three throw `InvalidOperationException` when `CookieTokenPaths` is empty rather than silently doing nothing, so code that runs either way asks `HttpContext.IsAccessTokenCookieEnabled()` first:
 
@@ -1649,7 +1681,7 @@ clock.Advance(TimeSpan.FromHours(2));
 Your application can be an OAuth 2.1 authorization server, so an MCP client (Claude Desktop, a claude.ai connector, Claude Code, any client that follows the MCP authorization spec) or another system can connect to it once a person approves. The server follows the [MCP authorization spec, revision 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization), and covers what it asks of an authorization server:
 
 - **Authorization code with PKCE**, S256 only, required of every client. No implicit or password grant.
-- **Refresh tokens** rotated on every use, with reuse detection: a refresh token presented twice invalidates its whole family, a rotation under way included. A code presented twice invalidates whatever its first redemption issued.
+- **Refresh tokens** rotated on every use, with reuse detection by the rule in [section 8](#when-reuse-is-detected): a client that lost a reply can present its token again, and one presented after its replacement was used invalidates its whole family, a rotation under way included. A code presented twice invalidates whatever its first redemption issued.
 - **Token revocation** (RFC 7009), and revocation of a whole grant by your own id for it.
 - **Discovery**: authorization server metadata (RFC 8414), protected resource metadata (RFC 9728), a 401 that points a client at the latter, and `OAuthResults.InsufficientScope` for the 403 that asks a client for more scopes.
 - **Client registration**: client ID metadata documents, the spec's preferred registration, cached as their HTTP cache headers say; and dynamic client registration (RFC 7591), which the spec deprecates and this server leaves off unless you turn it on. Registering grants nothing; it records a client.
@@ -1804,15 +1836,16 @@ public class MyGrantHandler : IOAuthGrantHandler
 - **`OAuthApprovalContext.RequestId`** is the pending request's id, the same for every approval of it. Record the grant under it, and when one is already recorded for it, return that grant if the same person recorded it and refuse otherwise. A repeated approval, after a double submit or a failure, then names the one grant that gets tokens rather than recording a second that never does.
 - **`OAuthGrant.Subject` is yours to choose.** An agent acting for a person carries the person's id. A system that should outlive whoever approved it carries a principal of its own.
 - **`OAuthGrant.GrantId`** is your id for the grant (a connection id). It is stored on the code and on every refresh token issued under it, given to `RefreshAsync`, and is what `IOAuthGrantService.RevokeGrantAsync` takes.
-- **`RefreshAsync`** runs on every refresh, before the refresh token is consumed, as `IRefreshClaimsResolver` does for a first-party session. Re-derive the claims from the grant as it stands, or deny (the person lost access, the connection was revoked, the organization turned connections off). A denial or a throw does not consume the token. It is separate from `IRefreshClaimsResolver`, so a resolver written for browser sessions never runs on a connection.
+- **`RefreshAsync`** runs on every refresh, before anything is written, as `IRefreshClaimsResolver` does for a first-party session. Re-derive the claims from the grant as it stands, or deny (the person lost access, the connection was revoked, the organization turned connections off). A denial or a throw leaves the token usable. It is separate from `IRefreshClaimsResolver`, so a resolver written for browser sessions never runs on a connection.
 - **`client_id` and `family_id` are the server's.** Either claim in what your handler returns is dropped, and the server's value is used.
 
 #### The store
 
 Implement `IOAuthServerStore` over your database. It holds four kinds of row: `OAuthClient`, `OAuthAuthorizationRequest`, `OAuthAuthorizationCode` and `OAuthRefreshToken`. Request ids, codes, refresh tokens and client secrets reach it only as SHA-256 hashes.
 
-- **`CompleteAuthorizationRequestAsync`, `RedeemAuthorizationCodeAsync` and `ConsumeRefreshTokenAsync` must be atomic**, true for the first caller only, as `MarkAsConsumedAsync` is for first-party refresh tokens (section 8): `UPDATE ... WHERE completed_at IS NULL` and a check that one row changed.
-- **Every write is committed when its call returns.** The server orders separate calls: it marks a code invalidated (`InvalidateAuthorizationCodeAsync`, `InvalidateGrantAuthorizationCodesAsync`) before it invalidates refresh tokens, and reads the code, or the refresh token a refresh consumed, again after storing the new refresh token. That order is what keeps a redemption or refresh racing a revocation, or a second presentation of its code or token, from leaving a token alive. Don't batch one call's write into a later call's transaction.
+- **`CompleteAuthorizationRequestAsync` and `RedeemAuthorizationCodeAsync` must be atomic**, true for the first caller only: `UPDATE ... WHERE completed_at IS NULL` and a check that one row changed.
+- **Refresh tokens follow the same contract as first-party ones** ([section 8](#important-what-the-store-must-do)): store and return `OAuthRefreshToken.ReplacesTokenHash`, and `ConsumeSupersededRefreshTokensAsync` is `ConsumeSupersededAsync` with the same null-safe SQL. A store that keeps both kinds of token through one piece of code converts with `OAuthRefreshToken.FromStoredRefreshToken(token, clientId, grantId)` and `ToStoredRefreshToken()`. Check it with `StoreContract.CheckOAuthServerStoreAsync(store, clientId, grantId, subject)` from EasyReasy.Auth.Testing.
+- **Every write is committed when its call returns.** The server orders separate calls: it marks a code invalidated (`InvalidateAuthorizationCodeAsync`, `InvalidateGrantAuthorizationCodesAsync`) before it invalidates refresh tokens, and reads the code, or the refresh token presented, again after storing the new refresh token. That order is what keeps a redemption or refresh racing a revocation, a second presentation of its code, or reuse of its token, from leaving a token alive. Don't batch one call's write into a later call's transaction.
 - **`InvalidateGrantAuthorizationCodesAsync` marks every code of the grant, redeemed or not**; `InvalidateGrantRefreshTokensAsync` and `InvalidateRefreshTokenFamilyAsync` invalidate every refresh token of the grant or family, consumed ones included. `IOAuthGrantService.RevokeGrantAsync` calls them in that order.
 - **Client refresh tokens are kept apart from `IRefreshTokenStore`.** A first-party session policy never reaches a connection: under `ConcurrentSessionPolicy.SingleSession`, a person's new browser login does not end their agent's connection, and approving a connection does not end their browser session. A client's refresh token is never redeemable at `/api/auth/refresh`, and `InvalidateAllSessionsAsync` does not end connections; revoke those by grant.
 - **`DeleteExpiredAsync(now, clientsRegisteredBefore)` deletes what can never be accepted again**, in one operation. First it deletes every request, code and refresh token whose `ExpiresAt` is at or before `now`, whatever its state. Then it deletes every client registered before `clientsRegisteredBefore` that no remaining request, code or refresh token names. The server runs it every `SweepInterval` in a hosted service of its own, with `now` from its clock and `clientsRegisteredBefore` set to `now` minus `UnusedClientLifetime`. So a client that registered a moment ago is kept until its first authorization, and one in use is kept while any of its rows is unexpired. Once its last refresh token expires, a client registered longer ago than `UnusedClientLifetime` goes in that same sweep: `/authorize` then answers that the `client_id` is not a registered client, and the MCP client must register again to reconnect. Every app instance runs its own sweep, so calls can overlap and must be safe beside one another, as plain `DELETE` statements are. A sweep that lands between `/authorize` reading a client and storing the request can leave a request naming a deleted client; a foreign key refuses that insert and the person starts again. In SQL it is one statement: a `DELETE ... WHERE expires_at <= @now` per table, then the clients' `NOT EXISTS` over what is left. A row at or past its `ExpiresAt` is refused anyway, so deleting it changes one answer only: a consumed refresh token replayed after it expired is refused as unknown rather than as reuse, so its family is not invalidated. It could not be redeemed either way.
@@ -1889,7 +1922,7 @@ It answers 403 with `WWW-Authenticate: Bearer error="insufficient_scope", scope=
 
 The authorization endpoint answers on the page (400, never redirected) while it cannot yet trust where a redirect would go, so it cannot send a browser anywhere: `invalid_request` for a parameter sent more than once, a missing `client_id`, or a redirect URI that is missing or not one the client registered, and `invalid_client` for a client that is unknown or whose metadata document cannot be used. After that, errors go back to the client's redirect URI with its `state` and `iss`: `unsupported_response_type` for anything but `code`; `invalid_request` for a missing or malformed challenge, any method but `S256`, or a `state`, `scope` or `resource` longer than 2,000 characters (then without the `state`); `invalid_target` for another server's resource, or one with a query or fragment.
 
-The token endpoint answers `invalid_client` (401, with a `Basic` challenge when the client tried Basic) for a client that does not authenticate by the method it registered, `unsupported_grant_type` for a grant type other than `authorization_code` and `refresh_token`, `invalid_target` for a `resource` that is not this server's or, for a code, not the authorization request's, and `invalid_grant` for a code or refresh token that is unknown, expired, revoked, already used, or issued to another client or redirect URI, or a verifier that does not match. A code is used up by its first presentation, whatever is wrong with it. A malformed request (not a form, a repeated parameter, a missing one, including `grant_type`) is `invalid_request`.
+The token endpoint answers `invalid_client` (401, with a `Basic` challenge when the client tried Basic) for a client that does not authenticate by the method it registered, `unsupported_grant_type` for a grant type other than `authorization_code` and `refresh_token`, `invalid_target` for a `resource` that is not this server's or, for a code, not the authorization request's, and `invalid_grant` for a code or refresh token that is unknown, expired, revoked, or issued to another client or redirect URI, for a code already used, for a refresh token whose replacement was used, or for a verifier that does not match. A code is used up by its first presentation, whatever is wrong with it. A malformed request (not a form, a repeated parameter, a missing one, including `grant_type`) is `invalid_request`.
 
 #### Audit
 
@@ -2197,12 +2230,42 @@ The progressive delay middleware helps protect your API from brute-force attacks
 3. **Enable progressive delay**: Protects against brute-force attacks by default
 4. **Set `TrustedProxyCount`**: If behind reverse proxies, so the middleware sees real client IPs
 5. **Access claims and roles via extension methods**: Use `GetUserId()`, `GetTenantId()`, `GetRoles()`, and `GetClaimValue()` for convenience
-6. **Implement atomic `MarkAsConsumedAsync`**: If using refresh tokens, ensure your store prevents concurrent redemption
+6. **Check your refresh token store**: If using refresh tokens, run `StoreContract` from EasyReasy.Auth.Testing over your real database (section 8)
 7. **Open only what connections need**: With the OAuth server, a client's token reaches only endpoints marked `[AllowOAuthClients]` or `.AllowOAuthClients()`; mark the API a connection should use, and never account settings, managing connections or anything a person should do themselves
 
 ---
 
 For more details, see XML comments in the code or explore the source. This library is designed to be easy to use and secure enough for most uses cases by default.
+
+## Migration from 5.23.0
+
+Version 5.24.0 keeps a refresh token usable until its replacement is used, so a client whose reply was lost refreshes again instead of being signed out. It applies to the body, cookie and OAuth refreshes alike. **Your refresh token store must change**: a new column, and one operation in place of another. An app without refresh tokens or the OAuth server needs to do nothing.
+
+### Changed: a replaced token is consumed when its replacement is used
+- **Presenting the same token twice is no longer theft** while neither of the tokens it gave has been used. Once one has, the old token and its other successors are refused with `TheftDetected` and the family is invalidated, as before. A thief and a client sharing a token are therefore found out only after one of them has used its new token, not when the second presents the shared one. See [When Reuse Is Detected](#when-reuse-is-detected) for the rule, its cost and how it differs from RFC 9700.
+- **`ConsumedAt` keeps its name** and now means that a later token has taken over, not that the token was presented. A successful refresh no longer sets it on the token presented, so a query or test that reads it as "used" must change.
+
+### New: `OAuthRefreshToken.FromStoredRefreshToken` and `ToStoredRefreshToken`
+- **Convert between a client's refresh token and a first-party one**, for an `IOAuthServerStore` that shares its code with an `IRefreshTokenStore`.
+
+### What to do
+1. **Add a nullable column for `ReplacesTokenHash`** to the table behind `IRefreshTokenStore`, and to the one behind `IOAuthServerStore`, with no foreign key. Leave it null on existing rows. Store it in `StoreAsync` and `StoreRefreshTokenAsync`, and return it from `GetByTokenHashAsync` and `GetRefreshTokenAsync`:
+   ```sql
+   ALTER TABLE refresh_tokens ADD COLUMN replaces_token_hash text NULL;
+   ```
+   `StoredRefreshToken.ReplacesTokenHash` and `OAuthRefreshToken.ReplacesTokenHash` are `required`, so every place that builds one fails to compile until it sets it.
+2. **Replace `MarkAsConsumedAsync` with `ConsumeSupersededAsync`** in an `IRefreshTokenStore`, and `ConsumeRefreshTokenAsync` with `ConsumeSupersededRefreshTokensAsync` in an `IOAuthServerStore`. Both return `Task`, not `Task<bool>`:
+   ```sql
+   UPDATE refresh_tokens SET consumed_at = @consumedAt
+   WHERE family_id = @familyId
+     AND consumed_at IS NULL
+     AND token_hash <> @presentedTokenHash
+     AND replaces_token_hash IS DISTINCT FROM @presentedTokenHash
+   ```
+   The last line must be null-safe, not `<>`: see [What the Store Must Do](#important-what-the-store-must-do).
+3. **Run the contract check** over your real database in an integration test: `StoreContract.CheckRefreshTokenStoreAsync` and `CheckOAuthServerStoreAsync`, new in EasyReasy.Auth.Testing 1.4.0.
+
+**Existing sessions survive the upgrade.** A row consumed before it stays consumed, and an unconsumed one refreshes as usual. The new rule holds in full once every server that shares the store runs 5.24.0. Until then, a refresh on an older server consumes the presented token at once, so a lost reply there still ends the session on the retry, and it leaves the token that one replaced, and that token's other successors, usable until a later refresh in the family on 5.24.0 consumes them.
 
 ## Migration from 5.22.0
 

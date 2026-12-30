@@ -59,7 +59,7 @@ namespace EasyReasy.Auth.Tests
             Assert.AreEqual("no-store", response.Headers.CacheControl?.ToString());
             string newToken = AssertFreshRefreshCookie(response);
             Assert.AreNotEqual(oldToken, newToken);
-            Assert.IsNotNull(host.Store.Tokens[SecureToken.Hash(oldToken)].ConsumedAt);
+            Assert.AreEqual(SecureToken.Hash(oldToken), host.Store.Tokens[SecureToken.Hash(newToken)].ReplacesTokenHash);
             await AssertBrowserBodyAsync(response);
         }
 
@@ -78,7 +78,7 @@ namespace EasyReasy.Auth.Tests
 
             Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
             Assert.AreEqual(0, RefreshTokenCookieTestApp.SetCookieHeaders(response).Length);
-            Assert.IsNull(host.Store.Tokens[SecureToken.Hash(token)].ConsumedAt);
+            Assert.IsFalse(host.Store.WasExchanged(token));
         }
 
         [TestMethod]
@@ -143,17 +143,16 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public async Task CookieRefresh_UsedTokenPresentedAgain_ClearsTheCookieAndRevokesTheFamily()
+        public async Task CookieRefresh_ReplacedTokenPresentedAfterItsReplacementWasUsed_ClearsTheCookieAndRevokesTheFamily()
         {
             await using RefreshTokenCookieTestApp host = await RefreshTokenCookieTestApp.StartAsync();
             string oldToken = await host.StartSessionAsync();
             string familyId = host.Store.Tokens[SecureToken.Hash(oldToken)].FamilyId;
             using HttpResponseMessage first = await host.PostAsync(Refresh, refreshTokenCookie: oldToken);
-            Assert.AreEqual(HttpStatusCode.OK, first.StatusCode);
-            string newToken = RefreshTokenCookieTestApp.RefreshTokenCookieValue(first)!;
+            using HttpResponseMessage second = await host.PostAsync(Refresh, refreshTokenCookie: RefreshTokenCookieTestApp.RefreshTokenCookieValue(first)!);
+            Assert.AreEqual(HttpStatusCode.OK, second.StatusCode);
+            string newToken = RefreshTokenCookieTestApp.RefreshTokenCookieValue(second)!;
 
-            // A second tab that refreshes with the token the first just used ends the session: rotation and reuse
-            // detection are unchanged, so tabs must serialize their refreshes.
             using HttpResponseMessage replay = await host.PostAsync(Refresh, refreshTokenCookie: oldToken);
             using HttpResponseMessage afterReplay = await host.PostAsync(Refresh, refreshTokenCookie: newToken);
 
@@ -329,7 +328,7 @@ namespace EasyReasy.Auth.Tests
 
             Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
             Assert.AreEqual(0, RefreshTokenCookieTestApp.SetCookieHeaders(response).Length);
-            Assert.IsNull(host.Store.Tokens[SecureToken.Hash(token)].ConsumedAt);
+            Assert.IsFalse(host.Store.WasExchanged(token));
         }
 
         [TestMethod]

@@ -36,7 +36,7 @@ namespace EasyReasy.Auth
         /// </param>
         /// <param name="claimsResolver">
         /// Optional consumer-supplied claims/roles resolver. When supplied, this service invokes the
-        /// resolver on every refresh — before the atomic consume — to either re-evaluate the claims
+        /// resolver on every refresh — before anything is written — to either re-evaluate the claims
         /// and roles that ride onto the new tokens (replacing what was originally stored at login
         /// time) or deny the refresh outright. See <see cref="IRefreshClaimsResolver"/>.
         /// </param>

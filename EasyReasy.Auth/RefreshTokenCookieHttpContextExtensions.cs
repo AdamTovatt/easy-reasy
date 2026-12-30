@@ -78,8 +78,8 @@ namespace EasyReasy.Auth
         /// <remarks>
         /// To refresh from the cookie itself, call <see cref="RefreshWithRefreshTokenCookieAsync"/> instead, which also
         /// reads the cookie and handles a refused refresh. Check <see cref="CanSetRefreshTokenCookie"/> before
-        /// refreshing: the refresh has already used up the old token, so a throw here loses the new one, and the
-        /// browser's old token then counts as reused and ends the session.
+        /// refreshing: a throw here comes after the refresh was made and loses the new token. The browser keeps the old
+        /// one, which still works.
         /// </remarks>
         /// <param name="context">The HTTP context of the response to set the cookie on.</param>
         /// <param name="result">A successful result of <see cref="IRefreshTokenService.RefreshAsync"/>.</param>
@@ -121,7 +121,7 @@ namespace EasyReasy.Auth
         /// too, and the request is marked with <see cref="HttpContextExtensions.MarkAuthenticationSucceeded"/>. Only a
         /// request that reaches <see cref="IRefreshTokenService.RefreshAsync"/> fires the
         /// <see cref="IAuthAuditLogger.OnRefreshAsync"/> hook: a refused request or one without the cookie fires none.
-        /// Tabs sharing the cookie must not refresh at the same time.
+        /// Tabs sharing the cookie should refresh one at a time.
         /// </remarks>
         /// <param name="context">The HTTP context of the refresh request.</param>
         /// <param name="jwtTokenService">The JWT token service used to create the new access token.</param>

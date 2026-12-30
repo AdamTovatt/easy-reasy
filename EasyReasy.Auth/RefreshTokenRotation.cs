@@ -73,6 +73,7 @@ namespace EasyReasy.Auth
                 Subject = subject,
                 AuthType = authType,
                 FamilyId = familyId,
+                ReplacesTokenHash = null,
                 CreatedAt = now,
                 ExpiresAt = now.Add(_refreshTokenLifetime),
                 SerializedClaims = serializedClaims,
@@ -144,12 +145,19 @@ namespace EasyReasy.Auth
         }
 
         /// <summary>
-        /// Rotates a refresh token: consumes it and issues the next pair, or refuses it. A token presented after it was
-        /// used invalidates its family.
+        /// Rotates a refresh token: issues the next pair in exchange for it, or refuses it.
         /// </summary>
+        /// <remarks>
+        /// The presented token stays usable until a token issued in exchange for it is itself presented, because only that
+        /// proves the reply arrived: a client whose reply was lost still holds the presented token and can use it again.
+        /// Presenting a token therefore consumes the one it replaced and that one's other successors, and a token
+        /// presented after it was consumed is reuse, which invalidates its family. How often and how late a token may be
+        /// presented before that is not limited: a limit would sign out a client that keeps losing its replies, and the
+        /// rows those retries leave expire like any others.
+        /// </remarks>
         /// <param name="refreshToken">The raw refresh token presented.</param>
         /// <param name="jwtTokenService">The issuer of the access token.</param>
-        /// <param name="claimsResolver">Re-derives the claims and roles before the token is consumed, or null to keep the
+        /// <param name="claimsResolver">Re-derives the claims and roles before anything is written, or null to keep the
         /// stored ones.</param>
         /// <param name="httpContext">The request, for the resolver.</param>
         /// <param name="cancellationToken">A token to cancel the operation.</param>
@@ -175,11 +183,10 @@ namespace EasyReasy.Auth
                 return RefreshResult.Failed(RefreshFailureReason.TokenInvalidated, storedToken.Subject, storedToken.FamilyId);
             }
 
-            // Token was already consumed — theft detected.
+            // A successor of this token, or of one of its siblings, was already used: two holders share the session.
             if (storedToken.ConsumedAt != null)
             {
-                await _store.InvalidateFamilyAsync(storedToken.FamilyId, cancellationToken);
-                return RefreshResult.Failed(RefreshFailureReason.TheftDetected, storedToken.Subject, storedToken.FamilyId);
+                return await RefuseReuseAsync(storedToken, cancellationToken);
             }
 
             if (storedToken.ExpiresAt <= now)
@@ -191,10 +198,8 @@ namespace EasyReasy.Auth
             IReadOnlyList<Claim> claims = RefreshTokenClaims.DeserializeClaims(storedToken.SerializedClaims);
             IReadOnlyList<string> roles = RefreshTokenClaims.DeserializeRoles(storedToken.SerializedRoles);
 
-            // Invoke the consumer-supplied resolver, if registered. This runs BEFORE the atomic
-            // consume so that a deny or a thrown resolver does not burn the stored refresh
-            // token — a transient failure would otherwise trip theft detection on the legitimate
-            // retry and invalidate the entire session family.
+            // Invoke the consumer-supplied resolver, if registered. This runs before the first write, so a
+            // denial or a thrown resolver leaves the family exactly as it was and the client can retry.
             if (claimsResolver != null)
             {
                 RefreshClaimsContext context = new RefreshClaimsContext(
@@ -216,13 +221,9 @@ namespace EasyReasy.Auth
                 roles = decision.Roles;
             }
 
-            // Atomically mark old token as consumed — if another request already consumed it, treat as theft.
-            bool consumed = await _store.MarkAsConsumedAsync(tokenHash, now, cancellationToken);
-            if (!consumed)
-            {
-                await _store.InvalidateFamilyAsync(storedToken.FamilyId, cancellationToken);
-                return RefreshResult.Failed(RefreshFailureReason.TheftDetected, storedToken.Subject, storedToken.FamilyId);
-            }
+            // Presenting this token proves its own reply arrived, so the token it replaced and that token's other
+            // successors are finished. This token is not: the reply to this request may still be lost.
+            await _store.ConsumeSupersededAsync(storedToken.FamilyId, tokenHash, now, cancellationToken);
 
             string newRawToken = SecureToken.Generate();
             string newTokenHash = SecureToken.Hash(newRawToken);
@@ -250,6 +251,7 @@ namespace EasyReasy.Auth
                 Subject = storedToken.Subject,
                 AuthType = storedToken.AuthType,
                 FamilyId = storedToken.FamilyId,
+                ReplacesTokenHash = tokenHash,
                 CreatedAt = now,
                 ExpiresAt = now.Add(_refreshTokenLifetime),
                 SerializedClaims = newSerializedClaims,
@@ -258,18 +260,34 @@ namespace EasyReasy.Auth
 
             await _store.StoreAsync(newStoredToken, cancellationToken);
 
-            // The consumed token is read again now the new one is stored. A family invalidation that came in after the
-            // consume above (a replay of this token, a logout, a revocation) marked the consumed token too: if it ran
-            // before the store, it shows here; if after, it caught the new token as well. Either way the new token does
-            // not outlive it.
-            StoredRefreshToken? consumedToken = await _store.GetByTokenHashAsync(tokenHash, cancellationToken);
-            if (consumedToken == null || consumedToken.IsInvalidated)
+            // The presented token is read again now the new one is stored. A family invalidation that came in since the
+            // first read (a logout, a revocation, another request finding reuse) marked the presented token too: if it
+            // ran before the store, it shows here; if after, it caught the new token as well. Either way the new token
+            // does not outlive it.
+            StoredRefreshToken? presentedToken = await _store.GetByTokenHashAsync(tokenHash, cancellationToken);
+            if (presentedToken == null || presentedToken.IsInvalidated)
             {
                 await _store.InvalidateFamilyAsync(storedToken.FamilyId, cancellationToken);
                 return RefreshResult.Failed(RefreshFailureReason.TokenInvalidated, storedToken.Subject, storedToken.FamilyId);
             }
 
+            // Another request used a successor of the presented token, or a sibling of it, meanwhile. That is reuse: a
+            // competing holder cannot be told apart from a request the client gave up on.
+            if (presentedToken.ConsumedAt != null)
+            {
+                return await RefuseReuseAsync(presentedToken, cancellationToken);
+            }
+
             return RefreshResult.Succeeded(authResponse, newRawToken, newStoredToken.ExpiresAt, storedToken.Subject, storedToken.FamilyId);
+        }
+
+        /// <summary>
+        /// Refuses a consumed token as reuse, invalidating its family.
+        /// </summary>
+        private async Task<RefreshResult> RefuseReuseAsync(StoredRefreshToken consumedToken, CancellationToken cancellationToken)
+        {
+            await _store.InvalidateFamilyAsync(consumedToken.FamilyId, cancellationToken);
+            return RefreshResult.Failed(RefreshFailureReason.TheftDetected, consumedToken.Subject, consumedToken.FamilyId);
         }
 
         /// <summary>

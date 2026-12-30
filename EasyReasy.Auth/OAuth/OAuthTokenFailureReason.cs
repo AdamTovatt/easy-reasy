@@ -81,7 +81,8 @@ namespace EasyReasy.Auth
         RefreshTokenInvalidated,
 
         /// <summary>
-        /// The refresh token was presented again after it was used, so its whole family was invalidated.
+        /// The refresh token was presented after a token issued in exchange for it, or for the same token as it, was
+        /// used, so its whole family was invalidated.
         /// </summary>
         RefreshTokenReused,
 

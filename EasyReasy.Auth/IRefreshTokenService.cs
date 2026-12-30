@@ -78,12 +78,13 @@ namespace EasyReasy.Auth
 
         /// <summary>
         /// Validates a refresh token and issues a new access token and refresh token pair.
-        /// Implements token rotation with theft detection — if a consumed token is reused,
-        /// the entire token family is invalidated.
+        /// Implements token rotation with theft detection: the presented token stays usable until a token
+        /// issued in exchange for it is itself presented, which proves the reply arrived, and presenting it
+        /// after that invalidates the entire token family.
         /// </summary>
         /// <remarks>
         /// When an <see cref="IRefreshClaimsResolver"/> is registered, the implementation
-        /// invokes it before the atomic consume to either re-evaluate the claims and roles
+        /// invokes it before anything is written to either re-evaluate the claims and roles
         /// that ride onto the new tokens (replacing what was stored at login time) or deny
         /// the refresh outright with <see cref="RefreshFailureReason.DeniedByResolver"/>. An implementation of its own
         /// returns a denial as <see cref="RefreshResult.Denied"/> with the decision's

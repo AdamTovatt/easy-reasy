@@ -185,18 +185,20 @@ namespace EasyReasy.Auth.Testing
         }
 
         /// <inheritdoc />
-        public Task<bool> ConsumeRefreshTokenAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default)
+        public Task ConsumeSupersededRefreshTokensAsync(string familyId, string presentedTokenHash, DateTime consumedAt, CancellationToken cancellationToken = default)
         {
             lock (_lock)
             {
-                if (!_refreshTokens.TryGetValue(tokenHash, out OAuthRefreshToken? token) || token.ConsumedAt != null)
+                foreach (OAuthRefreshToken token in _refreshTokens.Values.Where(token => token.FamilyId == familyId
+                    && token.ConsumedAt == null
+                    && token.TokenHash != presentedTokenHash
+                    && token.ReplacesTokenHash != presentedTokenHash))
                 {
-                    return Task.FromResult(false);
+                    token.ConsumedAt = consumedAt;
                 }
-
-                token.ConsumedAt = consumedAt;
-                return Task.FromResult(true);
             }
+
+            return Task.CompletedTask;
         }
 
         /// <inheritdoc />
@@ -328,6 +330,7 @@ namespace EasyReasy.Auth.Testing
             {
                 TokenHash = token.TokenHash,
                 FamilyId = token.FamilyId,
+                ReplacesTokenHash = token.ReplacesTokenHash,
                 GrantId = token.GrantId,
                 ClientId = token.ClientId,
                 Subject = token.Subject,

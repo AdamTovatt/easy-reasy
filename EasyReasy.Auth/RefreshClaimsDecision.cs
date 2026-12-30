@@ -13,8 +13,8 @@ namespace EasyReasy.Auth
         /// Whether the resolver denied the refresh outright. When <c>true</c>,
         /// <see cref="Claims"/> and <see cref="Roles"/> are empty and
         /// <see cref="RefreshTokenService"/> returns
-        /// <see cref="RefreshFailureReason.DeniedByResolver"/> without consuming the stored
-        /// refresh token.
+        /// <see cref="RefreshFailureReason.DeniedByResolver"/> without writing anything to the
+        /// store.
         /// </summary>
         public bool IsDenied { get; }
 
@@ -59,7 +59,7 @@ namespace EasyReasy.Auth
         }
 
         /// <summary>
-        /// Creates a decision that denies the refresh. The stored refresh token is not consumed,
+        /// Creates a decision that denies the refresh. Nothing is written to the store,
         /// so a subsequent legitimate refresh attempt is not affected. The refresh endpoints answer it
         /// with a bare <c>401 Unauthorized</c>, as they answer an expired or reused token.
         /// </summary>
@@ -70,8 +70,8 @@ namespace EasyReasy.Auth
         }
 
         /// <summary>
-        /// Creates a decision that denies the refresh and says why, so the client can tell the user. The stored
-        /// refresh token is not consumed, as for <see cref="Deny()"/>. The refresh endpoints answer it through
+        /// Creates a decision that denies the refresh and says why, so the client can tell the user. The presented
+        /// refresh token stays usable, as for <see cref="Deny()"/>. The refresh endpoints answer it through
         /// <see cref="RefreshResult.ToRefusalHttpResult"/>, and it counts toward the brute-force delay as any refused
         /// refresh does. The OAuth server's token endpoint answers it as any refused refresh, since RFC 6749 fixes the
         /// format of its errors, and passes the reason to its audit record as

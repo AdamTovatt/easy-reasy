@@ -2,7 +2,8 @@ namespace EasyReasy.Auth.Tests
 {
     /// <summary>
     /// A redemption or refresh that another request lands in the middle of, just before its refresh token is stored: a
-    /// second presentation of the code or refresh token, or a revocation. Nothing the first request issues may outlive it.
+    /// second presentation of the code, another successor of the refresh token this one replaced, or a revocation.
+    /// Nothing the first request issues may outlive it.
     /// </summary>
     [TestClass]
     public class OAuthRedemptionRaceTests
@@ -44,22 +45,25 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        public async Task Refresh_PresentedAgainDuringTheFirstRefresh_RefusesBothAndLeavesNoLiveToken()
+        public async Task Refresh_OtherSuccessorPresentedDuringTheRefresh_RefusesBothAndLeavesNoLiveToken()
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
             HostedOAuthServer.ConnectedClient connected = await server.ConnectPublicClientAsync();
-            OAuthTestFlowException? second = null;
+            OAuthTestTokens one = await server.OAuth.RefreshAsync(connected.Client, connected.Tokens.RefreshToken);
+            OAuthTestTokens other = await server.OAuth.RefreshAsync(connected.Client, connected.Tokens.RefreshToken);
+            int auditedBefore = server.AuditLogger.Tokens.Count;
+            OAuthTestFlowException? otherRefused = null;
             server.Interceptor.BeforeNextRefreshTokenStore(async () =>
-                second = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(() => server.OAuth.RefreshAsync(connected.Client, connected.Tokens.RefreshToken)));
+                otherRefused = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(() => server.OAuth.RefreshAsync(connected.Client, other.RefreshToken)));
 
-            OAuthTestFlowException first = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(() => server.OAuth.RefreshAsync(connected.Client, connected.Tokens.RefreshToken));
+            OAuthTestFlowException oneRefused = await Assert.ThrowsExceptionAsync<OAuthTestFlowException>(() => server.OAuth.RefreshAsync(connected.Client, one.RefreshToken));
 
-            Assert.AreEqual("invalid_grant", second?.Error);
-            Assert.AreEqual("invalid_grant", first.Error);
+            Assert.AreEqual("invalid_grant", otherRefused?.Error);
+            Assert.AreEqual("invalid_grant", oneRefused.Error);
             CollectionAssert.AreEqual(
                 new OAuthTokenFailureReason?[] { OAuthTokenFailureReason.RefreshTokenReused, OAuthTokenFailureReason.RefreshTokenInvalidated },
-                server.AuditLogger.Tokens.Skip(1).Select(result => result.FailureReason).ToArray());
-            Assert.AreEqual(2, server.Store.RefreshTokens.Count);
+                server.AuditLogger.Tokens.Skip(auditedBefore).Select(result => result.FailureReason).ToArray());
+            Assert.AreEqual(4, server.Store.RefreshTokens.Count);
             Assert.IsTrue(server.Store.RefreshTokens.All(token => token.IsInvalidated));
         }
 

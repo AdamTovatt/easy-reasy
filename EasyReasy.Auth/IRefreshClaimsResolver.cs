@@ -2,15 +2,14 @@ namespace EasyReasy.Auth
 {
     /// <summary>
     /// Optional consumer-supplied hook invoked by <see cref="RefreshTokenService"/> on every
-    /// refresh, after the stored token has been validated but before the atomic consume.
+    /// refresh, after the stored token has been validated but before anything is written.
     /// </summary>
     /// <remarks>
     /// When registered in DI, the resolver's decision either allows the refresh to proceed —
     /// with the resolver's claims and roles in place of the stored ones on both the new access
-    /// token and the newly persisted refresh token — or denies it without burning the stored
-    /// refresh token. Resolver-before-consume ordering ensures that a transient resolver
-    /// failure (deny or throw) cannot cause the legitimate next attempt to trip theft
-    /// detection and revoke the user's entire session family.
+    /// token and the newly persisted refresh token — or denies it. Because the resolver runs
+    /// before the first write, a denial or a throw leaves the token family exactly as it was,
+    /// and the client can retry with the same refresh token.
     ///
     /// When no resolver is registered, refresh behaviour is identical to having no hook at
     /// all: the stored claims and roles are replayed verbatim onto the new tokens.
@@ -19,20 +18,19 @@ namespace EasyReasy.Auth
     /// of <c>null</c>, which occurs when <see cref="IRefreshTokenService.RefreshAsync"/> is
     /// invoked from a non-HTTP caller such as a background job.
     ///
-    /// Implementations should be fast. The resolver runs inside the read-then-consume window
-    /// of the refresh path, so a slow resolver (for example one that issues a per-refresh
-    /// network call or database round-trip) widens the window in which two near-simultaneous
-    /// legitimate refreshes from the same client can race, with the loser tripping theft
-    /// detection and invalidating the entire token family. Cache hot lookups; avoid expensive
-    /// work on the refresh path.
+    /// Implementations should be fast. A client that gives up on a slow refresh and retries
+    /// leaves the first request running, and if the retry's new token is used before that
+    /// request finishes, the library cannot tell it from a competing holder: it reports
+    /// <see cref="RefreshFailureReason.TheftDetected"/> and invalidates the family. Cache hot
+    /// lookups; avoid expensive work on the refresh path.
     ///
     /// Resolvers should also avoid side effects on the hot path. The decision returned by the
-    /// resolver is not the final outcome of the refresh: the subsequent atomic consume can
-    /// still fail and return <see cref="RefreshFailureReason.TheftDetected"/>, in which case
-    /// the family is invalidated but anything the resolver already wrote (audit rows, counter
-    /// increments, outbound webhooks) is not rolled back. Any side effect a resolver must
-    /// perform should therefore be idempotent so repeated refresh attempts after a theft
-    /// rejection do not double-emit.
+    /// resolver is not the final outcome of the refresh, which can still fail with
+    /// <see cref="RefreshFailureReason.TheftDetected"/> or
+    /// <see cref="RefreshFailureReason.TokenInvalidated"/>, and a client whose reply was lost
+    /// refreshes with the same token again. Anything the resolver already wrote (audit rows,
+    /// counter increments, outbound webhooks) is not rolled back, so any side effect it must
+    /// perform should be idempotent.
     /// </remarks>
     public interface IRefreshClaimsResolver
     {
@@ -44,7 +42,7 @@ namespace EasyReasy.Auth
         /// <returns>
         /// A <see cref="RefreshClaimsDecision"/> describing the resolver's verdict. Exceptions
         /// thrown from this method propagate out of <see cref="IRefreshTokenService.RefreshAsync"/>
-        /// without consuming the stored refresh token, so the client can retry once the
+        /// with nothing written to the store, so the client can retry once the
         /// underlying issue is resolved. Before the exception propagates, a synthetic
         /// <see cref="RefreshFailureReason.ResolverError"/> result is emitted to
         /// <see cref="IAuthAuditLogger.OnRefreshAsync"/> so the audit trail remains the

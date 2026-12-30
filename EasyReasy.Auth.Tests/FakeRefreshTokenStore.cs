@@ -1,7 +1,8 @@
 namespace EasyReasy.Auth.Tests
 {
     /// <summary>
-    /// In-memory implementation of <see cref="IRefreshTokenStore"/> for testing purposes.
+    /// In-memory implementation of <see cref="IRefreshTokenStore"/> for testing purposes. A lookup returns a copy, as a
+    /// database does, so a caller that must read a token again cannot see a change through the row it already holds.
     /// </summary>
     public class FakeRefreshTokenStore : IRefreshTokenStore
     {
@@ -16,23 +17,22 @@ namespace EasyReasy.Auth.Tests
 
         public Task<StoredRefreshToken?> GetByTokenHashAsync(string tokenHash, CancellationToken cancellationToken = default)
         {
-            _tokens.TryGetValue(tokenHash, out StoredRefreshToken? token);
-            return Task.FromResult(token);
+            return Task.FromResult(_tokens.TryGetValue(tokenHash, out StoredRefreshToken? token) ? Copy(token) : null);
         }
 
-        public Task<bool> MarkAsConsumedAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default)
+        public Task ConsumeSupersededAsync(string familyId, string presentedTokenHash, DateTime consumedAt, CancellationToken cancellationToken = default)
         {
-            if (_tokens.TryGetValue(tokenHash, out StoredRefreshToken? token))
+            foreach (StoredRefreshToken token in _tokens.Values)
             {
-                if (token.ConsumedAt != null)
+                if (token.FamilyId == familyId
+                    && token.ConsumedAt == null
+                    && token.TokenHash != presentedTokenHash
+                    && token.ReplacesTokenHash != presentedTokenHash)
                 {
-                    return Task.FromResult(false);
+                    token.ConsumedAt = consumedAt;
                 }
-
-                token.ConsumedAt = consumedAt;
-                return Task.FromResult(true);
             }
-            return Task.FromResult(false);
+            return Task.CompletedTask;
         }
 
         public Task InvalidateFamilyAsync(string familyId, CancellationToken cancellationToken = default)
@@ -72,5 +72,44 @@ namespace EasyReasy.Auth.Tests
         /// assert exactly which families were retired and how many times.
         /// </summary>
         public IReadOnlyList<string> InvalidatedFamilyIds => _invalidatedFamilyIds;
+
+        /// <summary>
+        /// Whether a token was issued in exchange for <paramref name="rawToken"/>. A refresh leaves the presented token
+        /// itself unconsumed, so its <see cref="StoredRefreshToken.ConsumedAt"/> does not tell.
+        /// </summary>
+        public bool WasExchanged(string rawToken)
+        {
+            string tokenHash = SecureToken.Hash(rawToken);
+            return _tokens.Values.Any(token => token.ReplacesTokenHash == tokenHash);
+        }
+
+        /// <summary>
+        /// Deletes every token whose expiry is at or before <paramref name="now"/>, as an application's sweep does.
+        /// </summary>
+        public void DeleteExpired(DateTime now)
+        {
+            foreach (string tokenHash in _tokens.Values.Where(token => token.ExpiresAt <= now).Select(token => token.TokenHash).ToList())
+            {
+                _tokens.Remove(tokenHash);
+            }
+        }
+
+        private static StoredRefreshToken Copy(StoredRefreshToken token)
+        {
+            return new StoredRefreshToken
+            {
+                TokenHash = token.TokenHash,
+                Subject = token.Subject,
+                AuthType = token.AuthType,
+                FamilyId = token.FamilyId,
+                ReplacesTokenHash = token.ReplacesTokenHash,
+                CreatedAt = token.CreatedAt,
+                ExpiresAt = token.ExpiresAt,
+                ConsumedAt = token.ConsumedAt,
+                IsInvalidated = token.IsInvalidated,
+                SerializedClaims = token.SerializedClaims,
+                SerializedRoles = token.SerializedRoles,
+            };
+        }
     }
 }
