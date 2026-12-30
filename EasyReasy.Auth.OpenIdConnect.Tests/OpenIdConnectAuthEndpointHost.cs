@@ -76,6 +76,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             builder.Services.AddEasyReasyOpenIdConnectAuth(OpenIdConnectAuthHarness.CreateOptions());
             OpenIdConnectAuthHarness.ConfigureNetwork(builder.Services, network);
             builder.Services.AddSingleton<IOpenIdConnectProviderResolver>(resolver);
+            builder.Services.AddSingleton<ICompletedFlowStore, InMemoryCompletedFlowStore>();
             builder.Services.AddSingleton<IOpenIdConnectAuthHandler>(handler);
 
             if (auditLogger != null)

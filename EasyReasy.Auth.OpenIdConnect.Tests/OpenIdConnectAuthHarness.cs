@@ -26,6 +26,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             FakeTimeProvider clock,
             FakeNetwork network,
             FakeProviderResolver resolver,
+            InMemoryCompletedFlowStore completedFlows,
             FakeOpenIdConnectIssuer primary,
             FakeOpenIdConnectIssuer other,
             FakeOpenIdConnectIssuer tenants)
@@ -34,6 +35,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             Clock = clock;
             Network = network;
             Resolver = resolver;
+            CompletedFlows = completedFlows;
             Primary = primary;
             Other = other;
             Tenants = tenants;
@@ -44,6 +46,8 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         public FakeNetwork Network { get; }
 
         public FakeProviderResolver Resolver { get; }
+
+        public InMemoryCompletedFlowStore CompletedFlows { get; }
 
         public IOpenIdConnectAuthService Service => _driver.Service;
 
@@ -61,12 +65,13 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
 
         public static string SigningRedirectUri(string providerKey) => $"https://app.example/sign/{providerKey}/callback";
 
-        public static OpenIdConnectAuthOptions CreateOptions(byte[]? stateKey = null, TimeSpan? stateLifetime = null)
+        public static OpenIdConnectAuthOptions CreateOptions(byte[]? stateKey = null, TimeSpan? stateLifetime = null, TimeSpan? forcedAuthenticationAllowance = null)
         {
             return new OpenIdConnectAuthOptions
             {
                 StateKey = stateKey ?? StateKey,
                 StateLifetime = stateLifetime ?? TimeSpan.FromMinutes(10),
+                ForcedAuthenticationAllowance = forcedAuthenticationAllowance ?? ExternalSignInFreshness.DefaultForcedAuthenticationAllowance,
             };
         }
 
@@ -75,11 +80,13 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             FakeTimeProvider clock = new FakeTimeProvider(StartTime);
             FakeNetwork network = new FakeNetwork();
             FakeProviderResolver resolver = new FakeProviderResolver();
+            InMemoryCompletedFlowStore completedFlows = new InMemoryCompletedFlowStore();
 
             ServiceCollection services = new ServiceCollection();
             services.AddSingleton<TimeProvider>(clock);
             services.AddEasyReasyOpenIdConnectAuth(options ?? CreateOptions());
             services.AddSingleton<IOpenIdConnectProviderResolver>(resolver);
+            services.AddSingleton<ICompletedFlowStore>(completedFlows);
             ConfigureNetwork(services, network);
 
             FakeOpenIdConnectIssuer primary = new FakeOpenIdConnectIssuer(clock, "primary.fake.test");
@@ -93,7 +100,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             resolver.Providers[OtherKey] = CreateProvider(other, OtherKey);
             resolver.Providers[TenantsKey] = CreateProvider(tenants, TenantsKey);
 
-            return new OpenIdConnectAuthHarness(services.BuildServiceProvider(), clock, network, resolver, primary, other, tenants);
+            return new OpenIdConnectAuthHarness(services.BuildServiceProvider(), clock, network, resolver, completedFlows, primary, other, tenants);
         }
 
         /// <summary>

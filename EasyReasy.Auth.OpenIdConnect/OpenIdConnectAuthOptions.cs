@@ -1,8 +1,8 @@
 namespace EasyReasy.Auth.OpenIdConnect
 {
     /// <summary>
-    /// Configuration of the flow itself: the key that protects the OAuth <c>state</c> and how long a begun flow stays
-    /// completable. The providers are not configured here: the application's <see cref="IOpenIdConnectProviderResolver"/>
+    /// Configuration of the flow itself: the key that protects the OAuth <c>state</c>, how long a begun flow stays
+    /// completable, and how exactly a forced authentication is timed. The providers are not configured here: the application's <see cref="IOpenIdConnectProviderResolver"/>
     /// supplies them per request.
     /// </summary>
     public class OpenIdConnectAuthOptions
@@ -21,6 +21,15 @@ namespace EasyReasy.Auth.OpenIdConnect
         public TimeSpan StateLifetime { get; init; } = TimeSpan.FromMinutes(10);
 
         /// <summary>
+        /// How long before Begin ran a forced authentication's <c>auth_time</c> may be, for the difference between the
+        /// provider's clock and this server's. Defaults to
+        /// <see cref="ExternalSignInFreshness.DefaultForcedAuthenticationAllowance"/>, five seconds; from zero to
+        /// <see cref="ExternalSignInClockSkew.Allowance"/>. See
+        /// <see cref="ExternalSignInFreshness.ForcedAuthenticationAllowance"/> for what a larger one costs.
+        /// </summary>
+        public TimeSpan ForcedAuthenticationAllowance { get; init; } = ExternalSignInFreshness.DefaultForcedAuthenticationAllowance;
+
+        /// <summary>
         /// Every problem with these options, for a registration to report in one exception with its own.
         /// </summary>
         /// <returns>One message per problem; empty when the options are valid.</returns>
@@ -36,6 +45,11 @@ namespace EasyReasy.Auth.OpenIdConnect
             if (StateLifetime <= TimeSpan.Zero)
             {
                 problems.Add($"{nameof(StateLifetime)} must be positive; got {StateLifetime}.");
+            }
+
+            if (ExternalSignInFreshness.FindForcedAuthenticationAllowanceProblem(ForcedAuthenticationAllowance, nameof(ForcedAuthenticationAllowance)) is string allowanceProblem)
+            {
+                problems.Add(allowanceProblem);
             }
 
             return problems;

@@ -4,8 +4,9 @@ namespace EasyReasy.Auth
     /// The rule for when a browser-redirect sign-in's authentication happened, as its flow was begun with: how old it may
     /// be, and whether credentials must have been entered after the flow began. Completion checks the time the provider
     /// signed (an OpenID Connect <c>auth_time</c>, a SAML <c>AuthnInstant</c>) first with <see cref="IsAheadOfClock"/>,
-    /// whatever the flow's rule, then with <see cref="Check"/>: the one home of both checks for every sign-in package,
-    /// with <see cref="ExternalSignInClockSkew.Allowance"/>.
+    /// whatever the flow's rule, then with <see cref="Check"/>: the one home of both checks for every sign-in package. A
+    /// time ahead of the clock has <see cref="ExternalSignInClockSkew.Allowance"/>, and a forced authentication its own,
+    /// much smaller <see cref="ForcedAuthenticationAllowance"/>.
     /// </summary>
     /// <remarks>
     /// A request to re-authenticate (<c>prompt=login</c>, <c>ForceAuthn</c>) travels in the browser's address bar, where it
@@ -16,20 +17,53 @@ namespace EasyReasy.Auth
     public sealed class ExternalSignInFreshness
     {
         /// <summary>
+        /// The <see cref="ForcedAuthenticationAllowance"/> of a rule that sets none, and the default of every sign-in
+        /// package's option for it: five seconds.
+        /// </summary>
+        public static readonly TimeSpan DefaultForcedAuthenticationAllowance = TimeSpan.FromSeconds(5);
+
+        /// <summary>
         /// When the flow began, from its sealed state.
         /// </summary>
         public required DateTimeOffset BeganAt { get; init; }
 
         /// <summary>
         /// Whether the flow forces authentication: the authentication must be no earlier than <see cref="BeganAt"/>, less
-        /// <see cref="ExternalSignInClockSkew.Allowance"/>.
+        /// <see cref="ForcedAuthenticationAllowance"/>.
         /// </summary>
         public required bool ForcesAuthentication { get; init; }
+
+        /// <summary>
+        /// How long before <see cref="BeganAt"/> a forced authentication may have happened, for the difference between the
+        /// provider's clock and this server's. Defaults to <see cref="DefaultForcedAuthenticationAllowance"/>.
+        /// </summary>
+        /// <remarks>
+        /// Someone at an unlocked browser can remove the request to re-authenticate, and passes without entering
+        /// credentials if the account signed in to the provider within this time before the flow began. So it is far
+        /// smaller than <see cref="ExternalSignInClockSkew.Allowance"/>, and every second added widens that opening; a
+        /// smaller one refuses genuine sign-ins at a provider whose clock runs further behind.
+        /// </remarks>
+        public TimeSpan ForcedAuthenticationAllowance { get; init; } = DefaultForcedAuthenticationAllowance;
 
         /// <summary>
         /// How old the authentication may be at completion, or null for no limit.
         /// </summary>
         public required TimeSpan? MaxAge { get; init; }
+
+        /// <summary>
+        /// The one rule for a configured <see cref="ForcedAuthenticationAllowance"/>, for a sign-in package's options to
+        /// report with their other problems: not negative, and no more than <see cref="ExternalSignInClockSkew.Allowance"/>,
+        /// beyond which the provider's tokens are refused for their own times anyway.
+        /// </summary>
+        /// <param name="allowance">The configured allowance.</param>
+        /// <param name="optionName">The option's name, which the message starts with.</param>
+        /// <returns>What is wrong with it, or null when it may be used.</returns>
+        public static string? FindForcedAuthenticationAllowanceProblem(TimeSpan allowance, string optionName)
+        {
+            return allowance < TimeSpan.Zero || allowance > ExternalSignInClockSkew.Allowance
+                ? $"{optionName} must be between zero and {ExternalSignInClockSkew.Allowance}; got {allowance}."
+                : null;
+        }
 
         /// <summary>
         /// Whether the authentication time the provider stated is ahead of the clock by more than
@@ -95,7 +129,7 @@ namespace EasyReasy.Auth
                     return ExternalSignInFreshnessFailure.MissingForForcedAuthentication;
                 }
 
-                if (authenticatedForForce < BeganAt - ExternalSignInClockSkew.Allowance)
+                if (authenticatedForForce < BeganAt - ForcedAuthenticationAllowance)
                 {
                     return ExternalSignInFreshnessFailure.BeforeBegin;
                 }

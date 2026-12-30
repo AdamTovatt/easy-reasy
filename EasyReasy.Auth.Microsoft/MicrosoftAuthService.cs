@@ -9,11 +9,16 @@ namespace EasyReasy.Auth.Microsoft
     /// as a provider per tenant segment, and the Entra rules on top: work and school accounts only, the flow's tenant,
     /// the allowed tenants, an authentication context through <c>acrs</c>, and the <c>tid</c> plus <c>oid</c> identity.
     /// </summary>
+    /// <remarks>
+    /// Scoped, so the application's store may be scoped; the flow and the resolver it wraps are built once, at
+    /// registration.
+    /// </remarks>
     internal sealed class MicrosoftAuthService : IMicrosoftAuthService
     {
         private readonly OpenIdConnectCodeFlow _flow;
         private readonly MicrosoftProviderResolver _resolver;
         private readonly IReadOnlySet<Guid> _allowedTenantIds;
+        private readonly ICompletedFlowStore _completedFlows;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="MicrosoftAuthService"/> class.
@@ -22,11 +27,13 @@ namespace EasyReasy.Auth.Microsoft
         /// <param name="resolver">The app registration as a provider per tenant segment.</param>
         /// <param name="allowedTenantIds">The tenants whose accounts are accepted, or empty for any work or school
         /// tenant.</param>
-        public MicrosoftAuthService(OpenIdConnectCodeFlow flow, MicrosoftProviderResolver resolver, IReadOnlySet<Guid> allowedTenantIds)
+        /// <param name="completedFlows">The application's store of completed flows.</param>
+        public MicrosoftAuthService(OpenIdConnectCodeFlow flow, MicrosoftProviderResolver resolver, IReadOnlySet<Guid> allowedTenantIds, ICompletedFlowStore completedFlows)
         {
             _flow = flow;
             _resolver = resolver;
             _allowedTenantIds = allowedTenantIds;
+            _completedFlows = completedFlows;
         }
 
         /// <inheritdoc />
@@ -60,37 +67,61 @@ namespace EasyReasy.Auth.Microsoft
             ArgumentNullException.ThrowIfNull(expectedCallerBinding);
             ArgumentNullException.ThrowIfNull(httpContext);
 
-            OpenIdConnectCodeFlowResult result = await _flow.CompleteAsync(response, expectedCallerBinding, _resolver, httpContext, cancellationToken);
-            if (result.UserInfo == null)
+            // The flow runs the rules once the token has validated, so this is null only when it did not.
+            MicrosoftUserInfo? userInfo = null;
+            OpenIdConnectCodeFlowResult<MicrosoftAuthCompletionResult> result = await _flow.CompleteAsync(
+                response,
+                expectedCallerBinding,
+                _resolver,
+                token =>
+                {
+                    userInfo = ReadIdentity(token);
+                    return CheckAccount(userInfo, MicrosoftAuthority.GetRequiredTenantId(token.ProviderKey));
+                },
+                _completedFlows,
+                httpContext,
+                cancellationToken);
+            if (result.ProviderRefusal != null)
             {
-                // The flow sets the identity whenever the token validated, so a result without one is a failure.
-                return MicrosoftAuthCompletionResult.Failed(
-                    result.FailureReason ?? throw new UnreachableException("A result without an identity has a reason."));
+                return result.ProviderRefusal;
             }
 
-            MicrosoftUserInfo? userInfo = ReadIdentity(result.UserInfo);
+            if (result.Success && userInfo != null)
+            {
+                return MicrosoftAuthCompletionResult.Succeeded(userInfo, result.IdToken, result.IdTokenSigningKey, result.BeganAt.Value);
+            }
+
+            OpenIdConnectAuthFailureReason reason = result.FailureReason
+                ?? throw new UnreachableException("A result that is neither a success nor this package's refusal has the flow's reason.");
+            // Expiry while completing is a failure of the flow, reported without the account that was read.
+            if (userInfo == null || result.UserInfo == null)
+            {
+                return MicrosoftAuthCompletionResult.Failed(reason);
+            }
+
+            // A refusal of the authentication context is the context's own Entra reason; every other rule's refusal passes
+            // through as the flow gave it.
+            return MicrosoftAuthenticationContextRule.IsRefusalOfTheContext(reason)
+                ? MicrosoftAuthCompletionResult.Refused(MicrosoftAuthFailureReason.MissingAuthenticationContext, userInfo)
+                : MicrosoftAuthCompletionResult.Refused(reason, userInfo);
+        }
+
+        /// <summary>
+        /// This package's rules in the shared flow: an account whose <c>tid</c> and <c>oid</c> can be read, then the tenant
+        /// rules. The flow runs them before its own, so a refused account is reported for its tenant first, and before it
+        /// claims the flow, so a refused account leaves the flow to be completed with another.
+        /// </summary>
+        /// <returns>The refusal, or null to accept the account.</returns>
+        private MicrosoftAuthCompletionResult? CheckAccount(MicrosoftUserInfo? userInfo, Guid? requiredTenantId)
+        {
             if (userInfo == null)
             {
                 return MicrosoftAuthCompletionResult.Failed(OpenIdConnectAuthFailureReason.InvalidToken);
             }
 
-            // The tenant rules first, so a refused account is reported for its tenant before the flow's other rules.
-            MicrosoftAuthFailureReason? tenantRefusal = CheckTenantRules(userInfo, MicrosoftAuthority.GetRequiredTenantId(result.UserInfo.ProviderKey));
-            if (tenantRefusal is MicrosoftAuthFailureReason tenantReason)
-            {
-                return MicrosoftAuthCompletionResult.Refused(tenantReason, userInfo);
-            }
-
-            if (!result.Success)
-            {
-                // A refusal of the authentication context is the context's own Entra reason; every other rule's
-                // refusal passes through as the flow gave it.
-                return MicrosoftAuthenticationContextRule.IsRefusalOfTheContext(result.FailureReason.Value)
-                    ? MicrosoftAuthCompletionResult.Refused(MicrosoftAuthFailureReason.MissingAuthenticationContext, userInfo)
-                    : MicrosoftAuthCompletionResult.Refused(result.FailureReason.Value, userInfo);
-            }
-
-            return MicrosoftAuthCompletionResult.Succeeded(userInfo, result.IdToken, result.IdTokenSigningKey, result.BeganAt.Value);
+            return CheckTenantRules(userInfo, requiredTenantId) is MicrosoftAuthFailureReason reason
+                ? MicrosoftAuthCompletionResult.Refused(reason, userInfo)
+                : null;
         }
 
         /// <summary>

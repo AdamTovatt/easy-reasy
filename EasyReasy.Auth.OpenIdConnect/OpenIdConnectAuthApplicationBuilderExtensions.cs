@@ -40,7 +40,8 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <returns>The endpoints, one builder each, to add a rate limiting policy or other metadata to one of them.</returns>
         /// <exception cref="InvalidOperationException">
         /// Thrown at startup if <see cref="IOpenIdConnectAuthService"/> (registered by <c>AddEasyReasyOpenIdConnectAuth</c>),
-        /// the consumer-supplied <see cref="IOpenIdConnectProviderResolver"/> or <see cref="IOpenIdConnectAuthHandler"/>, or
+        /// the consumer-supplied <see cref="IOpenIdConnectProviderResolver"/>, <see cref="ICompletedFlowStore"/> or
+        /// <see cref="IOpenIdConnectAuthHandler"/>, or
         /// <see cref="IJwtTokenService"/> (registered by <c>AddEasyReasyAuth</c>) is missing from the DI container, so a
         /// misconfiguration fails fast instead of as a per-request 500.
         /// </exception>
@@ -51,6 +52,7 @@ namespace EasyReasy.Auth.OpenIdConnect
                 nameof(AddOpenIdConnectAuthEndpoints),
                 ExternalSignInDependency.RegisteredBy(typeof(IOpenIdConnectAuthService), nameof(OpenIdConnectAuthServiceCollectionExtensions.AddEasyReasyOpenIdConnectAuth)),
                 ExternalSignInDependency.ImplementedByApplication(typeof(IOpenIdConnectProviderResolver), "resolver", "MyProviderResolver"),
+                ExternalSignInDependency.ImplementedByApplication(typeof(ICompletedFlowStore), "completed flow store", "MyCompletedFlowStore"),
                 ExternalSignInDependency.ImplementedByApplication(typeof(IOpenIdConnectAuthHandler), "handler", "MyOpenIdConnectAuthHandler"));
 
             RouteHandlerBuilder begin = app.MapPost("/api/auth/oidc/begin", async (

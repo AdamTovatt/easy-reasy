@@ -120,7 +120,7 @@ namespace EasyReasy.Auth.Microsoft
 
         /// <summary>
         /// The account as <c>tid:oid</c>, for an audit record: populated on success, and on a refusal of a genuine
-        /// token (its tenant, authentication context or sign-in time). Null when the token itself, the state, the
+        /// token (its tenant, authentication context or sign-in time, or a flow already completed). Null when the token itself, the state, the
         /// cookie, the caller binding, the code or the account's <c>tid</c> or <c>oid</c> failed, because no trustworthy
         /// account is known then.
         /// </summary>

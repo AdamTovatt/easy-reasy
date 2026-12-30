@@ -14,9 +14,11 @@ namespace EasyReasy.Auth.Microsoft.Tests
             ServiceCollection services = new ServiceCollection();
 
             services.AddEasyReasyMicrosoftAuth(MicrosoftAuthHarness.CreateOptions());
+            services.AddScoped<ICompletedFlowStore, InMemoryCompletedFlowStore>();
 
-            using ServiceProvider provider = services.BuildServiceProvider();
-            Assert.IsNotNull(provider.GetRequiredService<IMicrosoftAuthService>());
+            using ServiceProvider provider = services.BuildServiceProvider(validateScopes: true);
+            using IServiceScope scope = provider.CreateScope();
+            Assert.IsNotNull(scope.ServiceProvider.GetRequiredService<IMicrosoftAuthService>());
             Assert.AreSame(TimeProvider.System, provider.GetRequiredService<TimeProvider>());
         }
 
@@ -55,6 +57,7 @@ namespace EasyReasy.Auth.Microsoft.Tests
             };
             ServiceCollection services = new ServiceCollection();
             services.AddEasyReasyMicrosoftAuth(options);
+            services.AddSingleton<ICompletedFlowStore, InMemoryCompletedFlowStore>();
             MicrosoftAuthHarness.ConfigureFakeIdentityProvider(services, new FakeMicrosoftIdentityProvider(new FakeTimeProvider(MicrosoftAuthHarness.StartTime), MicrosoftAuthOptions.DefaultAuthorityBaseUrl));
             using ServiceProvider provider = services.BuildServiceProvider();
             DefaultHttpContext context = new DefaultHttpContext();
@@ -119,6 +122,7 @@ namespace EasyReasy.Auth.Microsoft.Tests
         {
             ServiceCollection services = new ServiceCollection();
             services.AddEasyReasyMicrosoftAuth(MicrosoftAuthHarness.CreateOptions(redirectUris: ["http://localhost:5000/callback"]));
+            services.AddSingleton<ICompletedFlowStore, InMemoryCompletedFlowStore>();
             MicrosoftAuthHarness.ConfigureFakeIdentityProvider(services, new FakeMicrosoftIdentityProvider(new FakeTimeProvider(MicrosoftAuthHarness.StartTime)));
             using ServiceProvider provider = services.BuildServiceProvider();
 
@@ -166,6 +170,20 @@ namespace EasyReasy.Auth.Microsoft.Tests
         public void AddEasyReasyMicrosoftAuth_StateLifetimeNotPositive_Throws()
         {
             AssertRejected(MicrosoftAuthHarness.CreateOptions(stateLifetime: TimeSpan.Zero), nameof(MicrosoftAuthOptions.StateLifetime));
+        }
+
+        [TestMethod]
+        public void AddEasyReasyMicrosoftAuth_NegativeForcedAuthenticationAllowance_Throws()
+        {
+            AssertRejected(MicrosoftAuthHarness.CreateOptions(forcedAuthenticationAllowance: TimeSpan.FromSeconds(-1)), nameof(MicrosoftAuthOptions.ForcedAuthenticationAllowance));
+        }
+
+        [TestMethod]
+        public void ForcedAuthenticationAllowance_NotSet_IsTheSharedDefault()
+        {
+            MicrosoftAuthOptions options = new MicrosoftAuthOptions { ClientId = "client", ClientSecret = "secret", StateKey = MicrosoftAuthHarness.StateKey, RedirectUris = [MicrosoftAuthHarness.SignInRedirectUri] };
+
+            Assert.AreEqual(ExternalSignInFreshness.DefaultForcedAuthenticationAllowance, options.ForcedAuthenticationAllowance);
         }
 
         [TestMethod]

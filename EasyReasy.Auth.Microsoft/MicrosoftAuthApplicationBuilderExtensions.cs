@@ -40,7 +40,8 @@ namespace EasyReasy.Auth.Microsoft
         /// <returns>The endpoints, one builder each, to add a rate limiting policy or other metadata to one of them.</returns>
         /// <exception cref="InvalidOperationException">
         /// Thrown at startup if <see cref="IMicrosoftAuthService"/> (registered by <c>AddEasyReasyMicrosoftAuth</c>),
-        /// the consumer-supplied <see cref="IMicrosoftAuthHandler"/>, or <see cref="IJwtTokenService"/> (registered by
+        /// the consumer-supplied <see cref="IMicrosoftAuthHandler"/> or <see cref="ICompletedFlowStore"/>, or
+        /// <see cref="IJwtTokenService"/> (registered by
         /// <c>AddEasyReasyAuth</c>) is missing from the DI container, so a misconfiguration fails fast instead of as a
         /// per-request 500.
         /// </exception>
@@ -50,6 +51,7 @@ namespace EasyReasy.Auth.Microsoft
                 app.Services,
                 nameof(AddMicrosoftAuthEndpoints),
                 ExternalSignInDependency.RegisteredBy(typeof(IMicrosoftAuthService), nameof(MicrosoftAuthServiceCollectionExtensions.AddEasyReasyMicrosoftAuth)),
+                ExternalSignInDependency.ImplementedByApplication(typeof(ICompletedFlowStore), "completed flow store", "MyCompletedFlowStore"),
                 ExternalSignInDependency.ImplementedByApplication(typeof(IMicrosoftAuthHandler), "handler", "MyMicrosoftAuthHandler"));
 
             RouteHandlerBuilder begin = app.MapPost("/api/auth/microsoft/begin", async (

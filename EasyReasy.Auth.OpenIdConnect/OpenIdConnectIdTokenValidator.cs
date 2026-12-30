@@ -181,7 +181,7 @@ namespace EasyReasy.Auth.OpenIdConnect
             };
 
             // The handler records the key the signature verified with on the token it validated.
-            return OpenIdConnectIdTokenValidationResult.Valid(userInfo, OpenIdConnectPublicKey.ToJson(token.SigningKey));
+            return OpenIdConnectIdTokenValidationResult.Valid(userInfo, token.EncodedToken, OpenIdConnectPublicKey.ToJson(token.SigningKey));
         }
 
         /// <summary>

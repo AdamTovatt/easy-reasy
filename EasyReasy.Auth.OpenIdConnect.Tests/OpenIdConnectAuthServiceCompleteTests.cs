@@ -215,18 +215,16 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             OpenIdConnectAuthCompletionResult first = await harness.CompleteAsync(response, browser);
             OpenIdConnectAuthCompletionResult replay = await harness.CompleteAsync(response, copy);
 
-            // No store of used flows: the provider's single use of a code is what refuses the replay.
+            // The provider's single use of a code refuses the replay before the store is asked.
             Assert.IsTrue(first.Success, first.FailureReason?.ToString());
             Assert.AreEqual(OpenIdConnectAuthFailureReason.CodeRedemptionFailed, replay.FailureReason);
             Assert.AreEqual(2, harness.Primary.TokenRequests.Count);
         }
 
         [TestMethod]
-        public async Task Complete_BrowserKeepingItsCookieWithAFreshCodeForTheSameState_CompletesAgainWithTheSameNonce()
+        public async Task Complete_BrowserKeepingItsCookieWithAFreshCodeForTheSameState_IsRefusedAsStateAlreadyCompletedNamingTheAccount()
         {
-            // The documented property: a completion is not single-use. The flow keeps no record of completed states, so a
-            // browser that keeps its binding cookie and fetches a second code completes the same Begin again, and an
-            // application counting each completion as an act keys the act by the nonce or caller binding itself.
+            // The cookie and a code of its own pass every other check, so only the store's record refuses it.
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
             FakeBrowser browser = harness.CreateBrowser();
             OpenIdConnectAuthBeginResult begun = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), browser);
@@ -238,8 +236,91 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
                 OpenIdConnectAuthHarness.CreateResponse(harness.Primary.IssueCode(begun.AuthorizationUrl), begun.State, SigningRedirectUri), keptCookie);
 
             Assert.IsTrue(first.Success, first.FailureReason?.ToString());
-            Assert.IsTrue(second.Success, second.FailureReason?.ToString());
-            Assert.AreEqual(first.UserInfo.Nonce, second.UserInfo.Nonce);
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.StateAlreadyCompleted, second.FailureReason);
+            Assert.AreEqual(first.AttemptedIdentity, second.AttemptedIdentity);
+            Assert.IsNull(second.IdToken);
+            Assert.AreEqual(0, OpenIdConnectAuthHarness.CountBindingCookies(keptCookie));
+        }
+
+        [TestMethod]
+        public async Task Complete_CompletedOnAnotherInstanceSharingTheStore_IsRefusedAsStateAlreadyCompleted()
+        {
+            // Two services over one store and state key, as two instances or one restarted: the record is the store's.
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            FakeBrowser browser = harness.CreateBrowser();
+            OpenIdConnectAuthBeginResult begun = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), browser);
+            FakeBrowser keptCookie = browser.Clone();
+            OpenIdConnectAuthService otherInstance = new OpenIdConnectAuthService(harness.CreateFlow(), harness.Resolver, harness.CompletedFlows);
+
+            OpenIdConnectAuthCompletionResult first = await harness.CompleteBegunAsync(begun, browser);
+            OpenIdConnectAuthCompletionResult second = await otherInstance.CompleteAsync(
+                OpenIdConnectAuthHarness.CreateResponse(harness.Primary.IssueCode(begun.AuthorizationUrl), begun.State, SigningRedirectUri),
+                OpenIdConnectAuthHarness.CallerBinding,
+                harness.CreateContext(keptCookie));
+
+            Assert.IsTrue(first.Success, first.FailureReason?.ToString());
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.StateAlreadyCompleted, second.FailureReason);
+        }
+
+        [TestMethod]
+        public async Task Complete_SeveralCompletionsOfOneStateAtOnce_OneSucceeds()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            FakeBrowser browser = harness.CreateBrowser();
+            OpenIdConnectAuthBeginResult begun = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), browser);
+            OpenIdConnectAuthorizationResponse[] responses = Enumerable.Range(0, 8)
+                .Select(_ => OpenIdConnectAuthHarness.CreateResponse(harness.Primary.IssueCode(begun.AuthorizationUrl), begun.State, SigningRedirectUri))
+                .ToArray();
+
+            // Every completion waits at the store until all have passed every other check, so their claims truly overlap.
+            int arrived = 0;
+            TaskCompletionSource allArrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            InterceptedCompletedFlowStore store = new InterceptedCompletedFlowStore(harness.CompletedFlows, _ =>
+            {
+                if (Interlocked.Increment(ref arrived) == responses.Length)
+                {
+                    allArrived.SetResult();
+                }
+
+                return allArrived.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            });
+            OpenIdConnectAuthService service = new OpenIdConnectAuthService(harness.CreateFlow(), harness.Resolver, store);
+
+            OpenIdConnectAuthCompletionResult[] results = await Task.WhenAll(responses.Select(response =>
+                service.CompleteAsync(response, OpenIdConnectAuthHarness.CallerBinding, harness.CreateContext(browser))));
+
+            Assert.AreEqual(1, results.Count(result => result.Success));
+            Assert.AreEqual(7, results.Count(result => result.FailureReason == OpenIdConnectAuthFailureReason.StateAlreadyCompleted));
+        }
+
+        [TestMethod]
+        public async Task Complete_Success_ClaimsTheFlowUntilItsStateExpires()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create(OpenIdConnectAuthHarness.CreateOptions(stateLifetime: TimeSpan.FromMinutes(7)));
+            FakeBrowser browser = harness.CreateBrowser();
+            OpenIdConnectAuthBeginResult begun = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), browser);
+            harness.Clock.Advance(TimeSpan.FromMinutes(1));
+
+            await harness.CompleteBegunAsync(begun, browser);
+
+            Assert.AreEqual(OpenIdConnectAuthHarness.StartTime.AddMinutes(7).UtcDateTime, harness.CompletedFlows.CompletedFlows.Values.Single());
+        }
+
+        [TestMethod]
+        public async Task Complete_FreshnessRefusal_ClearsTheCookieAndClaimsNothingSoTheStateCannotBeRetried()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            FakeBrowser browser = harness.CreateBrowser();
+            OpenIdConnectAuthBeginResult begun = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(forceAuthentication: true), browser);
+            string staleCode = harness.Primary.IssueCode(begun.AuthorizationUrl, token => token.Claims["auth_time"] = harness.Clock.GetUtcNow().AddMinutes(-1).ToUnixTimeSeconds());
+
+            OpenIdConnectAuthCompletionResult stale = await harness.CompleteAsync(OpenIdConnectAuthHarness.CreateResponse(staleCode, begun.State, SigningRedirectUri), browser);
+            int claimed = harness.CompletedFlows.CompletedFlows.Count;
+            OpenIdConnectAuthCompletionResult retried = await harness.CompleteBegunAsync(begun, browser);
+
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin, stale.FailureReason);
+            Assert.AreEqual(0, claimed);
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.BindingCookieMissing, retried.FailureReason);
         }
 
         [TestMethod]
@@ -985,11 +1066,19 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
-        [DataRow(-120, true, DisplayName = "the clock skew before the flow began")]
-        [DataRow(-121, false, DisplayName = "a second beyond the clock skew")]
-        public async Task Complete_ForcedAuthenticationAndAnAuthTimeAroundTheClockSkewBeforeBegin_AllowsTheSkewOnly(int secondsFromBegin, bool completes)
+        [DataRow(null, -10, false, DisplayName = "a few seconds before the flow began")]
+        [DataRow(null, -6, false, DisplayName = "a second beyond the default allowance")]
+        [DataRow(null, -5, true, DisplayName = "the default allowance before the flow began")]
+        [DataRow(null, 0, true, DisplayName = "as the flow began")]
+        [DataRow(null, 30, true, DisplayName = "after the flow began")]
+        [DataRow(0, -1, false, DisplayName = "a second before, with no allowance")]
+        [DataRow(0, 0, true, DisplayName = "as the flow began, with no allowance")]
+        [DataRow(20, -20, true, DisplayName = "a larger allowance before the flow began")]
+        [DataRow(20, -21, false, DisplayName = "a second beyond a larger allowance")]
+        public async Task Complete_ForcedAuthenticationAndAnAuthTimeAroundBegin_AllowsTheForcedAuthenticationAllowanceOnly(int? allowanceSeconds, int secondsFromBegin, bool completes)
         {
-            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create(OpenIdConnectAuthHarness.CreateOptions(
+                forcedAuthenticationAllowance: allowanceSeconds is int seconds ? TimeSpan.FromSeconds(seconds) : null));
             long authenticatedAt = harness.Clock.GetUtcNow().ToUnixTimeSeconds() + secondsFromBegin;
 
             OpenIdConnectAuthCompletionResult result = await harness.SignInAsync(

@@ -23,21 +23,24 @@ namespace EasyReasy.Auth.OpenIdConnect
 
         /// <summary>
         /// Registers <see cref="IOpenIdConnectAuthService"/> (scoped) and what it needs. Register an
-        /// <see cref="IOpenIdConnectProviderResolver"/> too, which supplies the providers. To also serve the sign-in
-        /// endpoints, register an <see cref="IOpenIdConnectAuthHandler"/> and call
+        /// <see cref="IOpenIdConnectProviderResolver"/> too, which supplies the providers, and an
+        /// <see cref="ICompletedFlowStore"/>, which makes each flow complete once. To also serve the sign-in endpoints,
+        /// register an <see cref="IOpenIdConnectAuthHandler"/> and call
         /// <see cref="OpenIdConnectAuthApplicationBuilderExtensions.AddOpenIdConnectAuthEndpoints"/>.
         /// </summary>
         /// <remarks>
         /// Registers <see cref="TimeProvider.System"/> as the clock unless one is registered already; state expiry, token
         /// lifetime and the max authentication age are all checked against the registered clock. Providers are called
-        /// through the <see cref="OpenIdConnectCodeFlow.HttpClientName"/> client.
+        /// through the <see cref="OpenIdConnectCodeFlow.HttpClientName"/> client. Completed flows whose state has expired are
+        /// deleted from the store every hour.
         /// </remarks>
         /// <param name="services">The service collection.</param>
-        /// <param name="options">The state key and lifetime.</param>
+        /// <param name="options">The state key and lifetime, and the forced authentication allowance.</param>
         /// <returns>The service collection for chaining.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
-        /// <exception cref="ArgumentException">The options are invalid: a state key that is not 32 bytes, or a state
-        /// lifetime that is not positive. Every problem is reported in one exception.</exception>
+        /// <exception cref="ArgumentException">The options are invalid: a state key that is not 32 bytes, a state lifetime
+        /// that is not positive, or a forced authentication allowance out of its range. Every problem is reported in one
+        /// exception.</exception>
         public static IServiceCollection AddEasyReasyOpenIdConnectAuth(this IServiceCollection services, OpenIdConnectAuthOptions options)
         {
             ArgumentNullException.ThrowIfNull(services);
@@ -50,10 +53,10 @@ namespace EasyReasy.Auth.OpenIdConnect
             {
                 StateKey = options.StateKey.ToArray(),
                 StateLifetime = options.StateLifetime,
+                ForcedAuthenticationAllowance = options.ForcedAuthenticationAllowance,
             };
 
-            services.TryAddSingleton(TimeProvider.System);
-            services.AddOpenIdConnectProviderHttpClient();
+            services.AddOpenIdConnectCodeFlowDependencies();
             // Keyed, so it is the application's flow alone: a provider package builds its own under its own state key. The
             // application's providers may come from its own data, one per customer, so each is held to a redirect URI with
             // its own key.
@@ -64,7 +67,28 @@ namespace EasyReasy.Auth.OpenIdConnect
                 requiresProviderKeySegment: true));
             services.AddScoped<IOpenIdConnectAuthService>(serviceProvider => new OpenIdConnectAuthService(
                 serviceProvider.GetRequiredKeyedService<OpenIdConnectCodeFlow>(ApplicationFlowKey),
-                serviceProvider.GetService<IOpenIdConnectProviderResolver>() ?? throw new InvalidOperationException(ResolverNotRegisteredMessage)));
+                serviceProvider.GetService<IOpenIdConnectProviderResolver>() ?? throw new InvalidOperationException(ResolverNotRegisteredMessage),
+                serviceProvider.GetRequiredService<ICompletedFlowStore>()));
+
+            return services;
+        }
+
+        /// <summary>
+        /// Registers what every <see cref="OpenIdConnectCodeFlow"/> needs beside the application's own
+        /// <see cref="ICompletedFlowStore"/>: <see cref="TimeProvider.System"/> as the clock unless one is registered, the
+        /// provider client (<see cref="AddOpenIdConnectProviderHttpClient"/>), and the hourly sweep of the store. A
+        /// provider package on the flow calls this when it registers; <see cref="AddEasyReasyOpenIdConnectAuth"/> does
+        /// already. Several packages may call it: the store is still swept once an hour.
+        /// </summary>
+        /// <param name="services">The service collection.</param>
+        /// <returns>The service collection for chaining.</returns>
+        public static IServiceCollection AddOpenIdConnectCodeFlowDependencies(this IServiceCollection services)
+        {
+            ArgumentNullException.ThrowIfNull(services);
+
+            services.TryAddSingleton(TimeProvider.System);
+            services.AddOpenIdConnectProviderHttpClient();
+            services.AddHostedService<CompletedFlowSweep>();
 
             return services;
         }
@@ -72,8 +96,8 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <summary>
         /// Registers the <see cref="OpenIdConnectCodeFlow.HttpClientName"/> client the flow calls providers with, set not
         /// to follow redirects: a provider's discovery document, key set and token endpoint answer at the address the
-        /// flow checked, and a code and client secret never follow a redirect to another. A provider package on the flow
-        /// calls this when it registers; <see cref="AddEasyReasyOpenIdConnectAuth"/> does already.
+        /// flow checked, and a code and client secret never follow a redirect to another.
+        /// <see cref="AddOpenIdConnectCodeFlowDependencies"/> calls it, and so every package on the flow does.
         /// </summary>
         /// <remarks>
         /// Configure the returned builder for a proxy or a timeout; the timeout bounds each whole exchange, its body

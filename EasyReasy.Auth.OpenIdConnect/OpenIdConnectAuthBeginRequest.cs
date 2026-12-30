@@ -44,7 +44,7 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// Whether the person must enter their credentials for this flow, even with a session at the provider. Begin sends
         /// <c>prompt=login</c> and asks for <c>auth_time</c> as an essential claim, and completion refuses a token without
         /// it (<see cref="OpenIdConnectAuthFailureReason.ForcedAuthenticationMissingAuthTime"/>) or with one earlier than
-        /// the time Begin ran, less <see cref="ExternalSignInClockSkew.Allowance"/>
+        /// the time Begin ran, less <see cref="OpenIdConnectAuthOptions.ForcedAuthenticationAllowance"/>
         /// (<see cref="OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin"/>), with or without a
         /// <see cref="MaxAuthenticationAge"/>.
         /// </summary>
