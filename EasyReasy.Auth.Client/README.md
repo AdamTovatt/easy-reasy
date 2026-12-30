@@ -91,6 +91,8 @@ survive a `401` a seekable stream.
 By default, the client uses the standard EasyReasy.Auth endpoints, as paths relative to the client's base address:
 - API Key: `api/auth/apikey`
 - Username/Password: `api/auth/login`
+- Refresh: `api/auth/refresh` (`refreshEndpoint`)
+- Logout: `api/auth/logout` (`logoutEndpoint`)
 
 Keep your own endpoints relative too. A leading slash makes the path absolute against the host, discarding any path prefix in the base address — `https://api.example.com/myapp` plus `/api/auth/login` resolves to `https://api.example.com/api/auth/login`.
 
@@ -230,41 +232,123 @@ against the same address would only repeat, so it throws here instead of falling
 
 ### Persisting Auth State with Callbacks
 
-All constructors accept an optional `onAuthResponseChanged` callback that fires whenever the auth state changes — on initial authentication, token refresh, or re-auth. This is useful for CLI tools and long-running processes that want to persist the token to disk:
+All constructors accept an optional `onAuthResponseChanged` callback that fires whenever the client takes up tokens: the saved ones when it is built from an `AuthResponse`, and new ones on initial authentication, token refresh and re-auth. It does not fire on `LogoutAsync()`, so delete saved tokens yourself when the user signs out. Use it to take the tokens out of the client, for example to keep a user signed in between runs of a CLI tool. Do not save them inside the callback: the client swallows what it throws, so a failed save would go unnoticed.
+
+This keeps a login in the app's own folder in the user's profile, on Windows and Unix, and is safe when several runs use it at once:
 
 ```csharp
-using (HttpClient httpClient = AuthorizedHttpClient.CreateHttpClient("https://api.example.com/"))
+using EasyReasy.Auth.Client;
+
+public static class SavedLogin
 {
-    // First launch: authenticate with API key and persist the token
-    AuthorizedHttpClient client = new AuthorizedHttpClient(
-        httpClient,
-        "your-api-key",
-        onAuthResponseChanged: authResponse =>
+    public const string ServerUrl = "https://api.example.com/";
+
+    private static readonly string Folder = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
+        "your-app");
+
+    private static readonly string TokensPath = Path.Combine(Folder, "auth-state.json");
+
+    public static async Task SignInAsync(string username, string password)
+    {
+        AuthResponse? received = null;
+        using HttpClient httpClient = AuthorizedHttpClient.CreateHttpClient(ServerUrl);
+        using AuthorizedHttpClient client = new AuthorizedHttpClient(
+            httpClient, username: username, password: password, onAuthResponseChanged: tokens => received = tokens);
+        await client.EnsureAuthorizedAsync();
+
+        using FileStream heldLock = await TakeLockAsync();
+        Save(received ?? throw new InvalidOperationException("The sign-in gave no tokens."));
+    }
+
+    /// <summary>Returns an access token that has not expired. Throws FileNotFoundException before the first sign-in.</summary>
+    public static async Task<string> GetAccessTokenAsync()
+    {
+        using FileStream heldLock = await TakeLockAsync();
+
+        // Read only now: another run may have renewed the tokens while this one waited for the lock.
+        AuthResponse saved = AuthResponse.FromJson(File.ReadAllText(TokensPath));
+        AuthResponse current = saved;
+        using HttpClient httpClient = AuthorizedHttpClient.CreateHttpClient(ServerUrl);
+        using AuthorizedHttpClient client = new AuthorizedHttpClient(
+            httpClient, saved, onAuthResponseChanged: tokens => current = tokens);
+        await client.EnsureAuthorizedAsync();
+
+        if (current != saved)
         {
-            File.WriteAllText("auth-state.json", authResponse.ToJson());
-        });
+            Save(current);
+        }
 
-    await client.GetAsync("api/data");
-}
+        return current.Token;
+    }
 
-// Subsequent launches: reuse the persisted token
-string savedJson = File.ReadAllText("auth-state.json");
-AuthResponse savedAuth = AuthResponse.FromJson(savedJson);
-
-using (HttpClient httpClient = AuthorizedHttpClient.CreateHttpClient("https://api.example.com/"))
-{
-    AuthorizedHttpClient client = new AuthorizedHttpClient(
-        httpClient,
-        savedAuth,
-        onAuthResponseChanged: authResponse =>
+    private static async Task<FileStream> TakeLockAsync()
+    {
+        if (OperatingSystem.IsWindows())
         {
-            // Keeps the persisted state up to date on transparent token refreshes
-            File.WriteAllText("auth-state.json", authResponse.ToJson());
-        });
+            Directory.CreateDirectory(Folder);
+        }
+        else
+        {
+            Directory.CreateDirectory(Folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
 
-    await client.GetAsync("api/data");
+        // Longer than the 100 seconds HttpClient gives another run's renewal by default.
+        DateTime giveUpAt = DateTime.UtcNow.AddMinutes(2);
+        while (true)
+        {
+            try
+            {
+                // Released when disposed of or when the process ends. Never delete the file: two runs could
+                // then each hold a lock, one on the deleted file and one on a new one.
+                return new FileStream(
+                    Path.Combine(Folder, "auth-state.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (DateTime.UtcNow < giveUpAt)
+            {
+                await Task.Delay(50);
+            }
+        }
+    }
+
+    // Call only while holding the lock.
+    private static void Save(AuthResponse tokens)
+    {
+        FileStreamOptions options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        string newPath = TokensPath + ".new";
+        using (StreamWriter writer = new StreamWriter(newPath, options))
+        {
+            writer.Write(tokens.ToJson());
+        }
+
+        File.Move(newPath, TokensPath, overwrite: true);
+    }
 }
 ```
+
+Call `SavedLogin.SignInAsync` once, then get the token before each request:
+
+```csharp
+using System.Net.Http.Headers;
+using EasyReasy.Auth.Client;
+
+using HttpClient httpClient = AuthorizedHttpClient.CreateHttpClient(SavedLogin.ServerUrl);
+using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, "api/data");
+request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await SavedLogin.GetAccessTokenAsync());
+using HttpResponseMessage response = await httpClient.SendAsync(request);
+```
+
+- **Owner-only files**: the tokens are as good as a password until they expire. On Unix the folder and the token file are created readable only by their owner; on Windows the permissions of the user's profile do that.
+- **A new file moved over the old one**: a run that stops halfway through writing leaves the old file whole.
+- **The lock file**: a refresh token works once, and a server that treats a second use as theft ends the session. The lock lets one run renew at a time, and the others then read the tokens it saved.
+- **The request outside the lock**: runs wait for each other's renewals, never for each other's requests. The request goes through a plain `HttpClient` because an `AuthorizedHttpClient` answers a `401` by renewing, which here would happen without the lock. A `401` therefore reaches your code: the server no longer accepts the token, so have the user sign in again.
+
+If the save after a renewal fails, `GetAccessTokenAsync` throws. The refresh token still on disk has then been used, so the user has to sign in again.
 
 `AuthResponse.FromJson` throws `ArgumentException` for JSON it cannot read as an auth response: not JSON at
 all, the literal `null`, a `token` or `expiresAt` that is missing or written out as `null`, or an `expiresAt`
@@ -307,7 +391,7 @@ try
 }
 catch (SessionNotRenewableException exception)
 {
-    // The saved session is spent: delete auth-state.json and sign in again from credentials.
+    // The saved session is spent: sign in again from credentials, which replaces the saved tokens.
     // exception.Reason is the server's code when it gave one, such as "session_idle".
 }
 catch (HttpRequestException exception) when (exception.StatusCode is not null)
@@ -332,7 +416,7 @@ the attempt's outcome either way: one renewal serves them all. An attempt cancel
 
 ### Logging Out
 
-`LogoutAsync()` posts the current refresh token to the server's logout endpoint (default `/api/auth/logout`) and then clears all local auth state. The server call is best-effort — HTTP failures do not prevent local state from being cleared, so the client always ends up in an unauthenticated state after the call.
+`LogoutAsync()` posts the current refresh token to the server's logout endpoint (default `api/auth/logout`) and then clears all local auth state. The server call is best-effort — HTTP failures do not prevent local state from being cleared, so the client always ends up in an unauthenticated state after the call.
 
 ```csharp
 using HttpClient httpClient = AuthorizedHttpClient.CreateHttpClient("https://api.example.com/");
