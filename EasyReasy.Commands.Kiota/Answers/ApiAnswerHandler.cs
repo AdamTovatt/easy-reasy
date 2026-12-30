@@ -12,6 +12,8 @@ namespace EasyReasy.Commands.Kiota
         // Far more than any reason needs, and little enough to hold whatever something in between answers with.
         private const int MaxRefusalBytes = 1024 * 1024;
 
+        private const string WebPage = "text/html";
+
         private readonly ApiGuidance _guidance;
 
         /// <summary>
@@ -40,8 +42,7 @@ namespace EasyReasy.Commands.Kiota
                 }
             }
 
-            // Only where JSON was asked for: a download asks for nothing in particular, and a stored file may be a web page.
-            if (AcceptsJson(request) && IsWebPage(response))
+            if (IsWebPage(response) && !AcceptsWebPage(request))
             {
                 response.Dispose();
                 throw ApiRefusedException.NotTheApi(call, response.StatusCode, _guidance);
@@ -67,14 +68,25 @@ namespace EasyReasy.Commands.Kiota
             return await content.ReadAsStringAsync(cancellationToken);
         }
 
-        private static bool AcceptsJson(HttpRequestMessage request)
+        /// <summary>
+        /// Whether a web page can be what the request asked for.
+        /// </summary>
+        /// <remarks>
+        /// A request without an Accept header takes anything. A download sends none, and its file may be a web page.
+        /// Looking for JSON in the header would miss calls: a generated client asks for some of them with text/plain alone.
+        /// Weights are not read: q=0 excludes a type, but a generated client only lists the types it does accept.
+        /// </remarks>
+        private static bool AcceptsWebPage(HttpRequestMessage request)
         {
-            return request.Headers.Accept.Any(accepted => IsMediaType(accepted, "application/json"));
+            HttpHeaderValueCollection<MediaTypeWithQualityHeaderValue> accepted = request.Headers.Accept;
+
+            return accepted.Count == 0
+                || accepted.Any(type => IsMediaType(type, WebPage) || IsMediaType(type, "text/*") || IsMediaType(type, "*/*"));
         }
 
         private static bool IsWebPage(HttpResponseMessage response)
         {
-            return IsMediaType(response.Content.Headers.ContentType, "text/html");
+            return IsMediaType(response.Content.Headers.ContentType, WebPage);
         }
 
         private static bool IsMediaType(MediaTypeHeaderValue? value, string mediaType)
