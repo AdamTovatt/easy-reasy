@@ -9,7 +9,8 @@ namespace EasyReasy.Commands
         private readonly Dictionary<CommandArgument, List<string>> _values = new Dictionary<CommandArgument, List<string>>();
 
         /// <summary>
-        /// Where the body is read from, once the arguments are converted; null when none was given.
+        /// Where the body is read from, once the arguments are converted; null when none was given. One place rather than one for
+        /// each argument, since a body is always <c>--body</c> and a command therefore takes at most one.
         /// </summary>
         public IRequestBodySource? Body { get; private set; }
 

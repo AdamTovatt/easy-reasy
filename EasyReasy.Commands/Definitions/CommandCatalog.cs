@@ -6,6 +6,10 @@ namespace EasyReasy.Commands
     /// An application's commands, checked when the catalog is made: a mistake in any definition stops the application at
     /// startup, with every mistake in one message.
     /// </summary>
+    /// <remarks>
+    /// The rules of a CLI and of tools are checked here rather than by their hosts, so that an application which makes only one
+    /// of the hosts still learns of a command the other could not offer.
+    /// </remarks>
     /// <typeparam name="TContext">What the commands are built from.</typeparam>
     public sealed class CommandCatalog<TContext>
     {

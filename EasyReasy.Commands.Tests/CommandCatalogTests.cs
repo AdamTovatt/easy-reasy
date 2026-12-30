@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace EasyReasy.Commands.Tests
@@ -123,6 +124,33 @@ namespace EasyReasy.Commands.Tests
 
             Assert.AreEqual("context 7 x", seen);
             Assert.AreEqual("app rooms list [--name <text>]", naming.Usage(outer));
+        }
+
+        [TestMethod]
+        public void Within_EveryPropertySet_KeepsAllButHowItIsBuilt()
+        {
+            CommandDefinition<string> shared = new CommandDefinition<string>
+            {
+                Command = "rooms update",
+                Summary = "Updates a room.",
+                Offer = CommandOffer.ToolOnly,
+                Effect = CommandEffect.Destructive,
+                Positionals = new PositionalDefinition[] { Positional.Required("id") },
+                Flags = new FlagDefinition[] { ThingCommand.Name },
+                RequiresSomeFlag = true,
+                Create = (arguments, _) => new BuiltCommand(arguments),
+            };
+            CommandDefinition<int> outer = shared.Within<int>(number => $"{number}");
+
+            // Found by reflection, so that a property added to the definition is checked here without being remembered.
+            foreach (PropertyInfo property in typeof(CommandDefinition).GetProperties().Where(property => property.CanWrite))
+            {
+                object? value = property.GetValue(shared);
+                object? unset = property.PropertyType.IsValueType ? Activator.CreateInstance(property.PropertyType) : null;
+
+                Assert.AreNotEqual(unset, value, $"Set {property.Name} above to something else than its default.");
+                Assert.AreEqual(value, property.GetValue(outer), property.Name);
+            }
         }
 
         private static void AssertRefused(string expected, params CommandDefinition<string>[] commands)
