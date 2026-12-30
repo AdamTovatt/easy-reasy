@@ -60,14 +60,31 @@ namespace EasyReasy.Commands.Kiota.Tests
         }
 
         [TestMethod]
-        public async Task DiscardAsync_StreamAnswered_IsReleased()
+        public async Task DiscardAsync_StreamAnswered_IsDisposedOf()
         {
             MemoryStream answer = new MemoryStream();
 
             await ApiAnswer.DiscardAsync(Task.FromResult<Stream?>(answer));
-            await ApiAnswer.DiscardAsync(Task.FromResult<Stream?>(null));
 
             Assert.IsFalse(answer.CanRead);
+        }
+
+        [TestMethod]
+        public async Task DiscardAsync_NoStreamAnswered_Completes()
+        {
+            await ApiAnswer.DiscardAsync(Task.FromResult<Stream?>(null));
+        }
+
+        [TestMethod]
+        public async Task DiscardAsync_CallWithoutAnAnswer_IsAwaited()
+        {
+            TaskCompletionSource call = new TaskCompletionSource();
+
+            Task discarded = ApiAnswer.DiscardAsync(call.Task);
+            Assert.IsFalse(discarded.IsCompleted);
+            call.SetResult();
+
+            await discarded;
         }
 
         private sealed class NoCommand : ICommand

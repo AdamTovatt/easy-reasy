@@ -23,16 +23,17 @@ namespace EasyReasy.Commands.Kiota
         }
 
         /// <summary>
-        /// Awaits a call whose answer carries nothing to read. Where the specification declares a body without a type, the
-        /// generated client hands back a stream, which is released here.
+        /// Awaits a call and ignores its answer. Where the specification declares a body without a type, a generated call returns
+        /// a <c>Task&lt;Stream?&gt;</c>, whose stream is disposed of here.
         /// </summary>
-        /// <param name="call">The generated call.</param>
+        /// <param name="call">What the generated call returned. A stream typed as anything but <see cref="Stream"/> is not disposed of.</param>
         /// <returns>A task that completes when the API has answered.</returns>
-        public static async Task DiscardAsync(Task<Stream?> call)
+        public static async Task DiscardAsync(Task call)
         {
-            Stream? body = await call;
+            await call;
 
-            if (body != null)
+            // The parameter is a plain Task so that calls without an answer fit too, so whether there is a stream is found here.
+            if (call is Task<Stream?> streaming && await streaming is Stream body)
             {
                 await body.DisposeAsync();
             }

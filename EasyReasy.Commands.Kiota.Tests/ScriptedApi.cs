@@ -62,6 +62,7 @@ namespace EasyReasy.Commands.Kiota.Tests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             SentBody = request.Content == null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
             SentContentType = request.Content?.Headers.ContentType?.MediaType;
             return new HttpResponseMessage(_status) { Content = _content() };

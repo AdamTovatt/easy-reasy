@@ -26,6 +26,24 @@ namespace EasyReasy.Commands.Tests
         }
 
         [TestMethod]
+        [DataRow(CommandEffect.ReadOnly, "Clear a room.\nUsage: rooms_clear()")]
+        [DataRow(CommandEffect.Changes, "Clear a room.\nUsage: rooms_clear()")]
+        [DataRow(CommandEffect.Destructive, "Clear a room.\nDestructive: this cannot be undone.\nUsage: rooms_clear()")]
+        public void Description_Command_SaysWhenItIsDestructive(CommandEffect effect, string expected)
+        {
+            CommandDefinition<string> command = new CommandDefinition<string>
+            {
+                Command = "rooms clear",
+                Summary = "Clear a room.",
+                Offer = CommandOffer.CommandLineAndTool,
+                Effect = effect,
+                Create = (arguments, _) => new BuiltCommand(arguments),
+            };
+
+            Assert.AreEqual(expected, new ToolHost<string>(new CommandCatalog<string>(new[] { command })).Tools[0].Description);
+        }
+
+        [TestMethod]
         public void InputSchema_EveryKindOfArgument_IsTypedAsACallGivesIt()
         {
             JsonElement schema = new ToolHost<string>(new CommandCatalog<string>(new[] { ThingCommand.Definition })).Tools[0].InputSchema;

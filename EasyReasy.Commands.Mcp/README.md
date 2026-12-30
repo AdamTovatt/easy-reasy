@@ -26,7 +26,7 @@ The second argument makes what a call's command is built from. It gets the calle
 | In the definition | In the tool |
 |---|---|
 | The words `rooms rename` | The name `rooms_rename` |
-| `Summary` and the usage | The description |
+| `Summary`, a line if the command is destructive, and the usage | The description |
 | The arguments | The input schema, a positional by its name and a flag without its leading dashes: `--start-date` is `start-date` |
 | `CommandEffect.ReadOnly` | `readOnlyHint` true |
 | `CommandEffect.Destructive` | `destructiveHint` true, and otherwise false, since a client takes a tool that says nothing for a destructive one |

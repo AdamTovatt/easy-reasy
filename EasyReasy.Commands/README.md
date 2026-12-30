@@ -73,6 +73,8 @@ Each argument is a static field, **above** the definition that lists it, and is 
 | `Changes` | Adds or changes something, losing nothing that cannot be put back. |
 | `Destructive` | Removes or overwrites something that cannot be put back. |
 
+A destructive command's tool says so in its description, "Destructive: this cannot be undone.", so a summary need not.
+
 ## The catalog
 
 ```csharp
