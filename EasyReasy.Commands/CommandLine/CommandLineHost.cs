@@ -7,6 +7,9 @@ namespace EasyReasy.Commands
     /// <typeparam name="TContext">What the commands are built from.</typeparam>
     public sealed class CommandLineHost<TContext>
     {
+        // What a shell reports for a program ended by Ctrl+C: 128 and SIGINT's number.
+        private const int Cancelled = 130;
+
         private readonly IReadOnlyList<CommandDefinition<TContext>> _commands;
         private readonly CommandLineOptions _options;
         private readonly CommandLineNaming _naming;
@@ -30,8 +33,11 @@ namespace EasyReasy.Commands
         /// <param name="createContext">Makes what the command is built from; not called for help. A failure of it is printed as the command's own is.</param>
         /// <param name="output">Where the command's JSON is printed: standard output.</param>
         /// <param name="error">Where an error is printed, on one line: standard error.</param>
-        /// <param name="cancellationToken">Cancels the command.</param>
-        /// <returns>The process's exit code: 0, or 1 for a failure.</returns>
+        /// <param name="cancellationToken">Cancels the command, for the user's Ctrl+C.</param>
+        /// <returns>
+        /// The process's exit code: 0, 1 for a failure, or 130 with nothing printed if the command stopped because
+        /// <paramref name="cancellationToken"/> was cancelled.
+        /// </returns>
         public async Task<int> RunAsync(
             IReadOnlyList<string> args, Func<TContext> createContext, TextWriter output, TextWriter error, CancellationToken cancellationToken)
         {
@@ -52,6 +58,13 @@ namespace EasyReasy.Commands
 
                 await output.WriteLineAsync(result.Json);
                 return 0;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Whoever cancelled knows. Without that, a timeout or a call cancelled by anything else is a failure, reported
+                // below. After it, every cancellation counts as theirs: the exception often carries a token linked to this one,
+                // which cannot be told from a timeout's own, and a user who has asked to stop needs neither explained.
+                return Cancelled;
             }
             catch (Exception exception)
             {
