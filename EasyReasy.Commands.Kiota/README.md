@@ -177,13 +177,13 @@ HttpClient http = new HttpClient(answers);
 | Another 4xx | The call, the status and the API's reason | The same |
 | 407, 5xx, or any other unsuccessful status | The same | The generic line |
 | A web page, unsuccessfully | As for its status | The generic line |
-| A web page, successfully, to a request that accepts JSON | The call and `WhenNotTheApi` | The generic line |
+| A web page, successfully, to a request that does not accept one | The call and `WhenNotTheApi` | The generic line |
 
 The call is named by its method and path. Its query is left out, since a client may carry its credential there.
 
 The reason is the answer's `message`, its validation `errors` or its `detail`, or else the body as it stands, cut at 1,000 characters. There is none for an empty body, for problem details with only a title, which restates the status, or for a body over 1 MB.
 
-A web page is passed on to a request that does not ask for JSON, such as a download, whose file may be one.
+A request accepts a web page when its `Accept` header names `text/html`, `text/*` or `*/*`, or when it has no `Accept` header. A download sends none, so a stored web page can still be downloaded.
 
 The error is an `ApiRefusedException`, whose `StatusCode` a command can act on.
 

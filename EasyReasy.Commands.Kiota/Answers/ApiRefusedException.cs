@@ -3,8 +3,8 @@ using System.Net;
 namespace EasyReasy.Commands.Kiota
 {
     /// <summary>
-    /// A request answered with something other than what was asked for: an unsuccessful status, or a web page where JSON was
-    /// expected. The message names the call without its query, the status and the API's own reason.
+    /// A request answered with something other than what was asked for: an unsuccessful status, or a web page the request
+    /// did not accept. The message names the call without its query, the status and the API's own reason.
     /// </summary>
     /// <remarks>
     /// A remote caller reads the message only when it is the API's own refusal of the request, a 4xx it wrote. A refused

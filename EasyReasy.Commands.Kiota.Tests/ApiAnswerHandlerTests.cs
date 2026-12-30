@@ -57,11 +57,38 @@ namespace EasyReasy.Commands.Kiota.Tests
         }
 
         [TestMethod]
-        public async Task SendAsync_WebPageWhereJsonWasNotAskedFor_IsAnAnswer()
+        [DataRow(null)]
+        [DataRow("text/html")]
+        [DataRow("application/json, Text/HTML;q=0.5")]
+        [DataRow("text/*")]
+        [DataRow("application/json, */*;q=0.1")]
+        public async Task SendAsync_WebPageToARequestThatAcceptsOne_IsAnAnswer(string? accept)
         {
-            ScriptedApi api = new ScriptedApi(HttpStatusCode.OK, Page, "text/html");
+            using HttpResponseMessage response = await GetAnswerAsync(Page, "text/html", accept);
 
-            Assert.AreEqual(Page, await api.Http.GetStringAsync("/files/1"));
+            Assert.AreEqual(Page, await response.Content.ReadAsStringAsync());
+        }
+
+        [TestMethod]
+        [DataRow("text/plain;q=0.9")]
+        [DataRow("application/json, text/plain;q=0.9")]
+        [DataRow("image/jpeg")]
+        [DataRow("image/*")]
+        public async Task SendAsync_WebPageToARequestThatAcceptsOnlyOtherTypes_IsNotTheApi(string accept)
+        {
+            ApiRefusedException exception = await Assert.ThrowsExceptionAsync<ApiRefusedException>(
+                () => GetAnswerAsync(Page, "text/html", accept));
+
+            Assert.AreEqual("GET /orders answered with a web page instead of the API. Check the address.", exception.Message);
+            Assert.IsFalse(exception.IsForRemoteCaller);
+        }
+
+        [TestMethod]
+        public async Task SendAsync_PlainTextToARequestThatAcceptsIt_IsAnAnswer()
+        {
+            using HttpResponseMessage response = await GetAnswerAsync("[]", "text/plain", accept: "text/plain;q=0.9");
+
+            Assert.AreEqual("[]", await response.Content.ReadAsStringAsync());
         }
 
         [TestMethod]
@@ -75,6 +102,19 @@ namespace EasyReasy.Commands.Kiota.Tests
 
             Assert.AreEqual("GET /orders failed (409 Conflict).", exception.Message);
             Assert.IsTrue(content.Written < 2 * 1024 * 1024);
+        }
+
+        private static async Task<HttpResponseMessage> GetAnswerAsync(string body, string mediaType, string? accept)
+        {
+            ScriptedApi api = new ScriptedApi(HttpStatusCode.OK, body, mediaType);
+            using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, "/orders");
+
+            if (accept != null)
+            {
+                request.Headers.Add("Accept", accept);
+            }
+
+            return await api.Http.SendAsync(request);
         }
 
         private static Task<ApiRefusedException> RefusalAsync(ScriptedApi api)
