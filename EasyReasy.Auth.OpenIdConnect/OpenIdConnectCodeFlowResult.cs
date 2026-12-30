@@ -8,21 +8,23 @@ namespace EasyReasy.Auth.OpenIdConnect
     /// success, the package's own refusal, or the flow's failure reason. An application uses
     /// <see cref="IOpenIdConnectAuthService"/> and its <see cref="OpenIdConnectAuthCompletionResult"/> instead.
     /// </summary>
-    /// <typeparam name="TProviderRefusal">What the package's own rules refuse an account with.</typeparam>
-    public sealed class OpenIdConnectCodeFlowResult<TProviderRefusal>
-        where TProviderRefusal : class
+    /// <typeparam name="TIdentity">The package's own type for an account.</typeparam>
+    /// <typeparam name="TRefusal">What the package's own rules refuse with.</typeparam>
+    public sealed class OpenIdConnectCodeFlowResult<TIdentity, TRefusal>
+        where TIdentity : class
+        where TRefusal : class
     {
         private OpenIdConnectCodeFlowResult(
             OpenIdConnectAuthFailureReason? failureReason,
-            TProviderRefusal? providerRefusal,
-            OpenIdConnectUserInfo? userInfo,
+            TRefusal? providerRefusal,
+            TIdentity? identity,
             string? idToken,
             string? idTokenSigningKey,
             DateTimeOffset? beganAt)
         {
             FailureReason = failureReason;
             ProviderRefusal = providerRefusal;
-            UserInfo = userInfo;
+            Identity = identity;
             IdToken = idToken;
             IdTokenSigningKey = idTokenSigningKey;
             BeganAt = beganAt;
@@ -31,7 +33,7 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <summary>
         /// Whether every check passed, the package's own rules included, and this completion is the flow's one.
         /// </summary>
-        [MemberNotNullWhen(true, nameof(UserInfo), nameof(IdToken), nameof(IdTokenSigningKey), nameof(BeganAt))]
+        [MemberNotNullWhen(true, nameof(Identity), nameof(IdToken), nameof(IdTokenSigningKey), nameof(BeganAt))]
         public bool Success => FailureReason == null && ProviderRefusal == null;
 
         /// <summary>
@@ -40,21 +42,22 @@ namespace EasyReasy.Auth.OpenIdConnect
         public OpenIdConnectAuthFailureReason? FailureReason { get; }
 
         /// <summary>
-        /// What the package's own rules refused the account with, exactly as they returned it. Null on success and when
+        /// What the package's own rules refused with, exactly as they gave it. Null on success and when
         /// <see cref="FailureReason"/> is set.
         /// </summary>
         [JsonIgnore]
-        public TProviderRefusal? ProviderRefusal { get; }
+        public TRefusal? ProviderRefusal { get; }
 
         /// <summary>
-        /// The identity in the ID token, populated on success, on a refusal by the package's rules, and on a refusal of a
-        /// genuine account by the flow's (identity, sign-in time, <c>acr</c>, <c>amr</c>, required claims, a flow already
-        /// completed), so the package can name the account in its refusal. Null when the state, the cookie, the caller
-        /// binding, the response, the provider, the code or the token failed. Never act on it unless <see cref="Success"/>
-        /// is true. Personal data, so it is left out of <see cref="ToString"/> and of JSON serialization.
+        /// The account the package's rules accepted, exactly as they gave it, populated on success and when the flow's own
+        /// rules then refused it (identity, sign-in time, <c>acr</c>, <c>amr</c>, required claims, a flow already
+        /// completed), so the package can name the account in its refusal. Null when the package refused, and when the
+        /// state, the cookie, the caller binding, the response, the provider, the code or the token failed. Never act on it
+        /// unless <see cref="Success"/> is true. Personal data, so it is left out of <see cref="ToString"/> and of JSON
+        /// serialization.
         /// </summary>
         [JsonIgnore]
-        public OpenIdConnectUserInfo? UserInfo { get; }
+        public TIdentity? Identity { get; }
 
         /// <summary>
         /// The raw ID token, exactly as the token endpoint returned it. Only populated when <see cref="Success"/> is true.
@@ -76,24 +79,24 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// </summary>
         public DateTimeOffset? BeganAt { get; }
 
-        internal static OpenIdConnectCodeFlowResult<TProviderRefusal> Succeeded(OpenIdConnectUserInfo userInfo, string idToken, string idTokenSigningKey, DateTimeOffset beganAt)
+        internal static OpenIdConnectCodeFlowResult<TIdentity, TRefusal> Succeeded(TIdentity identity, string idToken, string idTokenSigningKey, DateTimeOffset beganAt)
         {
-            return new OpenIdConnectCodeFlowResult<TProviderRefusal>(null, null, userInfo, idToken, idTokenSigningKey, beganAt);
+            return new OpenIdConnectCodeFlowResult<TIdentity, TRefusal>(null, null, identity, idToken, idTokenSigningKey, beganAt);
         }
 
-        internal static OpenIdConnectCodeFlowResult<TProviderRefusal> RefusedByProvider(TProviderRefusal refusal, OpenIdConnectUserInfo userInfo)
+        internal static OpenIdConnectCodeFlowResult<TIdentity, TRefusal> RefusedByProvider(TRefusal refusal)
         {
-            return new OpenIdConnectCodeFlowResult<TProviderRefusal>(null, refusal, userInfo, null, null, null);
+            return new OpenIdConnectCodeFlowResult<TIdentity, TRefusal>(null, refusal, null, null, null, null);
         }
 
-        internal static OpenIdConnectCodeFlowResult<TProviderRefusal> Refused(OpenIdConnectAuthFailureReason reason, OpenIdConnectUserInfo userInfo)
+        internal static OpenIdConnectCodeFlowResult<TIdentity, TRefusal> Refused(OpenIdConnectAuthFailureReason reason, TIdentity identity)
         {
-            return new OpenIdConnectCodeFlowResult<TProviderRefusal>(reason, null, userInfo, null, null, null);
+            return new OpenIdConnectCodeFlowResult<TIdentity, TRefusal>(reason, null, identity, null, null, null);
         }
 
-        internal static OpenIdConnectCodeFlowResult<TProviderRefusal> Failed(OpenIdConnectAuthFailureReason reason)
+        internal static OpenIdConnectCodeFlowResult<TIdentity, TRefusal> Failed(OpenIdConnectAuthFailureReason reason)
         {
-            return new OpenIdConnectCodeFlowResult<TProviderRefusal>(reason, null, null, null, null, null);
+            return new OpenIdConnectCodeFlowResult<TIdentity, TRefusal>(reason, null, null, null, null, null);
         }
 
         /// <summary>

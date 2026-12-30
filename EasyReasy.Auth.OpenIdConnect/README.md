@@ -446,31 +446,27 @@ The begin endpoint takes `OpenIdConnectSignInBeginRequest` (`{ providerKey, logi
 Its `CompleteAsync` takes the package's own rules as `checkProviderRules`, and the application's `ICompletedFlowStore`:
 
 ```csharp
-OpenIdConnectCodeFlowResult<MyRefusal> result = await flow.CompleteAsync(
-    response,
-    expectedCallerBinding,
-    resolver,
-    userInfo =>
-    {
-        if (ReadAccount(userInfo) is not MyAccount account)
-        {
-            return new OpenIdConnectProviderRefusal<MyRefusal>(MyRefusal.UnreadableAccount, allowsAnotherAccount: false);
-        }
+OpenIdConnectCodeFlowResult<MyAccount, MyRefusal> result = await flow.CompleteAsync(
+    response, expectedCallerBinding, resolver, CheckAccount, completedFlows, httpContext, cancellationToken);
 
-        return IsAccepted(account)
-            ? null
-            : new OpenIdConnectProviderRefusal<MyRefusal>(MyRefusal.WrongAccount, allowsAnotherAccount: true);
-    },
-    completedFlows,
-    httpContext,
-    cancellationToken);
+private static OpenIdConnectProviderDecision<MyAccount, MyRefusal> CheckAccount(OpenIdConnectUserInfo token)
+{
+    if (ReadAccount(token) is not MyAccount account)
+    {
+        return OpenIdConnectProviderDecision<MyAccount, MyRefusal>.Refuse(MyRefusal.UnreadableAccount, allowsAnotherAccount: false);
+    }
+
+    return IsEligible(account)
+        ? OpenIdConnectProviderDecision<MyAccount, MyRefusal>.Accept(account)
+        : OpenIdConnectProviderDecision<MyAccount, MyRefusal>.Refuse(MyRefusal.WrongAccount, allowsAnotherAccount: true);
+}
 ```
 
-- **`MyRefusal` is a class of the package's own**, such as its completion result, which the flow hands back as it is.
-- **The rules run on a validated token, before the flow's own rules**, so an account is refused for what it is before it is refused for how it signed in. A package without rules returns null.
+- **`MyAccount` and `MyRefusal` are classes of the package's own**, which the flow hands back as they are. The refusal can be the package's completion result, with the account in it.
+- **The rules run on a validated token, before the flow's own rules**, so an account is refused for what it is before it is refused for how it signed in. A package without rules accepts the `OpenIdConnectUserInfo` it is given.
 - **The flow is claimed only after every rule has passed**, the package's included, so a refused account never uses it up. Apply the package's rules here and not to the result: by then the flow is spent.
 - **`allowsAnotherAccount: true` keeps the browser's binding cookie**, so the person can go back to the provider and complete the same flow with another account. Use it only for a genuine account refused for which one it is. Every other refusal and failure of a readable state clears the cookie.
-- **The result** has `Success`, or exactly one of `ProviderRefusal` (what the rules refused with) and `FailureReason` (the flow's own). `UserInfo` is set on success and whenever a genuine account was refused.
+- **The result** has `Success`, or exactly one of `ProviderRefusal` (what the rules refused with) and `FailureReason` (the flow's own). `Identity`, the account the package accepted, is set on success and when the flow's own rules then refused it, so the package can name it in its refusal.
 
 A package's begin endpoint drops an unusable hint from the browser with `OpenIdConnectLoginHint.FromBrowser`, as this package's does. A package passes the flow's `OpenIdConnectAuthFailureReason` through rather than copying it, and files it in an audit record with `ToExternalAuthFailureReason()`, the one category rule the package's own sign-in endpoint uses. An application uses `IOpenIdConnectAuthService`.
 
@@ -492,6 +488,7 @@ Flows begun before the upgrade complete after it. While instances of both versio
 **A provider package on `OpenIdConnectCodeFlow`** also changes, as "Building a provider package on the flow" shows:
 
 - `CompleteAsync` takes the package's rules (`checkProviderRules`) and the application's `ICompletedFlowStore`. Move the rules you applied to the result into the first: by the time there is a result, the flow is spent.
-- `OpenIdConnectCodeFlowResult` is generic over the package's refusal, and `Success` is also false when `ProviderRefusal` is set.
+- The rules return an `OpenIdConnectProviderDecision`: `Accept` with the account as the package reads it, or `Refuse`.
+- `OpenIdConnectCodeFlowResult` is generic over the package's account and refusal. `Identity`, the account the package accepted, replaces `UserInfo`, and `Success` is also false when `ProviderRefusal` is set.
 - A refusal by the package's rules keeps the binding cookie when it says `allowsAnotherAccount: true`.
 - Call `AddOpenIdConnectCodeFlowDependencies()` instead of `AddOpenIdConnectProviderHttpClient()`, which it includes. Without it, expired rows stay in the store.

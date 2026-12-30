@@ -38,10 +38,17 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <inheritdoc />
         public async Task<OpenIdConnectAuthCompletionResult> CompleteAsync(OpenIdConnectAuthorizationResponse response, string expectedCallerBinding, HttpContext httpContext, CancellationToken cancellationToken = default)
         {
-            // No rules of its own, so nothing to refuse with. The flow keeps one entry point rather than gaining another
-            // without the rules, so that no provider package can leave its own out by picking the shorter one.
-            return OpenIdConnectAuthCompletionResult.From(await _flow.CompleteAsync<OpenIdConnectAuthCompletionResult>(
-                response, expectedCallerBinding, _resolver, _ => null, _completedFlows, httpContext, cancellationToken));
+            // No rules of its own: the token's identity is the account, and every one is accepted. The flow keeps one entry
+            // point rather than gaining another without the rules, so that no provider package can leave its own out by
+            // picking the shorter one.
+            return OpenIdConnectAuthCompletionResult.From(await _flow.CompleteAsync(
+                response,
+                expectedCallerBinding,
+                _resolver,
+                OpenIdConnectProviderDecision<OpenIdConnectUserInfo, OpenIdConnectAuthCompletionResult>.Accept,
+                _completedFlows,
+                httpContext,
+                cancellationToken));
         }
     }
 }

@@ -67,34 +67,21 @@ namespace EasyReasy.Auth.Microsoft
             ArgumentNullException.ThrowIfNull(expectedCallerBinding);
             ArgumentNullException.ThrowIfNull(httpContext);
 
-            // The flow runs the rules once the token has validated, so this is null only when it did not.
-            MicrosoftUserInfo? userInfo = null;
-            OpenIdConnectCodeFlowResult<MicrosoftAuthCompletionResult> result = await _flow.CompleteAsync(
-                response,
-                expectedCallerBinding,
-                _resolver,
-                token =>
-                {
-                    userInfo = ReadIdentity(token);
-                    return CheckAccount(userInfo, MicrosoftAuthority.GetRequiredTenantId(token.ProviderKey));
-                },
-                _completedFlows,
-                httpContext,
-                cancellationToken);
+            OpenIdConnectCodeFlowResult<MicrosoftUserInfo, MicrosoftAuthCompletionResult> result = await _flow.CompleteAsync(
+                response, expectedCallerBinding, _resolver, CheckAccount, _completedFlows, httpContext, cancellationToken);
+            if (result.Success)
+            {
+                return MicrosoftAuthCompletionResult.Succeeded(result.Identity, result.IdToken, result.IdTokenSigningKey, result.BeganAt.Value);
+            }
+
             if (result.ProviderRefusal != null)
             {
                 return result.ProviderRefusal;
             }
 
-            if (result.Success && userInfo != null)
-            {
-                return MicrosoftAuthCompletionResult.Succeeded(userInfo, result.IdToken, result.IdTokenSigningKey, result.BeganAt.Value);
-            }
-
             OpenIdConnectAuthFailureReason reason = result.FailureReason
                 ?? throw new UnreachableException("A result that is neither a success nor this package's refusal has the flow's reason.");
-            // Expiry while completing is a failure of the flow, reported without the account that was read.
-            if (userInfo == null || result.UserInfo == null)
+            if (result.Identity == null)
             {
                 return MicrosoftAuthCompletionResult.Failed(reason);
             }
@@ -102,8 +89,8 @@ namespace EasyReasy.Auth.Microsoft
             // A refusal of the authentication context is the context's own Entra reason; every other rule's refusal passes
             // through as the flow gave it.
             return MicrosoftAuthenticationContextRule.IsRefusalOfTheContext(reason)
-                ? MicrosoftAuthCompletionResult.Refused(MicrosoftAuthFailureReason.MissingAuthenticationContext, userInfo)
-                : MicrosoftAuthCompletionResult.Refused(reason, userInfo);
+                ? MicrosoftAuthCompletionResult.Refused(MicrosoftAuthFailureReason.MissingAuthenticationContext, result.Identity)
+                : MicrosoftAuthCompletionResult.Refused(reason, result.Identity);
         }
 
         /// <summary>
@@ -111,18 +98,20 @@ namespace EasyReasy.Auth.Microsoft
         /// rules. The flow runs them before its own, so a refused account is reported for its tenant first, and before it
         /// claims the flow, so a refused account leaves the flow to be completed with another.
         /// </summary>
-        /// <returns>The refusal, or null to accept the account.</returns>
-        private OpenIdConnectProviderRefusal<MicrosoftAuthCompletionResult>? CheckAccount(MicrosoftUserInfo? userInfo, Guid? requiredTenantId)
+        /// <returns>The account, or the refusal as this service returns it.</returns>
+        private OpenIdConnectProviderDecision<MicrosoftUserInfo, MicrosoftAuthCompletionResult> CheckAccount(OpenIdConnectUserInfo token)
         {
+            MicrosoftUserInfo? userInfo = ReadIdentity(token);
             if (userInfo == null)
             {
-                return new OpenIdConnectProviderRefusal<MicrosoftAuthCompletionResult>(
+                return OpenIdConnectProviderDecision<MicrosoftUserInfo, MicrosoftAuthCompletionResult>.Refuse(
                     MicrosoftAuthCompletionResult.Failed(OpenIdConnectAuthFailureReason.InvalidToken), allowsAnotherAccount: false);
             }
 
-            return CheckTenantRules(userInfo, requiredTenantId) is MicrosoftAuthFailureReason reason
-                ? new OpenIdConnectProviderRefusal<MicrosoftAuthCompletionResult>(MicrosoftAuthCompletionResult.Refused(reason, userInfo), allowsAnotherAccount: true)
-                : null;
+            return CheckTenantRules(userInfo, MicrosoftAuthority.GetRequiredTenantId(token.ProviderKey)) is MicrosoftAuthFailureReason reason
+                ? OpenIdConnectProviderDecision<MicrosoftUserInfo, MicrosoftAuthCompletionResult>.Refuse(
+                    MicrosoftAuthCompletionResult.Refused(reason, userInfo), allowsAnotherAccount: true)
+                : OpenIdConnectProviderDecision<MicrosoftUserInfo, MicrosoftAuthCompletionResult>.Accept(userInfo);
         }
 
         /// <summary>

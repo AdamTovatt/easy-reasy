@@ -117,16 +117,16 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// The application-facing form of the shared flow's outcome: the identity only on success, the account alone on a
         /// refusal of a genuine token. The application's flow has no provider rules, so a refusal is always the flow's.
         /// </summary>
-        internal static OpenIdConnectAuthCompletionResult From(OpenIdConnectCodeFlowResult<OpenIdConnectAuthCompletionResult> result)
+        internal static OpenIdConnectAuthCompletionResult From(OpenIdConnectCodeFlowResult<OpenIdConnectUserInfo, OpenIdConnectAuthCompletionResult> result)
         {
             if (result.Success)
             {
-                return Succeeded(result.UserInfo, result.IdToken, result.IdTokenSigningKey, result.BeganAt.Value);
+                return Succeeded(result.Identity, result.IdToken, result.IdTokenSigningKey, result.BeganAt.Value);
             }
 
             OpenIdConnectAuthFailureReason reason = result.FailureReason
                 ?? throw new UnreachableException("A flow without provider rules is refused with a reason of its own.");
-            return result.UserInfo != null ? Refused(reason, result.UserInfo.Identity) : Failed(reason);
+            return result.Identity != null ? Refused(reason, result.Identity.Identity) : Failed(reason);
         }
 
         /// <summary>

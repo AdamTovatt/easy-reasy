@@ -225,25 +225,30 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <remarks>
         /// Only a completion that passed every check claims the flow, so a refused account leaves the state unused. The
         /// binding cookie of a state that can be opened is cleared by every outcome but one: a refusal by
-        /// <paramref name="checkProviderRules"/> that <see cref="OpenIdConnectProviderRefusal{TRefusal}.AllowsAnotherAccount"/>
-        /// keeps it, so the person can go back to the provider and complete the same flow with an account the rules accept.
+        /// <paramref name="checkProviderRules"/> whose
+        /// <see cref="OpenIdConnectProviderDecision{TIdentity, TRefusal}.AllowsAnotherAccount"/> is true keeps it, so the
+        /// person can go back to the provider and complete the same flow with an account the rules accept.
         /// </remarks>
-        /// <typeparam name="TProviderRefusal">What the package refuses an account with, handed back as
-        /// <see cref="OpenIdConnectCodeFlowResult{TProviderRefusal}.ProviderRefusal"/>.</typeparam>
+        /// <typeparam name="TIdentity">The package's own type for an account, handed back as
+        /// <see cref="OpenIdConnectCodeFlowResult{TIdentity, TRefusal}.Identity"/>.</typeparam>
+        /// <typeparam name="TRefusal">What the package refuses with, handed back as
+        /// <see cref="OpenIdConnectCodeFlowResult{TIdentity, TRefusal}.ProviderRefusal"/>.</typeparam>
         /// <param name="response">The code, state and <c>iss</c> from the redirect, and the redirect URI it arrived at.</param>
         /// <param name="expectedCallerBinding">The caller binding the completing endpoint begins its own flows with. A flow
         /// begun with another is refused as <see cref="OpenIdConnectAuthFailureReason.CallerBindingMismatch"/> before its
         /// code is redeemed, so an endpoint never accepts a flow begun by another endpoint with other rules.</param>
         /// <param name="resolver">Resolves the provider key sealed in the state.</param>
-        /// <param name="checkProviderRules">The package's own rules for a validated token's account, such as which tenants
-        /// it accepts: null to accept it, or the refusal and whether it allows another account. Runs before the flow's own rules, so an account is refused for
-        /// what it is before it is refused for how it signed in. A package without rules returns null.</param>
+        /// <param name="checkProviderRules">Reads the account from a validated token and applies the package's own rules to
+        /// it, such as which tenants it accepts: accepts it, or refuses it and says whether another account may be tried.
+        /// Runs before the flow's own rules, so an account is refused for what it is before it is refused for how it signed
+        /// in.</param>
         /// <param name="completedFlows">The application's record of completed flows, which every completion goes through,
         /// so no package can leave it out.</param>
         /// <param name="httpContext">The request from the browser completing the flow; its binding cookie is read from the
         /// request and cleared on the response, except as the remarks say.</param>
         /// <param name="cancellationToken">Cancels the calls to the provider and the store.</param>
-        /// <returns>The outcome, with the validated identity whenever a genuine account was refused.</returns>
+        /// <returns>The outcome, with the account the package accepted on success and when the flow's own rules refused
+        /// it.</returns>
         /// <exception cref="HttpRequestException">The provider's token endpoint could not be reached, or answered with an
         /// unsuccessful status other than 400 or 401 (a server error, or a 429 throttle). An outage is not a refusal, so it
         /// is not reported as one.</exception>
@@ -253,15 +258,16 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// longer than 1 MiB.</exception>
         /// <exception cref="TaskCanceledException">The token endpoint did not answer in full within the
         /// <see cref="HttpClientName"/> client's timeout.</exception>
-        public async Task<OpenIdConnectCodeFlowResult<TProviderRefusal>> CompleteAsync<TProviderRefusal>(
+        public async Task<OpenIdConnectCodeFlowResult<TIdentity, TRefusal>> CompleteAsync<TIdentity, TRefusal>(
             OpenIdConnectAuthorizationResponse response,
             string expectedCallerBinding,
             IOpenIdConnectProviderResolver resolver,
-            Func<OpenIdConnectUserInfo, OpenIdConnectProviderRefusal<TProviderRefusal>?> checkProviderRules,
+            Func<OpenIdConnectUserInfo, OpenIdConnectProviderDecision<TIdentity, TRefusal>> checkProviderRules,
             ICompletedFlowStore completedFlows,
             HttpContext httpContext,
             CancellationToken cancellationToken = default)
-            where TProviderRefusal : class
+            where TIdentity : class
+            where TRefusal : class
         {
             ArgumentNullException.ThrowIfNull(response);
             ArgumentNullException.ThrowIfNull(expectedCallerBinding);
@@ -273,7 +279,7 @@ namespace EasyReasy.Auth.OpenIdConnect
             OpenIdConnectState? flow = _stateSealer.Open<OpenIdConnectState>(response.State);
             if (flow == null)
             {
-                return OpenIdConnectCodeFlowResult<TProviderRefusal>.Failed(OpenIdConnectAuthFailureReason.InvalidState);
+                return OpenIdConnectCodeFlowResult<TIdentity, TRefusal>.Failed(OpenIdConnectAuthFailureReason.InvalidState);
             }
 
             FlowBinding binding = new FlowBinding(flow.FlowId, flow.BindingCookieHash);
@@ -284,13 +290,14 @@ namespace EasyReasy.Auth.OpenIdConnect
                 OpenIdConnectIdTokenValidationResult validation = await RedeemAsync(flow, bindingCheck, response, expectedCallerBinding, resolver, cancellationToken);
                 if (!validation.IsValid)
                 {
-                    return OpenIdConnectCodeFlowResult<TProviderRefusal>.Failed(validation.FailureReason.Value);
+                    return OpenIdConnectCodeFlowResult<TIdentity, TRefusal>.Failed(validation.FailureReason.Value);
                 }
 
-                if (checkProviderRules(validation.UserInfo) is OpenIdConnectProviderRefusal<TProviderRefusal> providerRefusal)
+                OpenIdConnectProviderDecision<TIdentity, TRefusal> decision = checkProviderRules(validation.UserInfo);
+                if (!decision.IsAccepted)
                 {
-                    allowsAnotherAccount = providerRefusal.AllowsAnotherAccount;
-                    return OpenIdConnectCodeFlowResult<TProviderRefusal>.RefusedByProvider(providerRefusal.Refusal, validation.UserInfo);
+                    allowsAnotherAccount = decision.AllowsAnotherAccount;
+                    return OpenIdConnectCodeFlowResult<TIdentity, TRefusal>.RefusedByProvider(decision.Refusal);
                 }
 
                 // Freshness last, so a token that is both stale and of the wrong kind is reported for its kind.
@@ -298,23 +305,23 @@ namespace EasyReasy.Auth.OpenIdConnect
                     ?? ToRefusal(ReadFreshness(flow).Check(validation.UserInfo.AuthenticationTime, _timeProvider));
                 if (refusal is OpenIdConnectAuthFailureReason refusalReason)
                 {
-                    return OpenIdConnectCodeFlowResult<TProviderRefusal>.Refused(refusalReason, validation.UserInfo);
+                    return OpenIdConnectCodeFlowResult<TIdentity, TRefusal>.Refused(refusalReason, decision.Identity);
                 }
 
                 // After every rule, so only a completion that passed them uses the flow up.
                 if (!await completedFlows.TryClaimAsync(flow.FlowId, DateTimeOffset.FromUnixTimeSeconds(flow.ExpiresAtUnixSeconds).UtcDateTime, cancellationToken))
                 {
-                    return OpenIdConnectCodeFlowResult<TProviderRefusal>.Refused(OpenIdConnectAuthFailureReason.StateAlreadyCompleted, validation.UserInfo);
+                    return OpenIdConnectCodeFlowResult<TIdentity, TRefusal>.Refused(OpenIdConnectAuthFailureReason.StateAlreadyCompleted, decision.Identity);
                 }
 
                 // Checked again once the claim is made, not before it: a record is dropped only after the expiry, so a claim
                 // won before the expiry is the first, and one won after it may not be.
                 if (IsExpired(flow))
                 {
-                    return OpenIdConnectCodeFlowResult<TProviderRefusal>.Failed(OpenIdConnectAuthFailureReason.ExpiredState);
+                    return OpenIdConnectCodeFlowResult<TIdentity, TRefusal>.Failed(OpenIdConnectAuthFailureReason.ExpiredState);
                 }
 
-                return OpenIdConnectCodeFlowResult<TProviderRefusal>.Succeeded(validation.UserInfo, validation.IdToken, validation.SigningKey, DateTimeOffset.FromUnixTimeSeconds(flow.BeganAtUnixSeconds));
+                return OpenIdConnectCodeFlowResult<TIdentity, TRefusal>.Succeeded(decision.Identity, validation.IdToken, validation.SigningKey, DateTimeOffset.FromUnixTimeSeconds(flow.BeganAtUnixSeconds));
             }
             finally
             {
