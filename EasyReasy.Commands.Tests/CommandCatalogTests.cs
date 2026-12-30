@@ -119,7 +119,7 @@ namespace EasyReasy.Commands.Tests
 
             CommandDefinition<int> outer = shared.Within<int>(number => $"context {number}");
             CommandLineNaming naming = new CommandLineNaming("app", new[] { outer });
-            CommandBinder.Bind(outer, CommandLineInput.Read(outer, new[] { "--name", "x" }, naming), naming, 7);
+            CommandBinder.Bind(outer, CommandLineInput.Read(outer, new[] { "--name", "x" }, naming), naming, () => 7);
 
             Assert.AreEqual("context 7 x", seen);
             Assert.AreEqual("app rooms list [--name <text>]", naming.Usage(outer));

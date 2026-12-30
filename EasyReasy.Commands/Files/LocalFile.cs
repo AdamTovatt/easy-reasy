@@ -26,15 +26,10 @@ namespace EasyReasy.Commands
         /// </summary>
         /// <param name="path">The path the command was given.</param>
         /// <returns>The file.</returns>
-        /// <exception cref="CommandException">If the path is empty, or there is no file there.</exception>
+        /// <exception cref="CommandException">If there is no file there.</exception>
         public static LocalFile Existing(LocalPath path)
         {
-            if (path.Value.Length == 0)
-            {
-                throw new CommandException("An empty path names no file.");
-            }
-
-            FileInfo info = new FileInfo(path.Value);
+            FileInfo info = new FileInfo(path.FullPath);
 
             return info.Exists ? new LocalFile(info) : throw new CommandException($"No file at {info.FullName}.");
         }

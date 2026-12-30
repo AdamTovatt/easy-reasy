@@ -49,6 +49,7 @@ jobs:
           auth-saml)     PROJECT="EasyReasy.Auth.Saml";           TEST_PROJECT="EasyReasy.Auth.Saml.Tests" ;;
           auth-testing)  PROJECT="EasyReasy.Auth.Testing";        TEST_PROJECT="EasyReasy.Auth.Testing.Tests" ;;
           byteshelf)     PROJECT="EasyReasy.ByteShelfProvider";   TEST_PROJECT="EasyReasy.ByteShelfProvider.Tests" ;;
+          commands)      PROJECT="EasyReasy.Commands";            TEST_PROJECT="EasyReasy.Commands.Tests" ;;
           env)           PROJECT="EasyReasy.EnvironmentVariables"; TEST_PROJECT="EasyReasy.EnvironmentVariables.Tests" ;;
           plugins)       PROJECT="EasyReasy.Plugins";             TEST_PROJECT="EasyReasy.Plugins.Tests" ;;
           vectorstorage) PROJECT="EasyReasy.VectorStorage";       TEST_PROJECT="EasyReasy.VectorStorage.Tests" ;;

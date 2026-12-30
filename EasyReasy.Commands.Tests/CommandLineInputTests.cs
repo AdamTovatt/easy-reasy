@@ -8,12 +8,20 @@ namespace EasyReasy.Commands.Tests
         private const string Usage =
             "Usage: app things change <thingId> <otherId>... [--name <text>] --kind <kind> [--count <number>] [--tag <tagId>]... [--archived] --body <file.json>";
 
+        private readonly string _bodyPath = Path.GetTempFileName();
+
+        [TestCleanup]
+        public void DeleteBody()
+        {
+            File.Delete(_bodyPath);
+        }
+
         [TestMethod]
         public void Read_FlagsAmongPositionals_GivesEachArgumentItsValues()
         {
             CommandArguments arguments = Binding.FromCommandLine(
                 ThingCommand.Definition,
-                "--name", "Office", Binding.Id.ToString(), "--archived", "o1", "--tag", "t1", "o2", "--tag", "t2", "--kind", "k", "--count", "-3", "--body", "b.json");
+                "--name", "Office", Binding.Id.ToString(), "--archived", "o1", "--tag", "t1", "o2", "--tag", "t2", "--kind", "k", "--count", "-3", "--body", _bodyPath);
 
             Assert.AreEqual(Binding.Id, arguments.Get(ThingCommand.ThingId));
             CollectionAssert.AreEqual(new[] { "o1", "o2" }, arguments.Get(ThingCommand.OtherIds).ToArray());
@@ -27,7 +35,7 @@ namespace EasyReasy.Commands.Tests
         [TestMethod]
         public void Read_OptionalFlagsLeftOut_ReadAsAbsent()
         {
-            CommandArguments arguments = Binding.FromCommandLine(ThingCommand.Definition, Binding.Id.ToString(), "o", "--kind", "k", "--body", "b.json");
+            CommandArguments arguments = Binding.FromCommandLine(ThingCommand.Definition, Binding.Id.ToString(), "o", "--kind", "k", "--body", _bodyPath);
 
             Assert.IsNull(arguments.Get(ThingCommand.Name));
             Assert.IsNull(arguments.Get(ThingCommand.Count));
@@ -61,66 +69,52 @@ namespace EasyReasy.Commands.Tests
         }
 
         [TestMethod]
-        public void Read_BodyFile_IsReadAsWrittenWhenTheCommandReadsIt()
+        public void Bind_BodyFile_IsReadAsWritten()
         {
-            string path = Path.GetTempFileName();
-            try
-            {
-                string json = "{ \"a\": null }\n";
-                File.WriteAllText(path, json);
+            string json = "{ \"a\": null }\n";
+            File.WriteAllText(_bodyPath, json);
 
-                RequestBody body = Binding.FromCommandLine(Binding.Taking(ThingCommand.Body), "--body", path).Get(ThingCommand.Body);
+            RequestBody body = Binding.FromCommandLine(Binding.Taking(ThingCommand.Body), "--body", _bodyPath).Get(ThingCommand.Body);
 
-                Assert.AreEqual(json, body.Json);
-                Assert.AreEqual(path, body.Origin.Subject);
-                Assert.AreEqual("The body file's", body.Origin.Possessive);
-            }
-            finally
-            {
-                File.Delete(path);
-            }
+            Assert.AreEqual(json, body.Json);
+            Assert.AreEqual(_bodyPath, body.Origin.Subject);
+            Assert.AreEqual("The body file's", body.Origin.Possessive);
         }
 
         [TestMethod]
-        public void Read_NoSuchBodyFile_IsRefusedOnlyOnceTheBodyIsRead()
+        public void Bind_NoSuchBodyFile_IsRefusedAfterTheArgumentsDeclaredBeforeIt()
         {
             // So that an id refused before it is what the caller hears of, as it is in a tool call.
             string path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.json");
-            CommandArguments arguments = Binding.FromCommandLine(Binding.Taking(ThingCommand.Body), "--body", path);
+            CommandDefinition<string> command = Binding.Taking(ThingCommand.ThingId, ThingCommand.Body);
 
-            CommandException exception = Assert.ThrowsException<CommandException>(() => arguments.Get(ThingCommand.Body));
+            CommandException badId = Assert.ThrowsException<CommandException>(() => Binding.FromCommandLine(command, "x", "--body", path));
+            CommandException noFile = Assert.ThrowsException<CommandException>(
+                () => Binding.FromCommandLine(command, Binding.Id.ToString(), "--body", path));
 
-            Assert.AreEqual($"No file at {path}.", exception.Message);
+            StringAssert.StartsWith(badId.Message, "thingId takes an id (a GUID), not 'x'.");
+            Assert.AreEqual($"No file at {path}.", noFile.Message);
         }
 
         [TestMethod]
-        public void Read_EmptyBodyPath_IsRefusedAsTheCallersMistake()
+        public void Bind_EmptyBodyPath_IsRefusedAsTheCallersMistake()
         {
-            CommandArguments arguments = Binding.FromCommandLine(Binding.Taking(ThingCommand.Body), "--body", string.Empty);
-
-            CommandException exception = Assert.ThrowsException<CommandException>(() => arguments.Get(ThingCommand.Body));
+            CommandException exception = Assert.ThrowsException<CommandException>(
+                () => Binding.FromCommandLine(Binding.Taking(ThingCommand.Body), "--body", string.Empty));
 
             Assert.AreEqual("An empty path names no file.", exception.Message);
         }
 
         [TestMethod]
-        public void Read_BodyFileThatCannotBeRead_IsRefusedNamingIt()
+        public void Bind_BodyFileThatCannotBeRead_IsRefusedNamingIt()
         {
-            string path = Path.GetTempFileName();
-            try
-            {
-                // Held open with no sharing, which a reader is refused on every platform.
-                using FileStream held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-                CommandArguments arguments = Binding.FromCommandLine(Binding.Taking(ThingCommand.Body), "--body", path);
+            // Held open with no sharing, which a reader is refused on every platform.
+            using FileStream held = new FileStream(_bodyPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
 
-                CommandException exception = Assert.ThrowsException<CommandException>(() => arguments.Get(ThingCommand.Body));
+            CommandException exception = Assert.ThrowsException<CommandException>(
+                () => Binding.FromCommandLine(Binding.Taking(ThingCommand.Body), "--body", _bodyPath));
 
-                StringAssert.StartsWith(exception.Message, $"{path} could not be read: ");
-            }
-            finally
-            {
-                File.Delete(path);
-            }
+            StringAssert.StartsWith(exception.Message, $"{_bodyPath} could not be read: ");
         }
     }
 }

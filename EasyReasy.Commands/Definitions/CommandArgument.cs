@@ -28,11 +28,16 @@ namespace EasyReasy.Commands
         /// <summary>
         /// How the argument is given.
         /// </summary>
-        public ArgumentKind Kind { get; }
+        internal ArgumentKind Kind { get; }
 
         /// <summary>
         /// Whether the command cannot run without it.
         /// </summary>
         public bool IsRequired { get; }
+
+        /// <summary>
+        /// Converts what was given for the argument: to a <c>T</c>, for an <see cref="ICommandArgument{T}"/>.
+        /// </summary>
+        internal abstract object? Convert(GivenArgument given);
     }
 }

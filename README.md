@@ -22,6 +22,9 @@ As the system grew, **EasyReasy.ByteShelfProvider** was added to extend the same
 ### Plugins
 **EasyReasy.Plugins** lets a server take plugins from folders, generic over the server's own plugin contract. As everywhere else, problems show at startup: a plugin that cannot be loaded is skipped with the reason.
 
+### Commands
+**EasyReasy.Commands** lets an application define a command once and offer it both in a CLI and as a tool for an agent. The usage, the help and the tool's input schema all come from the definition, and definitions are checked at startup.
+
 ## Projects
 
 | Project | Package | Description |
@@ -38,6 +41,7 @@ As the system grew, **EasyReasy.ByteShelfProvider** was added to extend the same
 | [EasyReasy.Auth.Testing](EasyReasy.Auth.Testing/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.Auth.Testing-blue.svg)](https://www.nuget.org/packages/EasyReasy.Auth.Testing) | Test helpers for EasyReasy.Auth apps: a software WebAuthn authenticator, to test passkey and security-key endpoints against the real verifier, and an OAuth test client with an in-memory store and a metadata document server, to drive the OAuth 2.1 authorization server end to end; never referenced from production code |
 | [EasyReasy.Plugins](EasyReasy.Plugins/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.Plugins-blue.svg)](https://www.nuget.org/packages/EasyReasy.Plugins) | Loads plugins into an ASP.NET Core server from folders at startup: services, controllers and web UI files, each plugin with its own packages |
 | [@easyreasy/plugin-build](EasyReasy.Plugins.Build/README.md) | [![npm](https://img.shields.io/badge/npm-@easyreasy/plugin--build-blue.svg)](https://www.npmjs.com/package/@easyreasy/plugin-build) | Builds the web UI half of the plugins EasyReasy.Plugins loads (npm) |
+| [EasyReasy.Commands](EasyReasy.Commands/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.Commands-blue.svg)](https://www.nuget.org/packages/EasyReasy.Commands) | Commands defined once and offered in a CLI and as tools for an agent, with typed arguments, usage and input schemas read off the definition |
 | [EasyReasy.VectorStorage](EasyReasy.VectorStorage/README.md) | [![NuGet](https://img.shields.io/badge/nuget-EasyReasy.VectorStorage-blue.svg)](https://www.nuget.org/packages/EasyReasy.VectorStorage) | High-performance vector similarity search with cosine similarity |
 
 

@@ -6,17 +6,17 @@ namespace EasyReasy.Commands
     /// <typeparam name="T">What the flag is read as.</typeparam>
     public sealed class FlagDefinition<T> : FlagDefinition, ICommandArgument<T>
     {
-        private readonly Func<GivenArgument, T> _read;
+        private readonly Func<GivenArgument, T> _convert;
 
-        internal FlagDefinition(string name, string valueName, ArgumentKind kind, bool isRequired, Func<GivenArgument, T> read)
+        internal FlagDefinition(string name, string valueName, ArgumentKind kind, bool isRequired, Func<GivenArgument, T> convert)
             : base(name, valueName, kind, isRequired)
         {
-            _read = read;
+            _convert = convert;
         }
 
-        T ICommandArgument<T>.Read(GivenArgument given)
+        internal override object? Convert(GivenArgument given)
         {
-            return _read(given);
+            return _convert(given);
         }
     }
 }

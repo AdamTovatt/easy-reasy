@@ -12,14 +12,14 @@ namespace EasyReasy.Commands.Tests
         public static CommandArguments FromCommandLine(CommandDefinition<string> command, params string[] args)
         {
             CommandLineNaming naming = new CommandLineNaming("app", new[] { command });
-            return Built(CommandBinder.Bind(command, CommandLineInput.Read(command, args, naming), naming, "context"));
+            return Built(CommandBinder.Bind(command, CommandLineInput.Read(command, args, naming), naming, () => "context"));
         }
 
         public static CommandArguments FromToolCall(CommandDefinition<string> command, string argumentsJson)
         {
             ToolNaming naming = new ToolNaming(new[] { command });
             Dictionary<string, JsonElement>? arguments = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(argumentsJson);
-            return Built(CommandBinder.Bind(command, ToolInput.Read(command, arguments, naming), naming, "context"));
+            return Built(CommandBinder.Bind(command, ToolInput.Read(command, arguments, naming), naming, () => "context"));
         }
 
         /// <summary>
