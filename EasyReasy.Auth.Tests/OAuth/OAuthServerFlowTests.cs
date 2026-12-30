@@ -101,6 +101,21 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
+        public async Task Refresh_Twice_LinksEachNewTokenToTheOnePresented()
+        {
+            await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();
+            HostedOAuthServer.ConnectedClient connected = await server.ConnectPublicClientAsync();
+
+            OAuthTestTokens first = await server.OAuth.RefreshAsync(connected.Client, connected.Tokens.RefreshToken);
+            OAuthTestTokens second = await server.OAuth.RefreshAsync(connected.Client, first.RefreshToken);
+
+            Dictionary<string, string?> links = server.Store.RefreshTokens.ToDictionary(token => token.TokenHash, token => token.ReplacesTokenHash);
+            Assert.IsNull(links[SecureToken.Hash(connected.Tokens.RefreshToken)]);
+            Assert.AreEqual(SecureToken.Hash(connected.Tokens.RefreshToken), links[SecureToken.Hash(first.RefreshToken)]);
+            Assert.AreEqual(SecureToken.Hash(first.RefreshToken), links[SecureToken.Hash(second.RefreshToken)]);
+        }
+
+        [TestMethod]
         public async Task Approve_GrantCarryingAClientIdClaim_IsDroppedForTheRealClient()
         {
             await using HostedOAuthServer server = await HostedOAuthServer.StartAsync();

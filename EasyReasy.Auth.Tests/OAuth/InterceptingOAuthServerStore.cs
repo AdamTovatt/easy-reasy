@@ -5,7 +5,7 @@ namespace EasyReasy.Auth.Tests
     /// and lets a test run something just before the next refresh token is stored, to put another request in the middle
     /// of a redemption, or make the next sweep's delete fail.
     /// </summary>
-    internal sealed class InterceptingOAuthServerStore : IOAuthServerStore
+    internal class InterceptingOAuthServerStore : IOAuthServerStore
     {
         private readonly InMemoryOAuthServerStore _inner;
         private Func<Task>? _beforeNextRefreshTokenStore;
@@ -38,7 +38,7 @@ namespace EasyReasy.Auth.Tests
             _beforeNextRefreshTokenStore = action;
         }
 
-        public async Task StoreRefreshTokenAsync(OAuthRefreshToken refreshToken, CancellationToken cancellationToken = default)
+        public virtual async Task StoreRefreshTokenAsync(OAuthRefreshToken refreshToken, CancellationToken cancellationToken = default)
         {
             Func<Task>? action = Interlocked.Exchange(ref _beforeNextRefreshTokenStore, null);
             if (action != null)
@@ -65,11 +65,13 @@ namespace EasyReasy.Auth.Tests
 
         public Task<bool> RedeemAuthorizationCodeAsync(string codeHash, DateTime redeemedAt, CancellationToken cancellationToken = default) => _inner.RedeemAuthorizationCodeAsync(codeHash, redeemedAt, cancellationToken);
 
-        public Task<OAuthRefreshToken?> GetRefreshTokenAsync(string tokenHash, CancellationToken cancellationToken = default) => _inner.GetRefreshTokenAsync(tokenHash, cancellationToken);
+        public virtual Task<OAuthRefreshToken?> GetRefreshTokenAsync(string tokenHash, CancellationToken cancellationToken = default) => _inner.GetRefreshTokenAsync(tokenHash, cancellationToken);
 
         public Task<bool> ConsumeRefreshTokenAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default) => _inner.ConsumeRefreshTokenAsync(tokenHash, consumedAt, cancellationToken);
 
-        public Task InvalidateRefreshTokenFamilyAsync(string familyId, CancellationToken cancellationToken = default) => _inner.InvalidateRefreshTokenFamilyAsync(familyId, cancellationToken);
+        public virtual Task ConsumeSupersededRefreshTokensAsync(string familyId, string presentedTokenHash, DateTime consumedAt, CancellationToken cancellationToken = default) => _inner.ConsumeSupersededRefreshTokensAsync(familyId, presentedTokenHash, consumedAt, cancellationToken);
+
+        public virtual Task InvalidateRefreshTokenFamilyAsync(string familyId, CancellationToken cancellationToken = default) => _inner.InvalidateRefreshTokenFamilyAsync(familyId, cancellationToken);
 
         public Task InvalidateAuthorizationCodeAsync(string codeHash, CancellationToken cancellationToken = default) => _inner.InvalidateAuthorizationCodeAsync(codeHash, cancellationToken);
 

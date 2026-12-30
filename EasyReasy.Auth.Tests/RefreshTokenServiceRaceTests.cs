@@ -74,6 +74,8 @@ namespace EasyReasy.Auth.Tests
 
             public Task<bool> MarkAsConsumedAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default) => Inner.MarkAsConsumedAsync(tokenHash, consumedAt, cancellationToken);
 
+            public Task ConsumeSupersededAsync(string familyId, string presentedTokenHash, DateTime consumedAt, CancellationToken cancellationToken = default) => Inner.ConsumeSupersededAsync(familyId, presentedTokenHash, consumedAt, cancellationToken);
+
             public Task InvalidateFamilyAsync(string familyId, CancellationToken cancellationToken = default) => Inner.InvalidateFamilyAsync(familyId, cancellationToken);
 
             public Task<int> InvalidateAllFamiliesForUserAsync(string subject, CancellationToken cancellationToken = default) => Inner.InvalidateAllFamiliesForUserAsync(subject, cancellationToken);

@@ -194,6 +194,19 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
+        public async Task RefreshAsync_Twice_ShouldLinkEachNewTokenToTheOnePresented()
+        {
+            string rawToken = await _service.CreateRefreshTokenAsync("user-1", "user", null, null);
+
+            RefreshResult first = await _service.RefreshAsync(rawToken, _jwtTokenService);
+            RefreshResult second = await _service.RefreshAsync(first.NewRefreshToken!, _jwtTokenService);
+
+            Assert.IsNull(_store.Tokens[SecureToken.Hash(rawToken)].ReplacesTokenHash);
+            Assert.AreEqual(SecureToken.Hash(rawToken), _store.Tokens[SecureToken.Hash(first.NewRefreshToken!)].ReplacesTokenHash);
+            Assert.AreEqual(SecureToken.Hash(first.NewRefreshToken!), _store.Tokens[SecureToken.Hash(second.NewRefreshToken!)].ReplacesTokenHash);
+        }
+
+        [TestMethod]
         public async Task RefreshAsync_WithValidToken_ShouldPreserveClaimsAndRoles()
         {
             List<Claim> claims = new List<Claim> { new Claim("tenant_id", "tenant-42") };

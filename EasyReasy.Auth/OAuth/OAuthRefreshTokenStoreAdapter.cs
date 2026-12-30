@@ -36,6 +36,7 @@ namespace EasyReasy.Auth
             {
                 TokenHash = refreshToken.TokenHash,
                 FamilyId = refreshToken.FamilyId,
+                ReplacesTokenHash = refreshToken.ReplacesTokenHash,
                 GrantId = _grantId,
                 ClientId = _clientId,
                 Subject = refreshToken.Subject,
@@ -67,6 +68,7 @@ namespace EasyReasy.Auth
                 Subject = row.Subject,
                 AuthType = row.AuthType,
                 FamilyId = row.FamilyId,
+                ReplacesTokenHash = row.ReplacesTokenHash,
                 CreatedAt = row.CreatedAt,
                 ExpiresAt = row.ExpiresAt,
                 ConsumedAt = row.ConsumedAt,
@@ -80,6 +82,12 @@ namespace EasyReasy.Auth
         public Task<bool> MarkAsConsumedAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default)
         {
             return _store.ConsumeRefreshTokenAsync(tokenHash, consumedAt, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task ConsumeSupersededAsync(string familyId, string presentedTokenHash, DateTime consumedAt, CancellationToken cancellationToken = default)
+        {
+            return _store.ConsumeSupersededRefreshTokensAsync(familyId, presentedTokenHash, consumedAt, cancellationToken);
         }
 
         /// <inheritdoc />

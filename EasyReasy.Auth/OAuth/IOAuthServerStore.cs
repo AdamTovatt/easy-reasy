@@ -106,6 +106,18 @@ namespace EasyReasy.Auth
         Task<bool> ConsumeRefreshTokenAsync(string tokenHash, DateTime consumedAt, CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// Marks every unconsumed refresh token of a family as consumed, except the presented one and those issued in
+        /// exchange for it (whose <see cref="OAuthRefreshToken.ReplacesTokenHash"/> is
+        /// <paramref name="presentedTokenHash"/>). The contract is
+        /// <see cref="IRefreshTokenRotationStore.ConsumeSupersededAsync"/>'s, the null-safe exclusion included.
+        /// </summary>
+        /// <param name="familyId">The family of the presented token.</param>
+        /// <param name="presentedTokenHash">The SHA-256 hash of the presented refresh token.</param>
+        /// <param name="consumedAt">The UTC time to mark the tokens consumed at.</param>
+        /// <param name="cancellationToken">A token to cancel the operation.</param>
+        Task ConsumeSupersededRefreshTokensAsync(string familyId, string presentedTokenHash, DateTime consumedAt, CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// Invalidates every refresh token in a family, consumed ones included: on reuse of a consumed token, on a second
         /// redemption of the code the family came from, or on revocation by the client.
         /// </summary>

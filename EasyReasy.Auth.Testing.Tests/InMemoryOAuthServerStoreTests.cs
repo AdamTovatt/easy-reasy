@@ -28,6 +28,18 @@ namespace EasyReasy.Auth.Testing.Tests
         }
 
         [TestMethod]
+        public async Task CheckOAuthServerStoreAsync_InMemoryStore_PassesUnderTheIdsGiven()
+        {
+            InMemoryOAuthServerStore store = new InMemoryOAuthServerStore();
+
+            await StoreContract.CheckOAuthServerStoreAsync(store, "client-1", "grant-1", "person-1");
+
+            Assert.AreEqual("client-1", store.RefreshTokens.Select(token => token.ClientId).Distinct().Single());
+            Assert.AreEqual("grant-1", store.RefreshTokens.Select(token => token.GrantId).Distinct().Single());
+            Assert.AreEqual("person-1", store.RefreshTokens.Select(token => token.Subject).Distinct().Single());
+        }
+
+        [TestMethod]
         public async Task CompleteAuthorizationRequestAsync_SecondCall_IsFalse()
         {
             InMemoryOAuthServerStore store = new InMemoryOAuthServerStore();
@@ -242,6 +254,7 @@ namespace EasyReasy.Auth.Testing.Tests
             {
                 TokenHash = hash,
                 FamilyId = familyId,
+                ReplacesTokenHash = null,
                 GrantId = grantId,
                 ClientId = clientId,
                 Subject = "person-1",

@@ -22,6 +22,12 @@ namespace EasyReasy.Auth
         public required string FamilyId { get; init; }
 
         /// <summary>
+        /// The <see cref="TokenHash"/> of the token this one was issued in exchange for, or null for a family's first
+        /// token and for a row stored before the store kept this link. The row it names may already have been deleted.
+        /// </summary>
+        public required string? ReplacesTokenHash { get; init; }
+
+        /// <summary>
         /// The application's id for the grant the token was issued under (<see cref="OAuthGrant.GrantId"/>). Revoking
         /// the grant invalidates every family under it.
         /// </summary>

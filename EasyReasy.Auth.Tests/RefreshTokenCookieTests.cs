@@ -65,6 +65,7 @@ namespace EasyReasy.Auth.Tests
                 Subject = "alice",
                 AuthType = "user",
                 FamilyId = "family-1",
+                ReplacesTokenHash = null,
                 CreatedAt = Now.UtcDateTime,
                 ExpiresAt = Now.AddMinutes(10).UtcDateTime,
             });
