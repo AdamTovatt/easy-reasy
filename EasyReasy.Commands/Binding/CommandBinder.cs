@@ -6,7 +6,7 @@ namespace EasyReasy.Commands
     /// </summary>
     internal static class CommandBinder
     {
-        public static ICommand Bind<TContext>(CommandDefinition<TContext> command, CommandInput input, ICommandNaming naming, TContext context)
+        public static ICommand Bind<TContext>(CommandDefinition<TContext> command, CommandInput input, ICommandNaming naming, Func<TContext> createContext)
         {
             foreach (FlagDefinition flag in command.Flags.Where(flag => flag.IsRequired && !input.IsGiven(flag)))
             {
@@ -23,7 +23,9 @@ namespace EasyReasy.Commands
                 throw ArgumentRefusal.For(command, naming, "Give at least one field to set.");
             }
 
-            return command.Create(new CommandArguments(command, input, naming), context);
+            CommandArguments arguments = new CommandArguments(command, input, naming);
+
+            return command.Create(arguments, createContext());
         }
     }
 }

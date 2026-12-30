@@ -5,24 +5,24 @@ namespace EasyReasy.Commands
     /// </summary>
     internal sealed class FileRequestBody : IRequestBodySource
     {
-        private readonly LocalPath _path;
+        private readonly string _path;
 
-        public FileRequestBody(LocalPath path)
+        public FileRequestBody(string path)
         {
             _path = path;
         }
 
         public RequestBody Read()
         {
-            LocalFile file = LocalFile.Existing(_path);
+            LocalFile file = LocalFile.Existing(new LocalPath(_path));
 
             try
             {
-                return new RequestBody(File.ReadAllText(file.Info.FullName), RequestBodyOrigin.File(_path.Value));
+                return new RequestBody(File.ReadAllText(file.Info.FullName), RequestBodyOrigin.File(_path));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                throw new CommandException($"{_path.Value} could not be read: {exception.Message}", exception);
+                throw new CommandException($"{_path} could not be read: {exception.Message}", exception);
             }
         }
     }

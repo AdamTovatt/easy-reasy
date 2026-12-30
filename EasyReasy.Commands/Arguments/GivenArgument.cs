@@ -1,19 +1,21 @@
 namespace EasyReasy.Commands
 {
     /// <summary>
-    /// What a call gave for one declared argument, as the argument's own reader sees it.
+    /// What a call gave for one declared argument, as the argument's own conversion sees it.
     /// </summary>
     internal sealed class GivenArgument
     {
-        private readonly CommandArguments _arguments;
+        private readonly CommandDefinition _command;
         private readonly CommandArgument _argument;
         private readonly CommandInput _input;
+        private readonly ICommandNaming _naming;
 
-        public GivenArgument(CommandArguments arguments, CommandArgument argument, CommandInput input)
+        public GivenArgument(CommandDefinition command, CommandArgument argument, CommandInput input, ICommandNaming naming)
         {
-            _arguments = arguments;
+            _command = command;
             _argument = argument;
             _input = input;
+            _naming = naming;
         }
 
         public bool IsGiven => _input.IsGiven(_argument);
@@ -45,7 +47,7 @@ namespace EasyReasy.Commands
         {
             return type.TryConvert(text, out T? value)
                 ? value
-                : throw _arguments.Refuse($"{_arguments.Naming.Argument(_argument)} takes {type.Expected}, not '{text}'.");
+                : throw ArgumentRefusal.For(_command, _naming, $"{_naming.Argument(_argument)} takes {type.Expected}, not '{text}'.");
         }
     }
 }

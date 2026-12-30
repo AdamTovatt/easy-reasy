@@ -1,19 +1,30 @@
 namespace EasyReasy.Commands
 {
     /// <summary>
-    /// The arguments a command was given, checked against its definition: every one known, every required one there. Each is
-    /// converted when it is read, and one that does not fit is refused naming the argument and the usage.
+    /// The arguments a command was given, checked against its definition and converted: every one known, every required one there,
+    /// every value fitting its argument, whether or not the command reads it.
     /// </summary>
     public sealed class CommandArguments
     {
         private readonly CommandDefinition _definition;
-        private readonly CommandInput _input;
+        private readonly Dictionary<CommandArgument, object?> _values;
 
+        /// <summary>
+        /// Converts everything <paramref name="input"/> holds, in the definition's order, so of several values that do not fit the
+        /// first one declared is the one refused. Done here rather than by the binder, so that no instance holds a value
+        /// that does not fit.
+        /// </summary>
+        /// <exception cref="CommandException">If a value does not fit its argument.</exception>
         internal CommandArguments(CommandDefinition definition, CommandInput input, ICommandNaming naming)
         {
             _definition = definition;
-            _input = input;
             Naming = naming;
+            _values = new Dictionary<CommandArgument, object?>();
+
+            foreach (CommandArgument argument in definition.Arguments)
+            {
+                _values.Add(argument, argument.Convert(new GivenArgument(definition, argument, input, naming)));
+            }
         }
 
         /// <summary>
@@ -32,15 +43,13 @@ namespace EasyReasy.Commands
         /// <typeparam name="T">What the argument is read as.</typeparam>
         /// <param name="argument">An argument the command's definition lists.</param>
         /// <returns>The value.</returns>
-        /// <exception cref="CommandException">If what was given does not fit.</exception>
         /// <exception cref="InvalidOperationException">If the definition does not list the argument, which is a mistake in the command.</exception>
         public T Get<T>(ICommandArgument<T> argument)
         {
-            CommandArgument declared = _definition.Arguments.FirstOrDefault(candidate => ReferenceEquals(candidate, argument))
-                ?? throw new InvalidOperationException(
+            return argument is CommandArgument declared && _values.TryGetValue(declared, out object? value)
+                ? (T)value!
+                : throw new InvalidOperationException(
                     $"'{_definition.Command}' reads the argument '{(argument as CommandArgument)?.Name}', which its definition does not list.");
-
-            return argument.Read(new GivenArgument(this, declared, _input));
         }
 
         /// <summary>

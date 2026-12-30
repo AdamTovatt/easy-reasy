@@ -46,7 +46,7 @@ namespace EasyReasy.Commands
 
                 if (flag.Kind == ArgumentKind.Body)
                 {
-                    input.SetBody(flag, new FileRequestBody(new LocalPath(value)));
+                    input.SetBody(flag, new FileRequestBody(value));
                 }
                 else
                 {

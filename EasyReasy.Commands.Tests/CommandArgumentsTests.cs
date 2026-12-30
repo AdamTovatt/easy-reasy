@@ -6,18 +6,33 @@ namespace EasyReasy.Commands.Tests
     public class CommandArgumentsTests
     {
         [TestMethod]
-        public void Get_ValueThatDoesNotFit_NamesTheArgumentAsEachHostDoes()
+        public void Bind_ValueThatDoesNotFit_NamesTheArgumentAsEachHostDoes()
         {
             FlagDefinition<Guid?> flag = Flag.Optional("--room", "roomId", ArgumentTypes.Id);
             CommandDefinition<string> command = Binding.Taking(flag);
 
             CommandException onCommandLine = Assert.ThrowsException<CommandException>(
-                () => Binding.FromCommandLine(command, "--room", "x").Get(flag));
+                () => Binding.FromCommandLine(command, "--room", "x"));
             CommandException inToolCall = Assert.ThrowsException<CommandException>(
-                () => Binding.FromToolCall(command, """{"room":"x"}""").Get(flag));
+                () => Binding.FromToolCall(command, """{"room":"x"}"""));
 
             Assert.AreEqual("--room takes an id (a GUID), not 'x'. Usage: app test [--room <roomId>]", onCommandLine.Message);
             Assert.AreEqual("room takes an id (a GUID), not 'x'. Usage: test([room: <roomId>])", inToolCall.Message);
+        }
+
+        [TestMethod]
+        public void Bind_ValuesTheCommandNeverReads_AreRefusedInTheDefinitionsOrder()
+        {
+            CommandDefinition<string> command = Binding.Taking(
+                Flag.Optional("--first", "number", ArgumentTypes.WholeNumber), Flag.Optional("--second", "number", ArgumentTypes.WholeNumber));
+
+            CommandException both = Assert.ThrowsException<CommandException>(
+                () => Binding.FromCommandLine(command, "--second", "b", "--first", "a"));
+            CommandException second = Assert.ThrowsException<CommandException>(
+                () => Binding.FromToolCall(command, """{"second":"b","first":"1"}"""));
+
+            StringAssert.StartsWith(both.Message, "--first takes a whole number, not 'a'.");
+            StringAssert.StartsWith(second.Message, "second takes a whole number, not 'b'.");
         }
 
         [TestMethod]

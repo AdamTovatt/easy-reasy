@@ -6,17 +6,17 @@ namespace EasyReasy.Commands
     /// <typeparam name="T">What the argument is read as.</typeparam>
     public sealed class PositionalDefinition<T> : PositionalDefinition, ICommandArgument<T>
     {
-        private readonly Func<GivenArgument, T> _read;
+        private readonly Func<GivenArgument, T> _convert;
 
-        internal PositionalDefinition(string name, ArgumentKind kind, Func<GivenArgument, T> read)
+        internal PositionalDefinition(string name, ArgumentKind kind, Func<GivenArgument, T> convert)
             : base(name, kind)
         {
-            _read = read;
+            _convert = convert;
         }
 
-        T ICommandArgument<T>.Read(GivenArgument given)
+        internal override object? Convert(GivenArgument given)
         {
-            return _read(given);
+            return _convert(given);
         }
     }
 }

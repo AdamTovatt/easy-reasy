@@ -7,8 +7,8 @@ namespace EasyReasy.Commands
     public sealed class CommandDefinition<TContext> : CommandDefinition
     {
         /// <summary>
-        /// Builds the command from its checked arguments. An argument is converted when it is read here, so everything a
-        /// command refuses about its arguments is refused before it runs.
+        /// Builds the command from its checked and converted arguments. A rule the definition cannot state is refused here
+        /// (<see cref="CommandArguments.Refuse"/>), before the command runs.
         /// </summary>
         public required Func<CommandArguments, TContext, ICommand> Create { get; init; }
 
