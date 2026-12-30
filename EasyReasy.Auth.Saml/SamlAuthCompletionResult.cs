@@ -38,7 +38,7 @@ namespace EasyReasy.Auth.Saml
         /// <remarks>
         /// Evidence beside <see cref="SamlUserInfo.AuthenticationInstant"/>: a sign-in begun with
         /// <see cref="SamlAuthBeginRequest.ForceAuthentication"/> was checked to have authenticated no earlier than this,
-        /// less two minutes of clock skew. Keep it with the record, so the record shows what this server checked. The
+        /// less <see cref="SamlAuthOptions.ForcedAuthenticationAllowance"/>. Keep it with the record, so the record shows what this server checked. The
         /// package does not hand over the signed assertion, so neither time can be verified against the identity
         /// provider's signature later: the record is this server's word.
         /// </remarks>

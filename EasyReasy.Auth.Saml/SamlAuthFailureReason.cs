@@ -73,8 +73,9 @@ namespace EasyReasy.Auth.Saml
 
         /// <summary>
         /// The sign-in was begun with <see cref="SamlAuthBeginRequest.ForceAuthentication"/>, and the assertion's
-        /// <c>AuthnInstant</c> is earlier than the time Begin ran, less the allowed clock skew: the identity provider
-        /// answered from an earlier authentication.
+        /// <c>AuthnInstant</c> is earlier than the time Begin ran, less
+        /// <see cref="SamlAuthOptions.ForcedAuthenticationAllowance"/>: the identity provider answered from an earlier
+        /// authentication.
         /// </summary>
         ForcedAuthenticationBeforeBegin,
     }

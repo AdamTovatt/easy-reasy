@@ -49,9 +49,9 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <see cref="MaxAuthenticationAge"/>.
         /// </summary>
         /// <remarks>
-        /// That proves the person entered credentials after this flow began, whatever the browser removed from the
-        /// authorize URL and whether or not the provider honoured the prompt. It does not by itself prove a second factor
-        /// ran. With a <see cref="Prompt"/>, both are sent (<c>login select_account</c>); with
+        /// That proves, to within the allowance, that the person entered credentials after this flow began, whatever the
+        /// browser removed from the authorize URL and whether or not the provider honoured the prompt. It does not by
+        /// itself prove a second factor ran. With a <see cref="Prompt"/>, both are sent (<c>login select_account</c>); with
         /// <see cref="OpenIdConnectPrompt.None"/>, Begin throws, since that prompt allows no sign-in.
         /// </remarks>
         public bool ForceAuthentication { get; init; }

@@ -43,10 +43,10 @@ namespace EasyReasy.Auth.Saml
         /// <summary>
         /// Whether to send <c>ForceAuthn</c>, asking the identity provider to authenticate the person again rather than
         /// reuse its session. Completion checks the answer: it refuses an assertion whose <c>AuthnInstant</c> is earlier
-        /// than the time Begin ran, less two minutes of clock skew, as
+        /// than the time Begin ran, less <see cref="SamlAuthOptions.ForcedAuthenticationAllowance"/>, as
         /// <see cref="SamlAuthFailureReason.ForcedAuthenticationBeforeBegin"/>, with or without a
-        /// <see cref="MaxAuthenticationAge"/>. That proves the person entered credentials after this sign-in began,
-        /// whatever the browser removed from the AuthnRequest and whether or not the identity provider honoured it.
+        /// <see cref="MaxAuthenticationAge"/>. That proves, to within the allowance, that the person entered credentials
+        /// after this sign-in began, whatever the browser removed from the AuthnRequest and whether or not the identity provider honoured it.
         /// </summary>
         public bool ForceAuthentication { get; init; }
 

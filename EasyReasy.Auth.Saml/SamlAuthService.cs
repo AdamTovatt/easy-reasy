@@ -369,12 +369,13 @@ namespace EasyReasy.Auth.Saml
         /// where ForceAuthn can be removed, and an identity provider may not honour it, so the signed AuthnInstant is
         /// checked against the time the sign-in began.
         /// </summary>
-        private static ExternalSignInFreshness ReadFreshness(SamlPendingState state)
+        private ExternalSignInFreshness ReadFreshness(SamlPendingState state)
         {
             return new ExternalSignInFreshness
             {
                 BeganAt = state.BeganAt,
                 ForcesAuthentication = state.ForceAuthentication,
+                ForcedAuthenticationAllowance = _options.ForcedAuthenticationAllowance,
                 MaxAge = state.MaxAuthenticationAge,
             };
         }

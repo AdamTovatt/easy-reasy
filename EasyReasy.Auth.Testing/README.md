@@ -5,8 +5,9 @@ Test helpers for apps built on EasyReasy.Auth:
 - **A WebAuthn authenticator in software**, for testing passkey and security-key endpoints against the real `WebAuthnVerifier`. It reads the options your endpoint returned, holds a real key pair, and answers with the body the browser's `PublicKeyCredential.toJSON()` posts, so a test drives your endpoints the way a browser and an authenticator would.
 - **An OAuth test client, an in-memory store and a metadata document server**, for driving your app's OAuth 2.1 authorization server end to end the way an MCP client and your consent page do ([below](#the-oauth-authorization-server)).
 - **A contract check for your refresh token store**, run over your real database ([below](#checking-your-refresh-token-store)).
+- **An in-memory store of completed sign-in flows**, for testing OpenID Connect and Microsoft sign-in without a database ([below](#completed-sign-in-flows)).
 
-> **For test projects only.** The authenticator signs ceremonies with a private key it holds in memory, and the store keeps nothing past the process. Never reference this package from production code.
+> **For test projects only.** The authenticator signs ceremonies with a private key it holds in memory, and the stores keep nothing past the process. Never reference this package from production code.
 
 EasyReasy.Auth's own test suite uses them as its fakes, so the helpers your tests use are the ones the library's suite proves.
 
@@ -131,6 +132,20 @@ public async Task OAuthStore_RealDatabase_KeepsTheContract()
 - **A store that breaks the contract** makes it throw `StoreContractException`. The message lists everything found, and `Failures` holds the same as a list.
 - **It leaves its rows behind.** The interfaces have no delete, so the rows stay, in families of their own, and expire after a day. Run it against a test database, or inside a transaction you roll back.
 - **It cannot show that a write is atomic**, or that it is committed when the call returns. Those stay yours to get right.
+
+## Completed sign-in flows
+
+EasyReasy.Auth.OpenIdConnect and EasyReasy.Auth.Microsoft need an `ICompletedFlowStore`, which makes each flow complete once. `InMemoryCompletedFlowStore` is one for a test host that has no database. Register it as a singleton, after your app's own registrations, so every request sees the same record:
+
+```csharp
+InMemoryCompletedFlowStore completedFlows = new InMemoryCompletedFlowStore();
+services.AddSingleton<ICompletedFlowStore>(completedFlows);
+
+// ... complete a flow, then:
+Assert.AreEqual(1, completedFlows.CompletedFlows.Count);
+```
+
+`CompletedFlows` is a copy of what it holds, each flow's id with its expiry. Only a completion that passed every check is recorded, so an empty one shows that a refused sign-in left its flow unused. The store is thread-safe and atomic, but it is not for production: another instance, or the same one restarted, has no record of a completed flow and would complete it again. Test your own store over your real database, with two claims of the same id at once: exactly one must win.
 
 ## The OAuth authorization server
 

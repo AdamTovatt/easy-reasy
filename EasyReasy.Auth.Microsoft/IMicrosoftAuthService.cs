@@ -40,7 +40,8 @@ namespace EasyReasy.Auth.Microsoft
         /// </summary>
         /// <remarks>
         /// An account refused for its tenant leaves the flow, and the browser's binding cookie, in place, so the person can
-        /// go back to Microsoft and complete it with another account. Every other outcome clears the cookie.
+        /// go back to Microsoft and complete it with another account. Every other outcome of a
+        /// state that can be read clears the cookie.
         /// </remarks>
         /// <param name="response">The code, state and <c>iss</c> from the redirect, and the redirect URI it arrived at.</param>
         /// <param name="expectedCallerBinding">The <see cref="MicrosoftAuthBeginRequest.CallerBinding"/> this endpoint

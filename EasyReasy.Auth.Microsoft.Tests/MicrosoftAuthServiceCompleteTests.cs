@@ -808,6 +808,28 @@ namespace EasyReasy.Auth.Microsoft.Tests
         }
 
         [TestMethod]
+        [DataRow("tid", "contoso", DisplayName = "a tid that is no tenant id")]
+        [DataRow("oid", " ", DisplayName = "a blank oid")]
+        public async Task Complete_TokenWhoseAccountCannotBeRead_ClearsTheCookieSoTheStateCannotBeRetried(string claim, string value)
+        {
+            // A token that names no account is a bad token, not an account to be swapped for an eligible one.
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+            FakeBrowser browser = harness.CreateBrowser();
+            OpenIdConnectAuthBeginResult begun = await harness.BeginAsync(MicrosoftAuthHarness.CreateRequest(), browser);
+            string unreadableCode = harness.IdentityProvider.IssueCode(begun.AuthorizationUrl, token =>
+            {
+                token.Claims[claim] = value;
+                token.Claims["iss"] = $"{FakeMicrosoftIdentityProvider.Authority}/{token.Claims["tid"]}/v2.0";
+            });
+
+            MicrosoftAuthCompletionResult unreadable = await harness.CompleteAsync(unreadableCode, begun.State, browser);
+            MicrosoftAuthCompletionResult retried = await harness.CompleteAsync(harness.IdentityProvider.IssueCode(begun.AuthorizationUrl), begun.State, browser);
+
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.InvalidToken, unreadable.FlowFailureReason);
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.BindingCookieMissing, retried.FlowFailureReason);
+        }
+
+        [TestMethod]
         public async Task Complete_FreshnessRefusal_ClearsTheCookieSoTheStateCannotBeRetried()
         {
             using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();

@@ -44,6 +44,15 @@ namespace EasyReasy.Auth.Saml
         public TimeSpan CompletionLifetime { get; init; } = TimeSpan.FromMinutes(2);
 
         /// <summary>
+        /// How long before Begin ran a forced authentication's <c>AuthnInstant</c> may be, for the difference between the
+        /// identity provider's clock and this server's. Defaults to
+        /// <see cref="ExternalSignInFreshness.DefaultForcedAuthenticationAllowance"/>, five seconds; from zero to
+        /// <see cref="ExternalSignInClockSkew.Allowance"/>. See
+        /// <see cref="ExternalSignInFreshness.ForcedAuthenticationAllowance"/> for what a larger one costs.
+        /// </summary>
+        public TimeSpan ForcedAuthenticationAllowance { get; init; } = ExternalSignInFreshness.DefaultForcedAuthenticationAllowance;
+
+        /// <summary>
         /// How often the package deletes expired pending requests and completions through
         /// <see cref="ISamlAuthStore.DeleteExpiredAsync"/>. Defaults to 1 hour; the first sweep runs one interval after
         /// start; at most <see cref="StoreSweep.MaxInterval"/>. An expired row is never accepted, so the interval only
@@ -99,6 +108,11 @@ namespace EasyReasy.Auth.Saml
             if (SweepInterval <= TimeSpan.Zero || SweepInterval > StoreSweep.MaxInterval)
             {
                 problems.Add($"{nameof(SweepInterval)} must be positive and at most {StoreSweep.MaxInterval.TotalDays} days, a timer's longest period; got {SweepInterval}.");
+            }
+
+            if (ExternalSignInFreshness.FindForcedAuthenticationAllowanceProblem(ForcedAuthenticationAllowance, nameof(ForcedAuthenticationAllowance)) is string allowanceProblem)
+            {
+                problems.Add(allowanceProblem);
             }
 
             if (SigningCertificate != null && SigningCertificate.GetRSAPrivateKey() == null)

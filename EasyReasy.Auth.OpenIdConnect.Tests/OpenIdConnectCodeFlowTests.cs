@@ -37,6 +37,21 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
+        public async Task CompleteAsync_RefusalThatAllowsNoOtherAccount_ClearsTheCookieAndClaimsNothing()
+        {
+            using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
+            FakeBrowser browser = harness.CreateBrowser();
+            OpenIdConnectAuthBeginResult begun = await harness.BeginAsync(OpenIdConnectAuthHarness.CreateRequest(), browser);
+
+            OpenIdConnectCodeFlowResult<string> refused = await CompleteAsync(harness, begun, browser, _ => Refusal, allowsAnotherAccount: false);
+            OpenIdConnectCodeFlowResult<string> retried = await CompleteAsync(harness, begun, browser, _ => null);
+
+            Assert.AreEqual(Refusal, refused.ProviderRefusal);
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.BindingCookieMissing, retried.FailureReason);
+            Assert.AreEqual(0, harness.CompletedFlows.CompletedFlows.Count);
+        }
+
+        [TestMethod]
         public async Task CompleteAsync_RefusedByTheProviderRulesAndTheFlows_IsReportedForTheProviderRulesFirst()
         {
             using OpenIdConnectAuthHarness harness = OpenIdConnectAuthHarness.Create();
@@ -159,6 +174,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             FakeBrowser browser,
             Func<OpenIdConnectUserInfo, string?> checkProviderRules,
             Action<FakeIdTokenSettings>? customizeToken = null,
+            bool allowsAnotherAccount = true,
             ICompletedFlowStore? store = null,
             CancellationToken cancellationToken = default)
         {
@@ -170,7 +186,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
                     OpenIdConnectAuthHarness.CreateResponse(code, begun.State, RedirectUri),
                     OpenIdConnectAuthHarness.CallerBinding,
                     harness.Resolver,
-                    checkProviderRules,
+                    token => checkProviderRules(token) is string refusal ? new OpenIdConnectProviderRefusal<string>(refusal, allowsAnotherAccount) : null,
                     store ?? harness.CompletedFlows,
                     context,
                     cancellationToken);

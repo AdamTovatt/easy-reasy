@@ -224,9 +224,9 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// </summary>
         /// <remarks>
         /// Only a completion that passed every check claims the flow, so a refused account leaves the state unused. The
-        /// browser's binding cookie is cleared by every outcome but one: a refusal by
-        /// <paramref name="checkProviderRules"/> keeps it, so the person can go back to the provider and complete the same
-        /// flow with an account the rules accept.
+        /// binding cookie of a state that can be opened is cleared by every outcome but one: a refusal by
+        /// <paramref name="checkProviderRules"/> that <see cref="OpenIdConnectProviderRefusal{TRefusal}.AllowsAnotherAccount"/>
+        /// keeps it, so the person can go back to the provider and complete the same flow with an account the rules accept.
         /// </remarks>
         /// <typeparam name="TProviderRefusal">What the package refuses an account with, handed back as
         /// <see cref="OpenIdConnectCodeFlowResult{TProviderRefusal}.ProviderRefusal"/>.</typeparam>
@@ -236,7 +236,7 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// code is redeemed, so an endpoint never accepts a flow begun by another endpoint with other rules.</param>
         /// <param name="resolver">Resolves the provider key sealed in the state.</param>
         /// <param name="checkProviderRules">The package's own rules for a validated token's account, such as which tenants
-        /// it accepts: null to accept it, or the refusal. Runs before the flow's own rules, so an account is refused for
+        /// it accepts: null to accept it, or the refusal and whether it allows another account. Runs before the flow's own rules, so an account is refused for
         /// what it is before it is refused for how it signed in. A package without rules returns null.</param>
         /// <param name="completedFlows">The application's record of completed flows, which every completion goes through,
         /// so no package can leave it out.</param>
@@ -257,7 +257,7 @@ namespace EasyReasy.Auth.OpenIdConnect
             OpenIdConnectAuthorizationResponse response,
             string expectedCallerBinding,
             IOpenIdConnectProviderResolver resolver,
-            Func<OpenIdConnectUserInfo, TProviderRefusal?> checkProviderRules,
+            Func<OpenIdConnectUserInfo, OpenIdConnectProviderRefusal<TProviderRefusal>?> checkProviderRules,
             ICompletedFlowStore completedFlows,
             HttpContext httpContext,
             CancellationToken cancellationToken = default)
@@ -278,7 +278,7 @@ namespace EasyReasy.Auth.OpenIdConnect
 
             FlowBinding binding = new FlowBinding(flow.FlowId, flow.BindingCookieHash);
             FlowBindingCookieCheck bindingCheck = BindingCookie.Check(httpContext, binding);
-            bool isRefusedByProvider = false;
+            bool allowsAnotherAccount = false;
             try
             {
                 OpenIdConnectIdTokenValidationResult validation = await RedeemAsync(flow, bindingCheck, response, expectedCallerBinding, resolver, cancellationToken);
@@ -287,10 +287,10 @@ namespace EasyReasy.Auth.OpenIdConnect
                     return OpenIdConnectCodeFlowResult<TProviderRefusal>.Failed(validation.FailureReason.Value);
                 }
 
-                if (checkProviderRules(validation.UserInfo) is TProviderRefusal providerRefusal)
+                if (checkProviderRules(validation.UserInfo) is OpenIdConnectProviderRefusal<TProviderRefusal> providerRefusal)
                 {
-                    isRefusedByProvider = true;
-                    return OpenIdConnectCodeFlowResult<TProviderRefusal>.RefusedByProvider(providerRefusal, validation.UserInfo);
+                    allowsAnotherAccount = providerRefusal.AllowsAnotherAccount;
+                    return OpenIdConnectCodeFlowResult<TProviderRefusal>.RefusedByProvider(providerRefusal.Refusal, validation.UserInfo);
                 }
 
                 // Freshness last, so a token that is both stale and of the wrong kind is reported for its kind.
@@ -319,7 +319,7 @@ namespace EasyReasy.Auth.OpenIdConnect
             finally
             {
                 // A throw clears it too. Kept only for another account to be tried (see the remarks).
-                if (!isRefusedByProvider)
+                if (!allowsAnotherAccount)
                 {
                     BindingCookie.Clear(httpContext, binding);
                 }

@@ -40,6 +40,7 @@ namespace EasyReasy.Auth.Saml
                 StateKey = options.StateKey.ToArray(),
                 RequestLifetime = options.RequestLifetime,
                 CompletionLifetime = options.CompletionLifetime,
+                ForcedAuthenticationAllowance = options.ForcedAuthenticationAllowance,
                 SweepInterval = options.SweepInterval,
                 SigningCertificate = options.SigningCertificate,
                 DecryptionCertificates = options.DecryptionCertificates.ToList(),

@@ -99,6 +99,7 @@ builder.Services.AddEasyReasyMicrosoftAuth(new MicrosoftAuthOptions
     StateKey = microsoftStateKey, // 32 random bytes, used for nothing else
     RedirectUris = ["https://app.example/auth/microsoft/callback"],
 });
+builder.Services.AddScoped<ICompletedFlowStore, MyCompletedFlowStore>(); // see below
 builder.Services.AddScoped<IMicrosoftAuthHandler, MyMicrosoftAuthHandler>();
 
 WebApplication app = builder.Build();
@@ -109,7 +110,9 @@ app.AddMicrosoftAuthEndpoints(); // POST /api/auth/microsoft/begin and POST /api
 
 The built-in EasyReasy.Auth endpoints are added separately with `app.AddAuthEndpoints(...)`, which needs an `IAuthRequestValidationService` for API key and username/password sign-in and an `IRefreshTokenService` for refresh and logout; see the EasyReasy.Auth README.
 
-Startup fails with one `ArgumentException` listing every problem with the options, and `AddMicrosoftAuthEndpoints` fails at startup when the Microsoft services, your handler or EasyReasy.Auth's `IJwtTokenService` is not registered.
+`ICompletedFlowStore` is EasyReasy.Auth's interface for your record of completed flows, which makes each flow complete once. It is one small table and two statements: [section 18 of the EasyReasy.Auth README](../EasyReasy.Auth/README.md#18-building-blocks-for-sign-in-packages) has the table, an implementation and the rules it must keep. Every instance of your application must share it, and it must outlive a restart. If you also use EasyReasy.Auth.OpenIdConnect, the same store serves both.
+
+`IMicrosoftAuthService` is scoped, so the store may be scoped too. Startup fails with one `ArgumentException` listing every problem with the options, and `AddMicrosoftAuthEndpoints` fails at startup when the Microsoft services, your store, your handler or EasyReasy.Auth's `IJwtTokenService` is not registered.
 
 ### 5. Call it from the frontend
 
@@ -148,7 +151,7 @@ Both calls must reach the API over HTTPS (or http on `localhost` in development)
 
 1. The browser posts to `/api/auth/microsoft/begin`. The endpoint asks your handler for the sign-in's settings, and the service reads Microsoft's OpenID configuration for the flow's tenant segment, generates a PKCE verifier and a nonce, sets the flow's binding cookie, and seals the flow into an encrypted `state`.
 2. The browser goes to Microsoft's authorize URL, the user signs in, and Microsoft redirects back to your redirect URI with `code` and `state` (and `iss` when Microsoft sends it) in the query (`response_mode=query`, never `form_post`, which a SameSite=Lax cookie would not survive).
-3. The page posts them with its own address to `/api/auth/microsoft`. The service opens the state, checks and clears the binding cookie, checks the caller binding and the redirect URI the response arrived at, redeems the code at Microsoft's token endpoint with the client secret, the PKCE verifier and the same redirect URI, validates the ID token, checks a sent `iss` against the token's issuer (against the tenant's issuer before redeeming, for a flow begun for one tenant), and applies the flow's tenant, authentication context and max age rules.
+3. The page posts them with its own address to `/api/auth/microsoft`. The service opens the state, checks the binding cookie, the caller binding and the redirect URI the response arrived at, redeems the code at Microsoft's token endpoint with the client secret, the PKCE verifier and the same redirect URI, validates the ID token, checks a sent `iss` against the token's issuer (against the tenant's issuer before redeeming, for a flow begun for one tenant), applies the flow's tenant, authentication context, max age and forced authentication rules, and last claims the flow in your `ICompletedFlowStore`. The binding cookie of a state the service could open is cleared, except after a refusal for the account's tenant.
 4. Your handler receives the `MicrosoftUserInfo` and returns an `AuthResponse`, or null to refuse.
 5. The attempt is reported to `IAuthAuditLogger.OnExternalAuthAsync`, and the response is returned.
 
@@ -165,6 +168,7 @@ Both calls must reach the API over HTTPS (or http on `localhost` in development)
 | `AllowedTenantIds` | no | When non-empty, a token from a tenant outside it is refused as `TenantNotAllowed`. It must not hold the personal accounts tenant. |
 | `AuthorityBaseUrl` | no | Defaults to `https://login.microsoftonline.com`. Change it only for a national cloud, or for a local fake identity provider in tests. Https, or http on a loopback host. |
 | `StateLifetime` | no | How long a begun flow can be completed, default 10 minutes. The binding cookie expires with it. |
+| `ForcedAuthenticationAllowance` | no | How long before the flow began a forced authentication's `auth_time` may be, for the difference between Microsoft's clock and this server's. Default five seconds, from zero to two minutes. See "Second factor and sign-in freshness" for what a larger one costs. |
 
 The package calls Microsoft through EasyReasy.Auth.OpenIdConnect's named `HttpClient`, `OpenIdConnectCodeFlow.HttpClientName`, shared with any OpenID Connect providers of your own. Configure it with `services.AddHttpClient(OpenIdConnectCodeFlow.HttpClientName)` to add a proxy or a timeout. It does not follow redirects, even with a `SocketsHttpHandler` or `HttpClientHandler` of your own set before or after registering (a handler of another type must not follow them itself), reads each of Microsoft's responses to at most 1 MiB, and bounds each whole exchange, body included, by the client's timeout. The clock is the registered `TimeProvider` (`TimeProvider.System` unless one is registered): state expiry, token lifetime, the max authentication age and a forced authentication's begin time are all checked against it.
 
@@ -178,7 +182,7 @@ The package calls Microsoft through EasyReasy.Auth.OpenIdConnect's named `HttpCl
 
 `MicrosoftSignInSettings` (and `MicrosoftAuthBeginRequest` for your own flows) carry three optional checks:
 
-- **`ForceAuthentication`**: Begin sends `prompt=login` and asks for `auth_time` as an essential claim, and Complete refuses a token without `auth_time` (`ForcedAuthenticationMissingAuthTime`) or with one earlier than the moment the flow began, less two minutes of clock skew (`ForcedAuthenticationBeforeBegin`), with or without a max age. Begin seals the time it began in the state, so this proves the user entered their credentials after this flow began, whatever the browser removed from the authorize URL. It needs `auth_time` as an optional claim on the app registration (above). It is the only way to send `prompt=login`; with a `Prompt` both are sent (`login select_account`), and with `Prompt` `None` Begin throws.
+- **`ForceAuthentication`**: Begin sends `prompt=login` and asks for `auth_time` as an essential claim, and Complete refuses a token without `auth_time` (`ForcedAuthenticationMissingAuthTime`) or with one earlier than the moment the flow began, less `ForcedAuthenticationAllowance` (`ForcedAuthenticationBeforeBegin`), with or without a max age. Begin seals the time it began in the state, so this proves, to within the allowance, that the user entered their credentials after this flow began, whatever the browser removed from the authorize URL. The allowance is five seconds by default. A sign-in that ended within it before the flow began passes as if it were made for this flow, so every second added widens that opening; one set too small refuses people when this server's clock runs ahead of Microsoft's. It needs `auth_time` as an optional claim on the app registration (above). It is the only way to send `prompt=login`; with a `Prompt` both are sent (`login select_account`), and with `Prompt` `None` Begin throws.
 - **`MaxAuthenticationAge`**: Begin sends `max_age` in whole seconds, and Complete refuses a token without `auth_time` (`MissingAuthTime`) or with one older than the age (`StaleAuthTime`). The age is measured on the server's clock with no skew allowance, so keep it synchronized (or allow for its drift in the age you choose); an `auth_time` up to two minutes ahead of the server clock counts as no age, and one further ahead is refused for any flow as `InvalidToken`. This proves the user entered their credentials within that time, not for this flow (that is `ForceAuthentication`). It does not prove a second factor ran: Microsoft can satisfy an MFA requirement from an earlier MFA in the session, and `prompt=login` only forces the credentials to be entered again.
 - **`RequiredAuthenticationContextId`**: Begin asks for a Conditional Access authentication context (for example `c1`) through the `claims` parameter, and Complete refuses a token whose `acrs` does not contain it (`MissingAuthenticationContext`). Conditional Access puts the id in `acrs` only when every policy assigned to it is satisfied. This is how a sign-in proves a second factor ran, and it rests on tenant setup the package cannot see from the token.
 
@@ -234,7 +238,12 @@ app.MapPost("/api/sign/{recordId}/microsoft", async (string recordId, OpenIdConn
 
 **Each endpoint completes only its own flows.** The binding cookie proves the flow is completed in the browser that began it, but every flow of your application shares one state key, so a `state` from one flow opens in any other: a state from your sign-in page could be posted to your signing endpoint, or one begun for record A to the endpoint for record B. `CompleteAsync` takes the caller binding the completing endpoint expects and refuses a flow begun with another as `CallerBindingMismatch`, before its code is redeemed. The built-in sign-in endpoint passes its own binding, so a state from your own flows can never sign anyone in.
 
-**A completion is not single-use.** A code is redeemed once, but one Begin can be completed more than once in the same browser while its state lives (`StateLifetime`): a browser that keeps its binding cookie can fetch another code from Microsoft under the same state, with the same nonce and caller binding. If your endpoint counts each completion as an act (one signature per completion, say), make the act single-use yourself: store it under its nonce or caller binding, and refuse a second act under the same one.
+**A flow completes once.** The last step of a completion records the flow's id in your `ICompletedFlowStore`, and any other completion of the same `state` is refused as `StateAlreadyCompleted`, on any instance and after a restart. Microsoft refusing a second redemption of a code is not enough for that: a browser that keeps its binding cookie can fetch another code under the same state. So your endpoint may count one success as one act, such as one signature.
+
+- **A refused completion is not recorded**, since the record is made after every check has passed. The one exception is a state that expires while it is being recorded: the completion is refused as `ExpiredState`, and the state can no longer be used anyway.
+- **An account refused for its tenant** (`PersonalAccount`, `TenantMismatch`, `TenantNotAllowed`) **leaves the flow open.** The browser keeps the binding cookie, so the person can go back to Microsoft and complete the same flow with an eligible account while the state lives. Every other refusal clears the cookie, and the person begins again. Only a `state` the server cannot read (`InvalidState`) clears nothing, since it does not say which cookie is its own.
+- **A flow recorded and then lost is spent.** If your endpoint fails after `CompleteAsync` succeeded, the person begins a new flow.
+- **The record is kept until the state's own expiry** (`StateLifetime`), after which the state is refused as `ExpiredState`. The package deletes expired records every hour.
 
 `MicrosoftAuthBeginRequest.Nonce` lets a flow tie the sign-in to something of yours (for example a hash of the record being signed); it comes back as `MicrosoftUserInfo.Nonce`.
 
@@ -258,7 +267,7 @@ endpoints.Begin.RequireRateLimiting("sign-in");
 
 `POST /api/auth/microsoft/begin` takes an optional body `{ "loginHint": "..." }` and nothing else (a blank hint, or one over 256 characters, is not sent): any other field is ignored, so the browser cannot choose the tenant, prompt, authentication context, max age or redirect URI. It returns `{ "authorizationUrl": "..." }`. Settings that `BeginAsync` refuses (a redirect URI outside `RedirectUris`, the personal accounts tenant, an undefined `Prompt` value, a blank `RequiredAuthenticationContextId`, a max age under one second) are a configuration error, and the request fails with the `ArgumentException`. While Microsoft's OpenID configuration cannot be retrieved, the request fails with a 500.
 
-`POST /api/auth/microsoft` takes `{ "code": "...", "state": "...", "iss": "...", "redirectUri": "..." }` and returns 200 with the `AuthResponse` or 401. It accepts only a `state` its own begin endpoint issued. A code and state can be completed once: the binding cookie is cleared on the first attempt, and Microsoft refuses a code redeemed before. If Microsoft's token endpoint cannot be reached or answers with a status other than 400 or 401 (a server error, a 429), refuses the client itself, or its OpenID configuration or signing keys cannot be retrieved, the request fails with a 500; that is not a refusal and is not audited.
+`POST /api/auth/microsoft` takes `{ "code": "...", "state": "...", "iss": "...", "redirectUri": "..." }` and returns 200 with the `AuthResponse` or 401. It accepts only a `state` its own begin endpoint issued. A state can be completed once: your `ICompletedFlowStore` records it, and Microsoft refuses a code redeemed before. If Microsoft's token endpoint cannot be reached or answers with a status other than 400 or 401 (a server error, a 429), refuses the client itself, or its OpenID configuration or signing keys cannot be retrieved, the request fails with a 500; that is not a refusal and is not audited.
 
 ### Access-token cookie
 
@@ -281,8 +290,8 @@ The key set the `organizations` segment serves holds every key Microsoft signs w
 If you register an `IAuthAuditLogger` (see "Security Audit Logging" in the EasyReasy.Auth README), the sign-in endpoint invokes `OnExternalAuthAsync` after every attempt, success or failure, before the response is written. The begin endpoint reports nothing, since nobody has signed in yet.
 
 - `Provider` is `"microsoft"`.
-- `AttemptedSubject` is `tid:oid` (for example `22222222-bbbb-4bbb-8bbb-222222222222:44444444-dddd-4ddd-8ddd-444444444444`) on success and whenever a genuine token was refused by the tenant, authentication context, max age or forced authentication rules or by your handler returning null; it is null when the state, the cookie, the caller binding, the response, the code or the token failed, since no trustworthy account is known then.
-- `FailureReason`, the audit category in the tables below, is `InvalidToken` for a failure of those, and `Rejected` for a genuine account refused by the tenant, authentication context, max age or forced authentication rules, or by your handler returning null.
+- `AttemptedSubject` is `tid:oid` (for example `22222222-bbbb-4bbb-8bbb-222222222222:44444444-dddd-4ddd-8ddd-444444444444`) on success and whenever a genuine token was refused by the tenant, authentication context, max age or forced authentication rules, because the flow had completed before, or by your handler returning null; it is null when the state, the cookie, the caller binding, the response, the code or the token failed, since no trustworthy account is known then.
+- `FailureReason`, the audit category in the tables below, is `InvalidToken` for a failure of those, and `Rejected` for a genuine account refused by the tenant, authentication context, max age or forced authentication rules, because the flow had completed before, or by your handler returning null.
 - `FailureDetail` is the reason's member name (`MicrosoftAuthCompletionResult.FailureDetail`) for every refusal the package makes itself, and null when your handler refused. No `MicrosoftAuthFailureReason` member shares a name with an `OpenIdConnectAuthFailureReason` member, so the name alone tells the check. Member names are a stable contract, so they are safe to store and query.
 
 As with the other result types, log the metadata, never the whole result: on success it embeds the issued bearer token.
@@ -295,7 +304,7 @@ The shared flow's refusals are EasyReasy.Auth.OpenIdConnect's `OpenIdConnectAuth
 |----------------------------------|----------------|------|
 | `InvalidState` | `InvalidToken` | The state is missing, not this server's, tampered with or unreadable. |
 | `ExpiredState` | `InvalidToken` | The state is older than `StateLifetime`. |
-| `BindingCookieMissing` | `InvalidToken` | The browser did not send the flow's binding cookie: another browser, a completed flow, or one cleared by beginning too many. |
+| `BindingCookieMissing` | `InvalidToken` | The browser did not send the flow's binding cookie: another browser, a flow already completed or refused, or one cleared by beginning too many. |
 | `BindingCookieMismatch` | `InvalidToken` | The browser sent a different value for the flow's binding cookie. |
 | `CallerBindingMismatch` | `InvalidToken` | The flow was begun with another caller binding than the completing endpoint expects, such as one of your own flows posted to the sign-in endpoint. Refused before the code is redeemed. |
 | `RedirectUriMismatch` | `InvalidToken` | The response was posted from another redirect URI than the flow named, or without one. |
@@ -312,7 +321,8 @@ The shared flow's refusals are EasyReasy.Auth.OpenIdConnect's `OpenIdConnectAuth
 | `MissingAuthTime` | `Rejected` | The flow set a max age and the token has no `auth_time`. |
 | `StaleAuthTime` | `Rejected` | The flow set a max age and `auth_time` is older. |
 | `ForcedAuthenticationMissingAuthTime` | `Rejected` | The flow was begun with `ForceAuthentication` and the token has no `auth_time`. |
-| `ForcedAuthenticationBeforeBegin` | `Rejected` | The flow was begun with `ForceAuthentication` and `auth_time` is earlier than the flow's begin, less two minutes of clock skew. |
+| `ForcedAuthenticationBeforeBegin` | `Rejected` | The flow was begun with `ForceAuthentication` and `auth_time` is earlier than the flow's begin, less `ForcedAuthenticationAllowance`. |
+| `StateAlreadyCompleted` | `Rejected` | The flow has completed before: the same browser fetched another code for its state, or another holds a copy of its cookie. Every other check passed, so the account is known. |
 
 The Entra rules' refusals are `MicrosoftAuthFailureReason`, in the result's `MicrosoftFailureReason`, each of a genuine account and so always `Rejected`:
 
@@ -374,15 +384,27 @@ The input to `IMicrosoftAuthService.BeginAsync` for your own flows, which return
 | `IdToken` | `string?` | The validated raw ID token, as signing evidence to seal with the record. Set only on success. Never log it; `ToString()` shows it as `[REDACTED]` and JSON leaves it out. |
 | `IdTokenSigningKey` | `string?` | Microsoft's public key the token verified with, as JWK JSON, to keep with the token. Set only on success; left out of JSON. |
 | `BeganAt` | `DateTimeOffset?` | When the flow's Begin ran, as sealed in the state, to keep with the token. Set only on success. |
-| `FlowFailureReason` | `OpenIdConnectAuthFailureReason?` | Why the shared flow refused it: its state, cookie, response, code, token, max age or forced authentication; also `InvalidToken` for a `tid` or `oid` the package cannot read. Set only on such a failure. |
+| `FlowFailureReason` | `OpenIdConnectAuthFailureReason?` | Why the shared flow refused it: its state, cookie, response, code, token, max age or forced authentication, or a completion before this one; also `InvalidToken` for a `tid` or `oid` the package cannot read. Set only on such a failure. |
 | `MicrosoftFailureReason` | `MicrosoftAuthFailureReason?` | Why the Entra rules refused the account: its tenant or authentication context. Set only on such a failure. |
 | `FailureDetail` | `string?` | The name of whichever reason is set, as the audit record carries it. Null on success. |
 | `FailureCategory` | `ExternalAuthFailureReason?` | The audit category the refusal is filed under (see "Refusal reasons"). Null on success. |
-| `AttemptedSubject` | `string?` | The account as `tid:oid`: set on success and when a genuine token was refused (tenant, authentication context, max age or forced authentication), null otherwise. |
+| `AttemptedSubject` | `string?` | The account as `tid:oid`: set on success and when a genuine token was refused (tenant, authentication context, max age, forced authentication, or a flow already completed), null otherwise. |
 
 ### Endpoint bodies
 
 The begin endpoint takes `MicrosoftSignInBeginRequest` (`{ loginHint }`) and returns `MicrosoftSignInBeginResponse` (`{ authorizationUrl }`). The sign-in endpoint takes EasyReasy.Auth.OpenIdConnect's `OpenIdConnectAuthorizationResponse` (`{ code, state, iss, redirectUri }`), whose `ToString()` redacts the code and state. They follow the standard EasyReasy serialization pattern: `ToJson()`, `FromJson(string)`, `ToString()`.
+
+## Migration from 2.0.0
+
+2.1.0 makes a flow complete once, and holds a forced sign-in to its flow's begin within seconds. The identity, the handler, the endpoints and the existing refusal names are unchanged. Upgrade EasyReasy.Auth to 5.25.0 and EasyReasy.Auth.OpenIdConnect to 1.1.0 with it.
+
+1. **Register an `ICompletedFlowStore`.** Without one, `AddMicrosoftAuthEndpoints` fails at startup, and an application that uses only `IMicrosoftAuthService` fails to resolve it. Create the table and implement the interface as in [section 18 of the EasyReasy.Auth README](../EasyReasy.Auth/README.md#18-building-blocks-for-sign-in-packages). Deploy the table before the application.
+2. **`IMicrosoftAuthService` is scoped**, where it was a singleton. A singleton of yours that takes it in its constructor must resolve it from a scope instead.
+3. **A forced sign-in's `auth_time` may be five seconds before the flow began**, where it could be two minutes. An older one is `ForcedAuthenticationBeforeBegin`. If your server's clock runs ahead of Microsoft's, synchronize it, or set `ForcedAuthenticationAllowance`. The ID token's lifetime still allows two minutes.
+4. **`StateAlreadyCompleted` is a new `FlowFailureReason`**, for a second completion of a flow. It appears in `FailureDetail`, under the audit category `Rejected`. If you made completions single-use yourself, by nonce or caller binding, the package now does that for you.
+5. **The binding cookie stays after a refusal for the account's tenant**, where every completion cleared it, so the person can complete the same flow with another account.
+
+Flows begun before the upgrade complete after it. While instances of both versions run, one completed on an old instance is not recorded.
 
 ## Migration from 1.x
 

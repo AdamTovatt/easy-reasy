@@ -133,6 +133,7 @@ builder.Services.AddEasyReasyOpenIdConnectAuth(new OpenIdConnectAuthOptions
     StateKey = openIdConnectStateKey, // 32 random bytes, used for nothing else
 });
 builder.Services.AddScoped<IOpenIdConnectProviderResolver, MyProviderResolver>();
+builder.Services.AddScoped<ICompletedFlowStore, MyCompletedFlowStore>(); // see below
 builder.Services.AddScoped<IOpenIdConnectAuthHandler, MyOpenIdConnectAuthHandler>();
 
 WebApplication app = builder.Build();
@@ -141,7 +142,9 @@ app.UseEasyReasyAuth();
 app.AddOpenIdConnectAuthEndpoints(); // POST /api/auth/oidc/begin and POST /api/auth/oidc
 ```
 
-`IOpenIdConnectAuthService` is scoped, so the resolver may be scoped too. Startup fails with one `ArgumentException` listing every problem with the options, and `AddOpenIdConnectAuthEndpoints` fails at startup when the OpenID Connect services, your resolver, your handler or EasyReasy.Auth's `IJwtTokenService` is not registered.
+`ICompletedFlowStore` is EasyReasy.Auth's interface for your record of completed flows, which makes each flow complete once. It is one small table and two statements: [section 18 of the EasyReasy.Auth README](../EasyReasy.Auth/README.md#18-building-blocks-for-sign-in-packages) has the table, an implementation and the rules it must keep. Every instance of your application must share it, and it must outlive a restart.
+
+`IOpenIdConnectAuthService` is scoped, so the resolver and the store may be scoped too. Startup fails with one `ArgumentException` listing every problem with the options, and `AddOpenIdConnectAuthEndpoints` fails at startup when the OpenID Connect services, your resolver, your store, your handler or EasyReasy.Auth's `IJwtTokenService` is not registered.
 
 ### 6. Call it from the frontend
 
@@ -180,13 +183,18 @@ Both calls must reach the API over HTTPS (or http on `localhost` in development)
 
 1. The browser posts the provider key to `/api/auth/oidc/begin`. The endpoint asks your handler for the sign-in's settings, the service resolves the provider and reads its discovery document, generates a PKCE verifier and a nonce, sets the flow's binding cookie, and seals the flow into an encrypted `state`.
 2. The browser goes to the provider's authorize URL, the person signs in, and the provider redirects back to your redirect URI with `code`, `state` and usually `iss` in the query (`response_mode=query`, never `form_post`, which a SameSite=Lax cookie would not survive).
-3. The page posts them with its own address to `/api/auth/oidc`. The service opens the state, checks and clears the binding cookie, checks the caller binding and the redirect URI the response arrived at, resolves the provider again and checks it is the same issuer and client, checks `iss`, redeems the code with the client secret, the PKCE verifier and the same redirect URI, validates the ID token, and applies the flow's rules.
+3. The page posts them with its own address to `/api/auth/oidc`. The service opens the state, checks the binding cookie, the caller binding and the redirect URI the response arrived at, resolves the provider again and checks it is the same issuer and client, checks `iss`, redeems the code with the client secret, the PKCE verifier and the same redirect URI, validates the ID token, applies the flow's rules, and last claims the flow in your `ICompletedFlowStore`. The binding cookie of a state the service could open is cleared whatever the outcome.
 4. Your handler receives the `OpenIdConnectUserInfo` and returns an `AuthResponse`, or null to refuse.
 5. The attempt is reported to `IAuthAuditLogger.OnExternalAuthAsync`, and the response is returned.
 
-The flow keeps no record of begun or used flows. A code can be redeemed once because the provider refuses a second redemption, as the specification requires; the binding cookie is cleared at the first completion, and the PKCE verifier and nonce are sealed in the `state`. The package's tests check that Keycloak refuses a second redemption. An application that needs an audit of every sign-in writes it from the completion result.
+Nothing is stored when a flow begins: the PKCE verifier and nonce are sealed in the `state`. An application that needs an audit of every sign-in writes it from the completion result.
 
-**A completion is not single-use.** A code is redeemed once, but one Begin can be completed more than once in the same browser while its state lives (`StateLifetime`): a browser that keeps its binding cookie can fetch another code from the provider under the same state, with the same nonce and caller binding. A sign-in is unaffected, since each completion only signs the same person in again. An application that counts each completion as an act (one signature per completion, say) makes the act single-use itself: store the act under its nonce or caller binding, and refuse a second act under the same one.
+**A flow completes once.** The last step of a completion records the flow's id in your `ICompletedFlowStore`, and any other completion of the same `state` is refused as `StateAlreadyCompleted`, on any instance and after a restart. The provider refusing a second redemption of a code is not enough for that: a browser that keeps its binding cookie can fetch another code under the same state. So an endpoint may count one success as one act, such as one signature.
+
+- **A refused completion is not recorded**, since the record is made after every check has passed. The one exception is a state that expires while it is being recorded: the completion is refused as `ExpiredState`, and the state can no longer be used anyway.
+- **A refused completion clears the binding cookie**, so the person begins again. Only a `state` the server cannot read (`InvalidState`) clears nothing, since it does not say which cookie is its own.
+- **A flow recorded and then lost is spent.** If your endpoint fails after `CompleteAsync` succeeded, the person begins a new flow.
+- **The record is kept until the state's own expiry** (`StateLifetime`), after which the state is refused as `ExpiredState`. The package deletes expired records every hour.
 
 ## Providers
 
@@ -221,6 +229,7 @@ A flow's provider is resolved again at completion, and a provider whose issuer o
 |----------|----------|-------------|
 | `StateKey` | yes | Exactly 32 bytes, the AES-256 key that seals the `state`. Use a key for this alone, never your MFA-secret cipher's, the JWT secret or another package's state key. Copied at registration. Changing it only fails flows in progress. |
 | `StateLifetime` | no | How long a begun flow can be completed, default 10 minutes. The binding cookie expires with it. |
+| `ForcedAuthenticationAllowance` | no | How long before the flow began a forced authentication's `auth_time` may be, for the difference between the provider's clock and this server's. Default five seconds, from zero to two minutes. See "Re-checking a sign-in" for what a larger one costs. |
 
 The package calls providers through a named `HttpClient`, `OpenIdConnectCodeFlow.HttpClientName`. Configure it with `services.AddHttpClient(OpenIdConnectCodeFlow.HttpClientName)` to add a proxy or a timeout; redirects stay off whichever handler you set (see "Discovery and signing keys"), and the timeout bounds each whole exchange, body included. The clock is the registered `TimeProvider` (`TimeProvider.System` unless one is registered): state expiry, token lifetime, the max authentication age and a forced authentication's begin time are all checked against it.
 
@@ -228,7 +237,7 @@ The package calls providers through a named `HttpClient`, `OpenIdConnectCodeFlow
 
 `OpenIdConnectSignInSettings` (and `OpenIdConnectAuthBeginRequest` for your own flows) carry the rules a flow is begun with. Each is sent to the provider and checked again on the ID token, so a provider that ignores a request is still refused:
 
-- **`ForceAuthentication`**: sent as `prompt=login`, with `auth_time` asked for as an essential claim. A token without `auth_time` is refused as `ForcedAuthenticationMissingAuthTime`, and one earlier than the moment the flow began, less two minutes of clock skew, as `ForcedAuthenticationBeforeBegin`, with or without a max age. Begin seals the time it began in the state, so this proves the person entered their credentials after this flow began, whatever the browser removed from the authorize URL and whether or not the provider honoured the prompt. It is the only way to send `prompt=login`, so `prompt=login` is never sent unchecked. With a `Prompt` both are sent (`login select_account`); with `Prompt` `None`, Begin throws.
+- **`ForceAuthentication`**: sent as `prompt=login`, with `auth_time` asked for as an essential claim. A token without `auth_time` is refused as `ForcedAuthenticationMissingAuthTime`, and one earlier than the moment the flow began, less `ForcedAuthenticationAllowance`, as `ForcedAuthenticationBeforeBegin`, with or without a max age. Begin seals the time it began in the state, so this proves, to within the allowance, that the person entered their credentials after this flow began, whatever the browser removed from the authorize URL and whether or not the provider honoured the prompt. The allowance is five seconds by default. A sign-in that ended within it before the flow began passes as if it were made for this flow, so every second added widens that opening; one set too small refuses people whose provider's clock runs behind yours. It is the only way to send `prompt=login`, so `prompt=login` is never sent unchecked. With a `Prompt` both are sent (`login select_account`); with `Prompt` `None`, Begin throws.
 - **`Prompt`**: `None`, `Consent` or `SelectAccount`, sent as `prompt`. Not checked at completion.
 - **`MaxAuthenticationAge`**: sent as `max_age` in whole seconds, with `auth_time` asked for as an essential claim. A token without `auth_time` is refused as `MissingAuthTime`, and one older than the age as `StaleAuthTime`. The age is the server clock's now minus `auth_time` with no skew allowance, so keep the clock synchronized; an `auth_time` up to two minutes ahead of the server clock counts as no age, and one further ahead is refused for any flow as `InvalidToken`. This proves the person authenticated within that time, not that they authenticated for this flow (that is `ForceAuthentication`), nor that a second factor ran.
 - **`AcceptedAcrValues`**: asked for as an essential `acr` claim with these values. A token without `acr` is `MissingAcr`, and one with another value `AcrNotAccepted`.
@@ -314,7 +323,7 @@ Begin sets a `__Host-easyreasy-oidc-` cookie (HttpOnly, Secure, SameSite=Lax) fo
 
 ## Discovery and signing keys
 
-Each provider's discovery document and keys are fetched through the named `HttpClient`, cached per discovery address and issuer, and refreshed periodically. A document is checked before it is used or cached: its `issuer` must be the provider's, and its authorize endpoint must be https (or http on `localhost`, a name under it or a loopback address), and its token endpoint https. Plain http on a loopback host is allowed for the token endpoint and key set only when the provider's own discovery address is one, as a local test provider's is (which needs `allowLoopbackHttp`), so a remote provider's document cannot point the server at this machine's own services. The named client does not follow redirects (`AddOpenIdConnectProviderHttpClient` registers it so, and a provider package calls it too), so the code and client secret never go to another address: a token endpoint answering with a redirect fails with an `HttpRequestException`, and a discovery document or key set answering with one fails with an `InvalidOperationException`, as their other failures to be retrieved do. That holds for a `SocketsHttpHandler` or `HttpClientHandler` of your own too, set before or after registering; a handler of another type must not follow redirects itself. Each response is read to at most 1 MiB, and a longer one fails with an `InvalidOperationException`: unread when its `Content-Length` says so, otherwise once the limit is passed. The whole exchange, body included, must finish within the named client's `Timeout`: a token endpoint that does not fails with a `TaskCanceledException`, and a discovery document or key set as a failure to be retrieved. When a token names a key the cache does not hold yet, because the provider rotated its keys, the keys are fetched again at once and the token validated once more before it is refused: the code is single-use, so a refusal would send the person back to the provider. Only a token returned by the token endpoint over the server's own connection reaches that fetch. Token lifetimes allow two minutes of clock skew, EasyReasy.Auth's `ExternalSignInClockSkew.Allowance`, which a forced authentication's `auth_time` is also given.
+Each provider's discovery document and keys are fetched through the named `HttpClient`, cached per discovery address and issuer, and refreshed periodically. A document is checked before it is used or cached: its `issuer` must be the provider's, and its authorize endpoint must be https (or http on `localhost`, a name under it or a loopback address), and its token endpoint https. Plain http on a loopback host is allowed for the token endpoint and key set only when the provider's own discovery address is one, as a local test provider's is (which needs `allowLoopbackHttp`), so a remote provider's document cannot point the server at this machine's own services. The named client does not follow redirects (`AddOpenIdConnectProviderHttpClient` registers it so, and a provider package calls it too), so the code and client secret never go to another address: a token endpoint answering with a redirect fails with an `HttpRequestException`, and a discovery document or key set answering with one fails with an `InvalidOperationException`, as their other failures to be retrieved do. That holds for a `SocketsHttpHandler` or `HttpClientHandler` of your own too, set before or after registering; a handler of another type must not follow redirects itself. Each response is read to at most 1 MiB, and a longer one fails with an `InvalidOperationException`: unread when its `Content-Length` says so, otherwise once the limit is passed. The whole exchange, body included, must finish within the named client's `Timeout`: a token endpoint that does not fails with a `TaskCanceledException`, and a discovery document or key set as a failure to be retrieved. When a token names a key the cache does not hold yet, because the provider rotated its keys, the keys are fetched again at once and the token validated once more before it is refused: the code is single-use, so a refusal would send the person back to the provider. Only a token returned by the token endpoint over the server's own connection reaches that fetch. Token lifetimes allow two minutes of clock skew, EasyReasy.Auth's `ExternalSignInClockSkew.Allowance`; a forced authentication's `auth_time` has the smaller `ForcedAuthenticationAllowance` instead.
 
 **Issuers from your customers.** The package refuses plain http (unless opted in) and redirects, but any https host passes, private addresses included. An application that takes issuers from its customers (an administrator entering their own identity provider) must restrict where they point, for example refusing private and link-local addresses in a `SocketsHttpHandler.ConnectCallback` configured on the named client with `services.AddHttpClient(OpenIdConnectCodeFlow.HttpClientName)`.
 
@@ -333,7 +342,7 @@ If you register an `IAuthAuditLogger` (see "Security Audit Logging" in the EasyR
 |----------------------------------|----------------|------|
 | `InvalidState` | `InvalidToken` | The state is missing, not this server's, tampered with or unreadable. |
 | `ExpiredState` | `InvalidToken` | The state is older than `StateLifetime`. |
-| `BindingCookieMissing` | `InvalidToken` | The browser did not send the flow's binding cookie: another browser, a completed flow, or one cleared by beginning too many. |
+| `BindingCookieMissing` | `InvalidToken` | The browser did not send the flow's binding cookie: another browser, a flow already completed or refused, or one cleared by beginning too many. |
 | `BindingCookieMismatch` | `InvalidToken` | The browser sent a different value for the flow's binding cookie. |
 | `CallerBindingMismatch` | `InvalidToken` | The flow was begun with another caller binding than the completing endpoint expects. Refused before redemption. |
 | `RedirectUriMismatch` | `InvalidToken` | The response arrived at another redirect URI than the flow named. |
@@ -353,9 +362,10 @@ If you register an `IAuthAuditLogger` (see "Security Audit Logging" in the EasyR
 | `MissingAmr` / `AmrNotAccepted` | `Rejected` | The flow named `amr` values, and the token has none or none of them. |
 | `MissingRequiredClaim` / `RequiredClaimMismatch` | `Rejected` | The flow required a claim value, and the token lacks the claim or has another value. |
 | `MissingAuthTime` / `StaleAuthTime` | `Rejected` | The flow set a max age, and the token has no `auth_time` or an older one. |
-| `ForcedAuthenticationMissingAuthTime` / `ForcedAuthenticationBeforeBegin` | `Rejected` | The flow was begun with `ForceAuthentication`, and the token has no `auth_time` or one earlier than the flow's begin, less two minutes of clock skew. |
+| `ForcedAuthenticationMissingAuthTime` / `ForcedAuthenticationBeforeBegin` | `Rejected` | The flow was begun with `ForceAuthentication`, and the token has no `auth_time` or one earlier than the flow's begin, less `ForcedAuthenticationAllowance`. |
+| `StateAlreadyCompleted` | `Rejected` | The flow has completed before: the same browser fetched another code for its state, or another holds a copy of its cookie. Every other check passed, so the account is known. |
 
-When a token breaks several of the flow's rules, the first in this order is reported: identity, `acr`, `amr`, required claims, max age, forced authentication. The freshness rules (an `auth_time` ahead of the clock, the max age and a forced authentication) are EasyReasy.Auth's `ExternalSignInFreshness`, the one rule EasyReasy.Auth.Saml applies too.
+When a token breaks several of the flow's rules, the first in this order is reported: identity, `acr`, `amr`, required claims, max age, forced authentication. `StateAlreadyCompleted` comes after them all. The freshness rules (an `auth_time` ahead of the clock, the max age and a forced authentication) are EasyReasy.Auth's `ExternalSignInFreshness`, the one rule EasyReasy.Auth.Saml applies too.
 
 ## Models
 
@@ -431,9 +441,57 @@ The begin endpoint takes `OpenIdConnectSignInBeginRequest` (`{ providerKey, logi
 
 ## Building a provider package on the flow
 
-`OpenIdConnectCodeFlow` is the engine behind `IOpenIdConnectAuthService`, public so a provider package can run the same flow with rules of its own on top: EasyReasy.Auth.Microsoft builds one under its own state key, resolves Entra's tenant segments as providers, and maps the flow's outcome to its own result. Its `CompleteAsync` returns an `OpenIdConnectCodeFlowResult` whose `UserInfo` is set whenever the token itself validated, even when a flow rule then refused it, so the package can apply its own rules first. A package's begin endpoint drops an unusable hint from the browser with `OpenIdConnectLoginHint.FromBrowser`, as this package's does. A package passes the flow's `OpenIdConnectAuthFailureReason` through rather than copying it, and files it in an audit record with `ToExternalAuthFailureReason()`, the one category rule the package's own sign-in endpoint uses. An application uses `IOpenIdConnectAuthService`.
+`OpenIdConnectCodeFlow` is the engine behind `IOpenIdConnectAuthService`, public so a provider package can run the same flow with rules of its own on top: EasyReasy.Auth.Microsoft builds one under its own state key, resolves Entra's tenant segments as providers, and maps the flow's outcome to its own result.
+
+Its `CompleteAsync` takes the package's own rules as `checkProviderRules`, and the application's `ICompletedFlowStore`:
+
+```csharp
+OpenIdConnectCodeFlowResult<MyRefusal> result = await flow.CompleteAsync(
+    response,
+    expectedCallerBinding,
+    resolver,
+    userInfo =>
+    {
+        if (ReadAccount(userInfo) is not MyAccount account)
+        {
+            return new OpenIdConnectProviderRefusal<MyRefusal>(MyRefusal.UnreadableAccount, allowsAnotherAccount: false);
+        }
+
+        return IsAccepted(account)
+            ? null
+            : new OpenIdConnectProviderRefusal<MyRefusal>(MyRefusal.WrongAccount, allowsAnotherAccount: true);
+    },
+    completedFlows,
+    httpContext,
+    cancellationToken);
+```
+
+- **`MyRefusal` is a class of the package's own**, such as its completion result, which the flow hands back as it is.
+- **The rules run on a validated token, before the flow's own rules**, so an account is refused for what it is before it is refused for how it signed in. A package without rules returns null.
+- **The flow is claimed only after every rule has passed**, the package's included, so a refused account never uses it up. Apply the package's rules here and not to the result: by then the flow is spent.
+- **`allowsAnotherAccount: true` keeps the browser's binding cookie**, so the person can go back to the provider and complete the same flow with another account. Use it only for a genuine account refused for which one it is. Every other refusal and failure of a readable state clears the cookie.
+- **The result** has `Success`, or exactly one of `ProviderRefusal` (what the rules refused with) and `FailureReason` (the flow's own). `UserInfo` is set on success and whenever a genuine account was refused.
+
+A package's begin endpoint drops an unusable hint from the browser with `OpenIdConnectLoginHint.FromBrowser`, as this package's does. A package passes the flow's `OpenIdConnectAuthFailureReason` through rather than copying it, and files it in an audit record with `ToExternalAuthFailureReason()`, the one category rule the package's own sign-in endpoint uses. An application uses `IOpenIdConnectAuthService`.
 
 A package has two duties the application's flow meets for it:
 
-- **Register the named client** with `services.AddOpenIdConnectProviderHttpClient()`, as EasyReasy.Auth.Microsoft does, so the flow's calls to providers follow no redirects.
+- **Register what the flow needs** with `services.AddOpenIdConnectCodeFlowDependencies()`, as EasyReasy.Auth.Microsoft does: the clock, the named client that follows no redirects, and the hourly deletion of expired rows from the application's `ICompletedFlowStore`. Several packages may call it. Name the store among the services your endpoints check for at startup.
 - **Keep one provider from passing off a response as another's.** A flow built with the public constructor does not require the provider key as a path segment of the redirect URI, as `IOpenIdConnectAuthService` does, since a package's providers may share one redirect URI by design. Completion's redirect URI check then cannot tell them apart, so the package's own rules must: EasyReasy.Auth.Microsoft's providers are tenants of one app registration, whose tokens its tenant and issuer rules tell apart.
+
+## Migration from 1.0.0
+
+1.1.0 makes a flow complete once, and holds a forced sign-in to its flow's begin within seconds. The identity, the resolver, the handler, the endpoints and the existing refusal names are unchanged. Upgrade EasyReasy.Auth to 5.25.0 with it.
+
+1. **Register an `ICompletedFlowStore`.** Without one, `AddOpenIdConnectAuthEndpoints` fails at startup, and an application that uses only `IOpenIdConnectAuthService` fails to resolve it. Create the table and implement the interface as in [section 18 of the EasyReasy.Auth README](../EasyReasy.Auth/README.md#18-building-blocks-for-sign-in-packages). Deploy the table before the application.
+2. **A forced sign-in's `auth_time` may be five seconds before the flow began**, where it could be two minutes. An older one is `ForcedAuthenticationBeforeBegin`. If your server's clock runs ahead of a provider's, synchronize it, or set `ForcedAuthenticationAllowance`. The ID token's lifetime still allows two minutes.
+3. **`StateAlreadyCompleted` is a new failure reason**, for a second completion of a flow. It appears in `FailureDetail`, under the audit category `Rejected`. If you made completions single-use yourself, by nonce or caller binding, the package now does that for you.
+
+Flows begun before the upgrade complete after it. While instances of both versions run, one completed on an old instance is not recorded.
+
+**A provider package on `OpenIdConnectCodeFlow`** also changes, as "Building a provider package on the flow" shows:
+
+- `CompleteAsync` takes the package's rules (`checkProviderRules`) and the application's `ICompletedFlowStore`. Move the rules you applied to the result into the first: by the time there is a result, the flow is spent.
+- `OpenIdConnectCodeFlowResult` is generic over the package's refusal, and `Success` is also false when `ProviderRefusal` is set.
+- A refusal by the package's rules keeps the binding cookie when it says `allowsAnotherAccount: true`.
+- Call `AddOpenIdConnectCodeFlowDependencies()` instead of `AddOpenIdConnectProviderHttpClient()`, which it includes. Without it, expired rows stay in the store.

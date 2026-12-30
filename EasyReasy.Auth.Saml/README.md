@@ -43,6 +43,8 @@ builder.Services.AddEasyReasySamlAuth(new SamlAuthOptions
     //                                               // the binding cookie lives this plus CompletionLifetime
     // CompletionLifetime = TimeSpan.FromMinutes(2), // how long the completion page has to redeem its code
     // SweepInterval = TimeSpan.FromHours(1),        // how often expired rows are deleted
+    // ForcedAuthenticationAllowance = TimeSpan.FromSeconds(5), // how long before Begin a forced AuthnInstant may be, zero to two
+    //                                               // minutes; a larger one accepts older sign-ins, see "Your own flows"
 });
 builder.Services.AddScoped<ISamlIdentityProviderResolver, MyIdentityProviderResolver>();
 builder.Services.AddScoped<ISamlAuthStore, MySamlAuthStore>();
@@ -273,13 +275,13 @@ if (result.Success)
 {
     // result.UserInfo: the verified identity, AuthenticationInstant, AuthnContextClassRef, attributes
     // result.BeganAt: when Begin ran, as sealed with the pending request; keep it with the record, which then shows
-    // what the ForceAuthentication check compared (AuthnInstant no earlier than this, less the clock skew). The
+    // what the ForceAuthentication check compared (AuthnInstant no earlier than this, less ForcedAuthenticationAllowance). The
     // signed assertion is not handed over, so the record is this server's word, not a signature to verify again.
 }
 ```
 
 **The rules a begin request can set**
-- `ForceAuthentication` sends `ForceAuthn`, and refuses an `AuthnInstant` earlier than the moment Begin ran, less two minutes of clock skew, as `ForcedAuthenticationBeforeBegin`, with or without a max age. Begin seals the time it began with the pending request, so this proves the person entered their credentials after this sign-in began, whatever the browser removed from an unsigned AuthnRequest and whether or not the identity provider honoured `ForceAuthn`.
+- `ForceAuthentication` sends `ForceAuthn`, and refuses an `AuthnInstant` earlier than the moment Begin ran, less `ForcedAuthenticationAllowance`, as `ForcedAuthenticationBeforeBegin`, with or without a max age. Begin seals the time it began with the pending request, so this proves, to within the allowance, that the person entered their credentials after this sign-in began, whatever the browser removed from an unsigned AuthnRequest and whether or not the identity provider honoured `ForceAuthn`. The allowance is for the difference between the identity provider's clock and this server's, and is five seconds by default. A sign-in that ended within it before this one began passes as if it were made for this one, so every second added widens that opening; one set too small refuses people whose identity provider's clock runs behind yours.
 - `MaxAuthenticationAge` refuses an `AuthnInstant` older than that, measured on the server's clock with no clock skew allowance. An `AuthnInstant` up to two minutes ahead of the server's clock counts as no age; one further ahead is refused for any sign-in as `InvalidResponse`. This proves the person authenticated within that time, not that they authenticated for this sign-in (that is `ForceAuthentication`).
 - `AcceptedAuthnContextClassRefs` is sent as an exact `RequestedAuthnContext`. It refuses an assertion with no class or with another class. A missing value is refused, never assumed.
 - `ExpectedIdentity` refuses any other account. Its key must be the request's `IdentityProviderKey`, and its entity id the resolved identity provider's, or Begin throws, since no sign-in could pass.
@@ -336,7 +338,7 @@ ITfoxtec parses the response, refuses DTDs, decrypts it and verifies every signa
 - The `SAMLResponse` is at most 256 KiB, far beyond a real response. A longer one is refused unread with a 400, so what an outcome stores stays small whoever posts it.
 - The status is Success.
 - There is exactly one bearer confirmation, with no `NotBefore`.
-- The assertion is within its conditions' and confirmation's times, with 2 minutes of clock skew, EasyReasy.Auth's `ExternalSignInClockSkew.Allowance`, the one allowance every sign-in package gives, which a forced authentication's `AuthnInstant` is also given.
+- The assertion is within its conditions' and confirmation's times, with 2 minutes of clock skew, EasyReasy.Auth's `ExternalSignInClockSkew.Allowance`, the one allowance every sign-in package gives. A forced authentication's `AuthnInstant` has the smaller `ForcedAuthenticationAllowance` instead.
 - There is exactly one `AuthnStatement`. Its `AuthnInstant` is no more than the clock skew ahead of the server's clock, and its `SessionNotOnOrAfter`, when it states one, has not passed (with the same skew): a session the identity provider says has ended signs no one in.
 
 The suite drives an in-process fake identity provider through hostile responses:
@@ -388,7 +390,7 @@ The category is the `ExternalAuthFailureReason` the sign-in endpoint audits a re
 | `StaleAuthentication` | `Rejected` | `AuthnInstant` older than `MaxAuthenticationAge` |
 | `MissingAuthnContextClass` | `Rejected` | Classes are required and the assertion names none |
 | `AuthnContextClassNotAccepted` | `Rejected` | The class is not one of the accepted ones |
-| `ForcedAuthenticationBeforeBegin` | `Rejected` | `ForceAuthentication` was set and `AuthnInstant` is earlier than the sign-in's begin, less two minutes of clock skew |
+| `ForcedAuthenticationBeforeBegin` | `Rejected` | `ForceAuthentication` was set and `AuthnInstant` is earlier than the sign-in's begin, less `ForcedAuthenticationAllowance` |
 
 When a verified assertion breaks several of the sign-in's rules, the first in this order is reported: identity, authentication context class, max age, forced authentication, as EasyReasy.Auth.OpenIdConnect orders its own. The freshness rules (an `AuthnInstant` ahead of the clock, the max age and a forced authentication) are EasyReasy.Auth's `ExternalSignInFreshness`, the one rule the OpenID Connect flow applies too.
 
@@ -402,3 +404,9 @@ A refused response is logged as a warning for the operator, with the reason as a
 - The artifact binding.
 - IdP-initiated sign-in.
 - AuthnRequests over HTTP-POST.
+
+## Migration from 1.0.0
+
+1.1.0 holds a forced sign-in to its begin within seconds. Upgrade EasyReasy.Auth to 5.25.0 with it. There is no new store to register: `ISamlAuthStore` already makes a sign-in complete once.
+
+- **A forced sign-in's `AuthnInstant` may be five seconds before Begin ran**, where it could be two minutes. An older one is `ForcedAuthenticationBeforeBegin`. If your server's clock runs ahead of an identity provider's, synchronize it, or set the new `ForcedAuthenticationAllowance`. The assertion's own times still allow two minutes.

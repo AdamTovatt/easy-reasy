@@ -112,15 +112,16 @@ namespace EasyReasy.Auth.Microsoft
         /// claims the flow, so a refused account leaves the flow to be completed with another.
         /// </summary>
         /// <returns>The refusal, or null to accept the account.</returns>
-        private MicrosoftAuthCompletionResult? CheckAccount(MicrosoftUserInfo? userInfo, Guid? requiredTenantId)
+        private OpenIdConnectProviderRefusal<MicrosoftAuthCompletionResult>? CheckAccount(MicrosoftUserInfo? userInfo, Guid? requiredTenantId)
         {
             if (userInfo == null)
             {
-                return MicrosoftAuthCompletionResult.Failed(OpenIdConnectAuthFailureReason.InvalidToken);
+                return new OpenIdConnectProviderRefusal<MicrosoftAuthCompletionResult>(
+                    MicrosoftAuthCompletionResult.Failed(OpenIdConnectAuthFailureReason.InvalidToken), allowsAnotherAccount: false);
             }
 
             return CheckTenantRules(userInfo, requiredTenantId) is MicrosoftAuthFailureReason reason
-                ? MicrosoftAuthCompletionResult.Refused(reason, userInfo)
+                ? new OpenIdConnectProviderRefusal<MicrosoftAuthCompletionResult>(MicrosoftAuthCompletionResult.Refused(reason, userInfo), allowsAnotherAccount: true)
                 : null;
         }
 

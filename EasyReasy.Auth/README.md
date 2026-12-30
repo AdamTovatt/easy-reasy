@@ -1958,7 +1958,7 @@ private static readonly FlowBindingCookie BindingCookie = new FlowBindingCookie(
 FlowBinding binding = BindingCookie.Issue(httpContext, TimeSpan.FromMinutes(10));
 // ... state.FlowId = binding.FlowId; state.BindingHash = binding.ValueHash;
 
-// Complete: check it, and clear it whatever the outcome, so a state cannot be completed twice in one browser.
+// Complete: check it, and clear it whatever the outcome, so the browser does not try the same state again.
 FlowBinding expected = new FlowBinding(state.FlowId, state.BindingHash);
 FlowBindingCookieCheck check = BindingCookie.Check(httpContext, expected);
 BindingCookie.Clear(httpContext, expected);
@@ -1971,6 +1971,55 @@ if (check != FlowBindingCookieCheck.Matches)
 - The name prefix must be `__Host-` followed by letters, digits, `-`, `_` or `.`. `__Host-` makes browsers insist on `Secure`, `Path=/` and no `Domain`, so a sibling subdomain cannot plant one. Each kind of flow gets its own prefix.
 - The cookie is HttpOnly, Secure and SameSite=Lax: it reaches your own page after the provider's top-level redirect, and that page's same-site post, but not a provider's cross-site POST (a `form_post` response), so have the provider redirect to a page of your own first.
 - A browser holds at most `FlowBindingCookie.MaxPendingFlows` (5) cookies of one prefix. Issuing one more clears that prefix's pending cookies first; their flows then find their cookie `Missing`.
+- Clearing asks the browser to forget the cookie, which someone holding a copy of it does not do. It is not what makes a flow complete once: a record on the server is, such as `ICompletedFlowStore` below. With such a record, a flow may keep the cookie after refusing a genuine account only for which one it is, so the person can try another; clear it on every other outcome.
+
+#### `ICompletedFlowStore`
+
+Your application's record of the flows that have completed, which makes each one complete once. A flow whose state travels sealed in the browser, as an OpenID Connect or Microsoft sign-in's does, has no record of its own: a browser that keeps its binding cookie can fetch another code for the same state. The sign-in package therefore claims the flow's id in this store as the last step of a completion, once every check has passed, and refuses a flow claimed before. EasyReasy.Auth.OpenIdConnect and EasyReasy.Auth.Microsoft require one; EasyReasy.Auth.Saml keeps its pending requests in a store of its own, and consumes them there.
+
+```sql
+CREATE TABLE completed_flows (
+    flow_id text PRIMARY KEY,
+    expires_at timestamptz NOT NULL
+);
+```
+
+```csharp
+public sealed class MyCompletedFlowStore : ICompletedFlowStore
+{
+    private readonly NpgsqlDataSource _dataSource;
+
+    public MyCompletedFlowStore(NpgsqlDataSource dataSource)
+    {
+        _dataSource = dataSource;
+    }
+
+    public async Task<bool> TryClaimAsync(string flowId, DateTime expiresAt, CancellationToken cancellationToken = default)
+    {
+        await using NpgsqlCommand command = _dataSource.CreateCommand(
+            "INSERT INTO completed_flows (flow_id, expires_at) VALUES ($1, $2) ON CONFLICT (flow_id) DO NOTHING");
+        command.Parameters.AddWithValue(flowId);
+        command.Parameters.AddWithValue(expiresAt);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1; // no row: claimed before
+    }
+
+    public async Task DeleteExpiredAsync(DateTime now, CancellationToken cancellationToken = default)
+    {
+        await using NpgsqlCommand command = _dataSource.CreateCommand("DELETE FROM completed_flows WHERE expires_at <= $1");
+        command.Parameters.AddWithValue(now);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+}
+
+builder.Services.AddScoped<ICompletedFlowStore, MyCompletedFlowStore>();
+```
+
+- **The claim must be one atomic operation**, as the insert above is. A read followed by a write lets two completions at the same moment both succeed.
+- **The claim must be committed when the call returns.** Do not leave it in a transaction that may roll back.
+- **Every instance must share the store, and it must outlive a restart.** A store in one process's memory lets a flow complete again on another instance. `InMemoryCompletedFlowStore` in EasyReasy.Auth.Testing is for tests only.
+- **Compare ids case-sensitively.** Two ids can differ only in case.
+- **One store serves every package.** The ids are random, so they do not collide.
+- **The sign-in package deletes expired rows** every hour through `DeleteExpiredAsync`. It keeps each two minutes past its expiry, for the difference between your instances' clocks, so compare with the time it passes and not with the database's own clock.
 
 #### `JsonSealer`
 
@@ -2008,6 +2057,7 @@ ExternalSignInFreshness rule = new ExternalSignInFreshness
     BeganAt = state.BeganAt,
     ForcesAuthentication = state.ForcesAuthentication,
     MaxAge = state.MaxAge,
+    ForcedAuthenticationAllowance = options.ForcedAuthenticationAllowance, // five seconds when not set
 };
 
 // Complete: a time ahead of the clock is a malformed token or assertion, refused for every flow.
@@ -2020,11 +2070,19 @@ if (ExternalSignInFreshness.IsAheadOfClock(authenticatedAt, timeProvider))
 ExternalSignInFreshnessFailure? failure = rule.Check(authenticatedAt, timeProvider);
 ```
 
-`IsAheadOfClock` is true for a time more than `ExternalSignInClockSkew.Allowance` (two minutes) ahead of the clock, which no authentication that happened can be: check it first, whatever the flow's rule, and refuse such a token or assertion as malformed rather than as a refused account. `Check` throws an `ArgumentException` for such a time, so a caller that skips the first check fails closed instead of counting it as no age. `Check` then reports the first broken rule: `MissingForMaxAge` or `Stale`, against `MaxAge` with no skew; then `MissingForForcedAuthentication` or `BeforeBegin`, a time earlier than `BeganAt` less the allowance. Map each to a refusal of your own.
+`IsAheadOfClock` is true for a time more than `ExternalSignInClockSkew.Allowance` (two minutes) ahead of the clock, which no authentication that happened can be: check it first, whatever the flow's rule, and refuse such a token or assertion as malformed rather than as a refused account. `Check` throws an `ArgumentException` for such a time, so a caller that skips the first check fails closed instead of counting it as no age. `Check` then reports the first broken rule: `MissingForMaxAge` or `Stale`, against `MaxAge` with no skew; then `MissingForForcedAuthentication` or `BeforeBegin`, a time earlier than `BeganAt` less `ForcedAuthenticationAllowance`. Map each to a refusal of your own.
+
+**`ForcedAuthenticationAllowance`** is for the difference between the provider's clock and this server's, and is five seconds unless set.
+- **What it guards.** A forced sign-in must have happened for this flow. Someone who signed in just before the flow began, and then has the forced sign-in request removed or ignored, passes the check when that sign-in falls inside the allowance.
+- **What a larger one costs.** Every second added widens that opening by a second.
+- **What a smaller one costs.** It refuses people who did sign in again, when the provider's clock runs behind this server's by more than the allowance.
+- **Its range** is zero to `ExternalSignInClockSkew.Allowance`. `ExternalSignInFreshness.FindForcedAuthenticationAllowanceProblem(allowance, optionName)` returns the problem with a configured value, or null, for your options' own validation.
+
+Keep the server's clock synchronized, and raise the allowance only for a provider whose clock is known to run behind.
 
 #### `ExternalSignInClockSkew`
 
-`ExternalSignInClockSkew.Allowance`, two minutes, is how far a provider's clock may be from this server's: the one allowance the sign-in packages give every time a provider signs, an ID token's or assertion's own lifetime as well as the authentication time `ExternalSignInFreshness` checks.
+`ExternalSignInClockSkew.Allowance`, two minutes, is how far a provider's clock may be from this server's: the one allowance the sign-in packages give an ID token's or assertion's own lifetime, and an authentication time ahead of the clock. A forced authentication has the much smaller `ForcedAuthenticationAllowance` above instead: two minutes there would accept a sign-in from two minutes before the flow began.
 
 #### `BoundedHttpExchange` and `FollowNoRedirects`
 
@@ -2236,6 +2294,16 @@ The progressive delay middleware helps protect your API from brute-force attacks
 ---
 
 For more details, see XML comments in the code or explore the source. This library is designed to be easy to use and secure enough for most uses cases by default.
+
+## Migration from 5.24.0
+
+Version 5.25.0 holds a forced sign-in to its flow's begin within seconds, and adds the store that makes a sign-in flow complete once. An app without EasyReasy.Auth.OpenIdConnect, EasyReasy.Auth.Microsoft or EasyReasy.Auth.Saml, and without a flow of its own on `ExternalSignInFreshness`, needs to do nothing. Each package's README has its own migration section.
+
+### Changed: a forced authentication is allowed five seconds before the begin, not two minutes
+- **`ExternalSignInFreshness.Check` reports `BeforeBegin`** for a time more than `ForcedAuthenticationAllowance` before `BeganAt`. It is a new property, five seconds unless set. `ExternalSignInClockSkew.Allowance` is unchanged, and no longer applies here. See [section 18](#18-building-blocks-for-sign-in-packages) for what the allowance guards.
+
+### New: `ICompletedFlowStore`
+- **Your record of completed sign-in flows**, which EasyReasy.Auth.OpenIdConnect 1.1.0 and EasyReasy.Auth.Microsoft 2.1.0 require. [Section 18](#18-building-blocks-for-sign-in-packages) has the table, an implementation and the rules it must keep.
 
 ## Migration from 5.23.0
 

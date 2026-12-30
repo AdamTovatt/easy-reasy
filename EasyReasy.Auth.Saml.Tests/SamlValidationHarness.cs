@@ -55,10 +55,11 @@ namespace EasyReasy.Auth.Saml.Tests
         /// The service provider's options the tests share: this harness's entity id and assertion consumer service URL, a
         /// fresh state key, and the given decryption certificates.
         /// </summary>
-        public static SamlAuthOptions CreateOptions(IReadOnlyList<X509Certificate2> decryptionCertificates, X509Certificate2? signingCertificate = null, TimeSpan? sweepInterval = null)
+        public static SamlAuthOptions CreateOptions(IReadOnlyList<X509Certificate2> decryptionCertificates, X509Certificate2? signingCertificate = null, TimeSpan? sweepInterval = null, TimeSpan? forcedAuthenticationAllowance = null)
         {
             return new SamlAuthOptions
             {
+                ForcedAuthenticationAllowance = forcedAuthenticationAllowance ?? ExternalSignInFreshness.DefaultForcedAuthenticationAllowance,
                 SweepInterval = sweepInterval ?? TimeSpan.FromHours(1),
                 ServiceProviderEntityId = ServiceProviderEntityId,
                 AssertionConsumerServiceUrl = new Uri(AssertionConsumerServiceUrl),
