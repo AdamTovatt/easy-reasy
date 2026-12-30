@@ -55,6 +55,7 @@ namespace EasyReasy.Commands.Tests
                     "refused" => new CommandException("The room is locked."),
                     "host" => new CommandException("The server's own token was refused by http://127.0.0.1:5000.") { IsForRemoteCaller = false },
                     "unreachable" => new HttpRequestException("Connection refused (127.0.0.1:5000)"),
+                    "cancelled" => new TaskCanceledException("The call was cancelled."),
                     "timeout" => new TaskCanceledException("The request timed out."),
                     _ => new InvalidOperationException("Broken at /srv/app."),
                 }));
@@ -63,7 +64,7 @@ namespace EasyReasy.Commands.Tests
 
         public static readonly CommandCatalog<List<string>> Catalog = new CommandCatalog<List<string>>(new[] { Rename, Rooms, View, Export, Fail });
 
-        private static CommandDefinition<List<string>> Simple(string words, CommandOffer offer, Func<CancellationToken, CommandResult> run)
+        public static CommandDefinition<List<string>> Simple(string words, CommandOffer offer, Func<CancellationToken, CommandResult> run)
         {
             return new CommandDefinition<List<string>>
             {

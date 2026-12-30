@@ -95,7 +95,15 @@ CommandDefinition<CliContext> shared = RenameRoomCommand.Definition.Within<CliCo
 CommandLineHost<IRooms> host = new CommandLineHost<IRooms>(
     catalog, new CommandLineOptions { Executable = "rooms-cli", About = "Books rooms." });
 
-return await host.RunAsync(args, () => new Rooms(), Console.Out, Console.Error, CancellationToken.None);
+CancellationTokenSource stop = new CancellationTokenSource();
+Console.CancelKeyPress += (_, pressed) =>
+{
+    // The first Ctrl+C asks the command to stop, a second one ends the process.
+    pressed.Cancel = !stop.IsCancellationRequested;
+    stop.Cancel();
+};
+
+return await host.RunAsync(args, () => new Rooms(), Console.Out, Console.Error, stop.Token);
 ```
 
 ```
@@ -106,7 +114,13 @@ $ rooms-cli rooms rename kitchen --name Kitchen
 Error: roomId takes an id (a GUID), not 'kitchen'. Usage: rooms-cli rooms rename <roomId> --name <text>
 ```
 
-The answer goes to standard output as JSON, an error to standard error as one line, and the exit code is 0 or 1. `help`, `help <first word>` and a command's `--help` or `-h` list commands with their usage, as JSON too, and need no context, so help works before a login does.
+| The command | Prints | Exits with |
+|---|---|---|
+| Answered | Its JSON, to standard output | 0 |
+| Failed, a timeout included | One line, to standard error | 1 |
+| Stopped because the token was cancelled | Nothing | 130, as a shell expects of Ctrl+C |
+
+A command that finishes despite the cancelled token has answered. `help`, `help <first word>` and a command's `--help` or `-h` list commands with their usage, as JSON too, and need no context, so help works before a login does.
 
 ## As a tool
 
@@ -183,6 +197,7 @@ Create = (arguments, rooms) => arguments.Get(From) < arguments.Get(To)
 | `CommandException` | `Error: <message>` | The same |
 | `CommandException` with `IsForRemoteCaller = false` | `Error: <message>` | The generic line |
 | `HttpRequestException` | `Error: could not reach the server: <message>` | The generic line |
+| `OperationCanceledException`, once the caller has cancelled | Nothing | Nothing: `RunAsync` throws it on |
 | Anything else | `Unexpected error: <message>` | The generic line |
 
 Set `IsForRemoteCaller` to false for a failure that is the server's to look into, such as its own credential refused. `ErrorLine.For` writes the full line for a log.

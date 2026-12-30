@@ -6,8 +6,7 @@ namespace EasyReasy.Commands.Tests
     [TestClass]
     public class CommandLineHostTests
     {
-        private readonly CommandLineHost<List<string>> _host = new CommandLineHost<List<string>>(
-            TestApplication.Catalog, new CommandLineOptions { Executable = "app", About = "Rooms." });
+        private readonly CommandLineHost<List<string>> _host = Host(TestApplication.Catalog);
 
         private readonly List<string> _log = new List<string>();
         private readonly StringWriter _output = new StringWriter();
@@ -34,6 +33,8 @@ namespace EasyReasy.Commands.Tests
         [TestMethod]
         [DataRow("host", "Error: The server's own token was refused by http://127.0.0.1:5000.")]
         [DataRow("unreachable", "Error: could not reach the server: Connection refused (127.0.0.1:5000)")]
+        [DataRow("timeout", "Unexpected error: The request timed out.")]
+        [DataRow("cancelled", "Unexpected error: The call was cancelled.")]
         [DataRow("unexpected", "Unexpected error: Broken at /srv/app.")]
         public async Task RunAsync_AnyFailure_PrintsTheFullMessageAndExitsWithOne(string failure, string expected)
         {
@@ -70,9 +71,49 @@ namespace EasyReasy.Commands.Tests
         {
             string[] args = { "rooms", "rename", Binding.Id.ToString(), "--name", "y" };
 
-            Assert.AreEqual(1, await _host.RunAsync(args, () => _log, _output, _error, new CancellationToken(canceled: true)));
+            Assert.AreEqual(130, await _host.RunAsync(args, () => _log, _output, _error, new CancellationToken(canceled: true)));
 
             Assert.AreEqual(0, _log.Count);
+            Assert.AreEqual(string.Empty, _output.ToString());
+            Assert.AreEqual(string.Empty, _error.ToString());
+        }
+
+        [TestMethod]
+        public async Task RunAsync_CancelledWhileItRuns_PrintsNothingAndExitsAsAShellExpects()
+        {
+            using CancellationTokenSource stop = new CancellationTokenSource();
+
+            int exitCode = await RunCancelledAsync(stop, token => token.ThrowIfCancellationRequested());
+
+            Assert.AreEqual(130, exitCode);
+            Assert.AreEqual(string.Empty, _output.ToString());
+            Assert.AreEqual(string.Empty, _error.ToString());
+        }
+
+        [TestMethod]
+        public async Task RunAsync_CancelledThroughATokenOfTheCommandsOwn_CountsAsTheCallersCancel()
+        {
+            using CancellationTokenSource stop = new CancellationTokenSource();
+
+            int exitCode = await RunCancelledAsync(stop, token =>
+            {
+                using CancellationTokenSource limited = CancellationTokenSource.CreateLinkedTokenSource(token);
+                limited.Token.ThrowIfCancellationRequested();
+            });
+
+            Assert.AreEqual(130, exitCode);
+            Assert.AreEqual(string.Empty, _error.ToString());
+        }
+
+        [TestMethod]
+        public async Task RunAsync_FailureOfItsOwnAfterACancel_IsStillPrinted()
+        {
+            using CancellationTokenSource stop = new CancellationTokenSource();
+
+            int exitCode = await RunCancelledAsync(stop, _ => throw new CommandException("Half of it was saved."));
+
+            Assert.AreEqual(1, exitCode);
+            Assert.AreEqual("Error: Half of it was saved." + Environment.NewLine, _error.ToString());
         }
 
         [TestMethod]
@@ -95,8 +136,7 @@ namespace EasyReasy.Commands.Tests
                 Effect = CommandEffect.ReadOnly,
                 Create = TestApplication.View.Create,
             };
-            CommandLineHost<List<string>> host = new CommandLineHost<List<string>>(
-                new CommandCatalog<List<string>>(new[] { view }), new CommandLineOptions { Executable = "app", About = "Rooms." });
+            CommandLineHost<List<string>> host = Host(new CommandCatalog<List<string>>(new[] { view }));
 
             Assert.AreEqual(1, await host.RunAsync(new[] { "view" }, () => _log, _output, _error, CancellationToken.None));
 
@@ -120,6 +160,27 @@ namespace EasyReasy.Commands.Tests
             CollectionAssert.AreEqual(
                 expectedUsages,
                 help.RootElement.GetProperty("commands").EnumerateArray().Select(command => command.GetProperty("usage").GetString()).ToArray());
+        }
+
+        private static CommandLineHost<List<string>> Host(CommandCatalog<List<string>> catalog)
+        {
+            return new CommandLineHost<List<string>>(catalog, new CommandLineOptions { Executable = "app", About = "Rooms." });
+        }
+
+        /// <summary>
+        /// Runs a command that is cancelled as it runs and then does <paramref name="afterCancellation"/>.
+        /// </summary>
+        private Task<int> RunCancelledAsync(CancellationTokenSource stop, Action<CancellationToken> afterCancellation)
+        {
+            CommandDefinition<List<string>> command = TestApplication.Simple("wait", CommandOffer.CommandLineOnly, token =>
+            {
+                stop.Cancel();
+                afterCancellation(token);
+                return new CommandResult("{}");
+            });
+            CommandLineHost<List<string>> host = Host(new CommandCatalog<List<string>>(new[] { command }));
+
+            return host.RunAsync(new[] { "wait" }, () => _log, _output, _error, stop.Token);
         }
 
         private Task<int> RunAsync(params string[] args)
