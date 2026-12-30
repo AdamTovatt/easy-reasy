@@ -16,7 +16,7 @@ namespace EasyReasy.Commands
             _command = command;
             _naming = naming;
             Name = ToolNames.ForCommand(command);
-            Description = $"{command.Summary}\nUsage: {naming.Usage(command)}";
+            Description = Describe(command, naming);
             InputSchema = ToolSchema.For(command);
         }
 
@@ -26,7 +26,7 @@ namespace EasyReasy.Commands
         public string Name { get; }
 
         /// <summary>
-        /// The command's summary, then its usage as a tool call.
+        /// The command's summary, a line saying so if it is destructive, and its usage as a tool call.
         /// </summary>
         public string Description { get; }
 
@@ -68,6 +68,14 @@ namespace EasyReasy.Commands
                 // any other failure.
                 return ToolCallOutcome.Failed(exception);
             }
+        }
+
+        // The effect is said in words as well, since a client may keep the hint a protocol carries it in from the model.
+        private static string Describe(CommandDefinition command, ToolNaming naming)
+        {
+            string warning = command.Effect == CommandEffect.Destructive ? "Destructive: this cannot be undone.\n" : string.Empty;
+
+            return $"{command.Summary}\n{warning}Usage: {naming.Usage(command)}";
         }
     }
 }
