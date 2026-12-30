@@ -494,6 +494,7 @@ Presenting a token `T` twice gives two successors, `A` and `B`. The first of the
 | `A` | Succeeds. `T` and `B` are consumed |
 | `B` or `T` after that | `TheftDetected`, and the whole family is invalidated |
 | `A` and `B` at once | No live token is left once both have been handled, or the next one presented is refused as reuse |
+| `T` again, while `A` is being used | Usually refused as reuse. Under a database's `READ COMMITTED` isolation there can be two live tokens until one is used, then reuse is caught (reasoned from the isolation rules, not covered by a test) |
 
 **The cost: theft is detected later.** When a thief and the client share a token, both can exchange it, and the library finds out only once one of them has used what it got and the other then presents the shared token or its own successor. When each goes on with its new token, that is one refresh later than if the shared token were consumed at once. Until a successor is used, the shared token can be exchanged any number of times, each time for a new access token and one more stored row, until it expires; delete expired rows regularly. A client that never comes back leaves its last token valid until that token's own expiry, because nothing ever proves the reply arrived. Choose `refreshTokenLifetime` with that in mind, and end sessions with logout or `InvalidateAllSessionsAsync` when you know they are over.
 
