@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace EasyReasy.Auth.OpenIdConnect.Tests
 {
@@ -12,11 +13,50 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
 
             services.AddEasyReasyOpenIdConnectAuth(OpenIdConnectAuthHarness.CreateOptions());
             services.AddScoped<IOpenIdConnectProviderResolver, FakeProviderResolver>();
+            services.AddScoped<ICompletedFlowStore, InMemoryCompletedFlowStore>();
             using ServiceProvider provider = services.BuildServiceProvider(validateScopes: true);
             using IServiceScope scope = provider.CreateScope();
 
             Assert.IsNotNull(scope.ServiceProvider.GetRequiredService<IOpenIdConnectAuthService>());
             Assert.AreSame(TimeProvider.System, provider.GetRequiredService<TimeProvider>());
+        }
+
+        [TestMethod]
+        public void AddEasyReasyOpenIdConnectAuth_NoCompletedFlowStoreRegistered_ResolvingTheServiceNamesTheStore()
+        {
+            ServiceCollection services = new ServiceCollection();
+            services.AddEasyReasyOpenIdConnectAuth(OpenIdConnectAuthHarness.CreateOptions());
+            services.AddScoped<IOpenIdConnectProviderResolver, FakeProviderResolver>();
+            using ServiceProvider provider = services.BuildServiceProvider();
+            using IServiceScope scope = provider.CreateScope();
+
+            InvalidOperationException exception = Assert.ThrowsException<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<IOpenIdConnectAuthService>());
+
+            StringAssert.Contains(exception.Message, nameof(ICompletedFlowStore));
+        }
+
+        [TestMethod]
+        public async Task AddOpenIdConnectCodeFlowDependencies_CalledByTwoPackages_SweepsTheScopedStoreOnceForFlowsExpiredBeyondTheClockSkew()
+        {
+            FakeTimeProvider clock = new FakeTimeProvider(OpenIdConnectAuthHarness.StartTime);
+            InMemoryCompletedFlowStore store = new InMemoryCompletedFlowStore();
+            // Kept past its expiry by the clock skew, since another instance's clock may run behind this one's.
+            DateTime dropped = clock.GetUtcNow().UtcDateTime - ExternalSignInClockSkew.Allowance;
+            await store.TryClaimAsync("dropped", dropped);
+            await store.TryClaimAsync("kept", dropped.AddSeconds(1));
+            ServiceCollection services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton<TimeProvider>(clock);
+            services.AddScoped<ICompletedFlowStore>(_ => store);
+            services.AddEasyReasyOpenIdConnectAuth(OpenIdConnectAuthHarness.CreateOptions());
+            services.AddOpenIdConnectCodeFlowDependencies();
+            using ServiceProvider provider = services.BuildServiceProvider(validateScopes: true);
+
+            CompletedFlowSweep sweep = provider.GetServices<IHostedService>().OfType<CompletedFlowSweep>().Single();
+            await sweep.SweepOnceAsync(CancellationToken.None);
+
+            Assert.AreEqual(TimeSpan.FromHours(1), sweep.Interval);
+            CollectionAssert.AreEqual(new[] { "kept" }, store.CompletedFlows.Keys.ToArray());
         }
 
         [TestMethod]
@@ -92,15 +132,24 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         }
 
         [TestMethod]
+        public void ForcedAuthenticationAllowance_NotSet_IsTheSharedDefault()
+        {
+            Assert.AreEqual(
+                ExternalSignInFreshness.DefaultForcedAuthenticationAllowance,
+                new OpenIdConnectAuthOptions { StateKey = OpenIdConnectAuthHarness.StateKey }.ForcedAuthenticationAllowance);
+        }
+
+        [TestMethod]
         public void AddEasyReasyOpenIdConnectAuth_SeveralProblems_ReportsEveryOneInOneException()
         {
             ServiceCollection services = new ServiceCollection();
 
             ArgumentException exception = Assert.ThrowsException<ArgumentException>(() => services.AddEasyReasyOpenIdConnectAuth(
-                OpenIdConnectAuthHarness.CreateOptions(stateKey: new byte[16], stateLifetime: TimeSpan.Zero)));
+                OpenIdConnectAuthHarness.CreateOptions(stateKey: new byte[16], stateLifetime: TimeSpan.Zero, forcedAuthenticationAllowance: TimeSpan.FromSeconds(-1))));
 
             StringAssert.Contains(exception.Message, nameof(OpenIdConnectAuthOptions.StateKey));
             StringAssert.Contains(exception.Message, nameof(OpenIdConnectAuthOptions.StateLifetime));
+            StringAssert.Contains(exception.Message, nameof(OpenIdConnectAuthOptions.ForcedAuthenticationAllowance));
         }
 
         [TestMethod]

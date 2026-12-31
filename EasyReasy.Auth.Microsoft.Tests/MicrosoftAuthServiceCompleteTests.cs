@@ -781,6 +781,84 @@ namespace EasyReasy.Auth.Microsoft.Tests
         }
 
         [TestMethod]
+        public async Task Complete_AccountOfARefusedTenant_LeavesTheFlowToBeCompletedOnceWithAnEligibleOne()
+        {
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create(
+                MicrosoftAuthHarness.CreateOptions(allowedTenantIds: [FakeMicrosoftIdentityProvider.Tenant]));
+            FakeBrowser browser = harness.CreateBrowser();
+            OpenIdConnectAuthBeginResult begun = await harness.BeginAsync(MicrosoftAuthHarness.CreateRequest(), browser);
+            string other = FakeMicrosoftIdentityProvider.OtherTenantId;
+            string ineligibleCode = harness.IdentityProvider.IssueCode(begun.AuthorizationUrl, token =>
+            {
+                token.Claims["tid"] = other;
+                token.Claims["iss"] = $"{FakeMicrosoftIdentityProvider.Authority}/{other}/v2.0";
+            });
+
+            MicrosoftAuthCompletionResult refused = await harness.CompleteAsync(ineligibleCode, begun.State, browser);
+            int claimed = harness.CompletedFlows.CompletedFlows.Count;
+            FakeBrowser keptCookie = browser.Clone();
+            MicrosoftAuthCompletionResult eligible = await harness.CompleteAsync(harness.IdentityProvider.IssueCode(begun.AuthorizationUrl), begun.State, browser);
+            MicrosoftAuthCompletionResult again = await harness.CompleteAsync(harness.IdentityProvider.IssueCode(begun.AuthorizationUrl), begun.State, keptCookie);
+
+            Assert.AreEqual(MicrosoftAuthFailureReason.TenantNotAllowed, refused.MicrosoftFailureReason);
+            Assert.AreEqual(0, claimed);
+            Assert.IsTrue(eligible.Success, eligible.FailureDetail);
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.StateAlreadyCompleted, again.FlowFailureReason);
+            Assert.AreEqual(Subject, again.AttemptedSubject);
+        }
+
+        [TestMethod]
+        [DataRow("tid", "contoso", DisplayName = "a tid that is no tenant id")]
+        [DataRow("oid", " ", DisplayName = "a blank oid")]
+        public async Task Complete_TokenWhoseAccountCannotBeRead_ClearsTheCookieSoTheStateCannotBeRetried(string claim, string value)
+        {
+            // A token that names no account is a bad token, not an account to be swapped for an eligible one.
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+            FakeBrowser browser = harness.CreateBrowser();
+            OpenIdConnectAuthBeginResult begun = await harness.BeginAsync(MicrosoftAuthHarness.CreateRequest(), browser);
+            string unreadableCode = harness.IdentityProvider.IssueCode(begun.AuthorizationUrl, token =>
+            {
+                token.Claims[claim] = value;
+                token.Claims["iss"] = $"{FakeMicrosoftIdentityProvider.Authority}/{token.Claims["tid"]}/v2.0";
+            });
+
+            MicrosoftAuthCompletionResult unreadable = await harness.CompleteAsync(unreadableCode, begun.State, browser);
+            MicrosoftAuthCompletionResult retried = await harness.CompleteAsync(harness.IdentityProvider.IssueCode(begun.AuthorizationUrl), begun.State, browser);
+
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.InvalidToken, unreadable.FlowFailureReason);
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.BindingCookieMissing, retried.FlowFailureReason);
+        }
+
+        [TestMethod]
+        public async Task Complete_FreshnessRefusal_ClearsTheCookieSoTheStateCannotBeRetried()
+        {
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create();
+            FakeBrowser browser = harness.CreateBrowser();
+            OpenIdConnectAuthBeginResult begun = await harness.BeginAsync(MicrosoftAuthHarness.CreateRequest(forceAuthentication: true), browser);
+            string staleCode = harness.IdentityProvider.IssueCode(begun.AuthorizationUrl, token => token.Claims["auth_time"] = harness.Clock.GetUtcNow().AddMinutes(-1).ToUnixTimeSeconds());
+
+            MicrosoftAuthCompletionResult stale = await harness.CompleteAsync(staleCode, begun.State, browser);
+            MicrosoftAuthCompletionResult retried = await harness.CompleteAsync(harness.IdentityProvider.IssueCode(begun.AuthorizationUrl), begun.State, browser);
+
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin, stale.FlowFailureReason);
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.BindingCookieMissing, retried.FlowFailureReason);
+        }
+
+        [TestMethod]
+        [DataRow(-20, true, DisplayName = "the configured allowance before the flow began")]
+        [DataRow(-21, false, DisplayName = "a second beyond it")]
+        public async Task Complete_ForcedAuthenticationWithAConfiguredAllowance_AllowsThatOnly(int secondsFromBegin, bool completes)
+        {
+            using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create(MicrosoftAuthHarness.CreateOptions(forcedAuthenticationAllowance: TimeSpan.FromSeconds(20)));
+            long authenticatedAt = harness.Clock.GetUtcNow().ToUnixTimeSeconds() + secondsFromBegin;
+
+            MicrosoftAuthCompletionResult result = await harness.SignInAsync(
+                MicrosoftAuthHarness.CreateRequest(forceAuthentication: true), token => token.Claims["auth_time"] = authenticatedAt);
+
+            Assert.AreEqual(completes ? null : OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin, result.FlowFailureReason);
+        }
+
+        [TestMethod]
         public async Task Complete_AllowedTenantWithAnUppercaseTid_CompletesAndReportsTheCanonicalSubject()
         {
             using MicrosoftAuthHarness harness = MicrosoftAuthHarness.Create(MicrosoftAuthHarness.CreateOptions(

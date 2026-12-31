@@ -17,9 +17,9 @@
     <IncludeSymbols>True</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <GenerateDocumentationFile>True</GenerateDocumentationFile>
-    <VersionPrefix>1.4.0</VersionPrefix>
+    <VersionPrefix>1.5.0</VersionPrefix>
     <PackageIcon>BaseIcon.png</PackageIcon>
-    <PackageReleaseNotes>Adds StoreContract, which checks an application's own refresh token store against the contract EasyReasy.Auth 5.24.0's rotation relies on, over the real database: CheckRefreshTokenStoreAsync for an IRefreshTokenStore and CheckOAuthServerStoreAsync for an IOAuthServerStore. A store that breaks it throws StoreContractException listing everything found. InMemoryOAuthServerStore implements ConsumeSupersededRefreshTokensAsync, which replaces ConsumeRefreshTokenAsync, and keeps OAuthRefreshToken.ReplacesTokenHash. Requires EasyReasy.Auth 5.24.0. See https://github.com/AdamTovatt/easy-reasy/blob/auth-testing-v$(VersionPrefix)/EasyReasy.Auth.Testing/README.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Adds InMemoryCompletedFlowStore, an ICompletedFlowStore for a test host without a database, whose CompletedFlows lists the sign-in flows that have completed. For tests only: another instance or a restarted process has no record of a completed flow. Requires EasyReasy.Auth 5.25.0. See https://github.com/AdamTovatt/easy-reasy/blob/auth-testing-v$(VersionPrefix)/EasyReasy.Auth.Testing/README.md#completed-sign-in-flows</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>

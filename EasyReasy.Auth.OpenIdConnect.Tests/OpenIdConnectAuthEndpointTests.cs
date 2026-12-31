@@ -437,7 +437,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         [TestMethod]
         [DataRow("Production")]
         [DataRow("Development")]
-        public async Task AddOpenIdConnectAuthEndpoints_WithoutResolverOrHandler_ThrowsNamingBothAtStartup(string environment)
+        public async Task AddOpenIdConnectAuthEndpoints_WithoutResolverStoreOrHandler_ThrowsNamingEachAtStartup(string environment)
         {
             InvalidOperationException exception = await AssertStartupFails(environment, services =>
             {
@@ -445,6 +445,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
                 services.AddEasyReasyOpenIdConnectAuth(OpenIdConnectAuthHarness.CreateOptions());
             }, nameof(IOpenIdConnectProviderResolver));
 
+            StringAssert.Contains(exception.Message, nameof(ICompletedFlowStore));
             StringAssert.Contains(exception.Message, nameof(IOpenIdConnectAuthHandler));
         }
 
@@ -461,13 +462,14 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
         [TestMethod]
         public async Task Build_DevelopmentAppUsingOnlyTheServiceWithoutAHandler_BuildsAndResolvesIt()
         {
-            // Development validates every registration at Build(), so a registration that needs a handler or a resolver
-            // would fail an application that registers them later or only calls the service from its own endpoints.
+            // Development validates every registration at Build(), so a registration that needs a handler, a resolver or a
+            // store would fail an application that registers them later or only calls the service from its own endpoints.
             WebApplicationBuilder builder = CreateBuilder(Environments.Development);
             builder.Services.AddEasyReasyAuth(OpenIdConnectAuthEndpointHost.JwtSecret);
             builder.Services.AddEasyReasyOpenIdConnectAuth(OpenIdConnectAuthHarness.CreateOptions());
 
             builder.Services.AddScoped<IOpenIdConnectProviderResolver, FakeProviderResolver>();
+            builder.Services.AddScoped<ICompletedFlowStore, InMemoryCompletedFlowStore>();
 
             await using WebApplication app = builder.Build();
 

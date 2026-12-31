@@ -412,11 +412,16 @@ namespace EasyReasy.Auth.Saml.Tests
         }
 
         [TestMethod]
-        [DataRow(-120, true, DisplayName = "the clock skew before the sign-in began")]
-        [DataRow(-121, false, DisplayName = "a second beyond the clock skew")]
-        public async Task Complete_ForceAuthenticationAndAnAuthenticationAroundTheClockSkewBeforeBegin_AllowsTheSkewOnly(int secondsFromBegin, bool accepted)
+        [DataRow(null, -5, true, DisplayName = "the default allowance before the sign-in began")]
+        [DataRow(null, -6, false, DisplayName = "a second beyond the default allowance")]
+        [DataRow(null, 0, true, DisplayName = "as the sign-in began")]
+        [DataRow(0, -1, false, DisplayName = "a second before, with no allowance")]
+        [DataRow(20, -20, true, DisplayName = "a larger allowance before the sign-in began")]
+        [DataRow(20, -21, false, DisplayName = "a second beyond a larger allowance")]
+        public async Task Complete_ForceAuthenticationAndAnAuthenticationAroundBegin_AllowsTheForcedAuthenticationAllowanceOnly(int? allowanceSeconds, int secondsFromBegin, bool accepted)
         {
-            await using SamlFlowHost host = await SamlFlowHost.StartAsync();
+            await using SamlFlowHost host = await SamlFlowHost.StartAsync(
+                forcedAuthenticationAllowance: allowanceSeconds is int seconds ? TimeSpan.FromSeconds(seconds) : null);
             host.AlignClockToWholeSecond();
 
             SamlAuthCompletionResult result = await host.SignInThroughServiceAsync(

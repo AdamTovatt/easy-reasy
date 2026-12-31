@@ -168,9 +168,16 @@ namespace EasyReasy.Auth.OpenIdConnect
 
         /// <summary>
         /// The flow was begun with <see cref="OpenIdConnectAuthBeginRequest.ForceAuthentication"/>, and the token's
-        /// <c>auth_time</c> is earlier than the time Begin ran, less <see cref="ExternalSignInClockSkew.Allowance"/>: the
-        /// provider answered from an earlier authentication.
+        /// <c>auth_time</c> is earlier than the time Begin ran, less
+        /// <see cref="OpenIdConnectAuthOptions.ForcedAuthenticationAllowance"/>: the provider answered from an earlier
+        /// authentication.
         /// </summary>
         ForcedAuthenticationBeforeBegin,
+
+        /// <summary>
+        /// Every other check passed, and the flow has completed before: a browser that kept its binding cookie came back
+        /// with a fresh code for the same <c>state</c>. A flow completes once (<see cref="ICompletedFlowStore"/>).
+        /// </summary>
+        StateAlreadyCompleted,
     }
 }

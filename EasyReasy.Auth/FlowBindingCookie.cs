@@ -116,9 +116,15 @@ namespace EasyReasy.Auth
         }
 
         /// <summary>
-        /// Expires a flow's binding cookie on the response. Clear it whenever a flow reaches completion, whatever the
-        /// outcome, so a state cannot be completed twice in the same browser.
+        /// Expires a flow's binding cookie on the response. Clear it whenever a flow reaches completion, on success and on
+        /// failure, so the browser cannot try the same state again. The one exception is a genuine sign-in refused only for
+        /// which account it was, in a flow that records its completion (<see cref="ICompletedFlowStore"/>): keeping the
+        /// cookie then lets the person try another account.
         /// </summary>
+        /// <remarks>
+        /// Clearing is a request to the browser, which someone holding a copy of the cookie does not follow. What makes a
+        /// flow complete once is the server's own record of it, not this.
+        /// </remarks>
         /// <param name="httpContext">The request completing the flow, whose response clears the cookie.</param>
         /// <param name="binding">The flow's id and hash, from its state.</param>
         /// <exception cref="ArgumentNullException">An argument is null.</exception>

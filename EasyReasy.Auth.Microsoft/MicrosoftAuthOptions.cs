@@ -59,5 +59,14 @@ namespace EasyReasy.Auth.Microsoft
         /// cookie. Defaults to 10 minutes.
         /// </summary>
         public TimeSpan StateLifetime { get; init; } = TimeSpan.FromMinutes(10);
+
+        /// <summary>
+        /// How long before Begin ran a forced authentication's <c>auth_time</c> may be, for the difference between
+        /// Microsoft's clock and this server's. Defaults to
+        /// <see cref="ExternalSignInFreshness.DefaultForcedAuthenticationAllowance"/>, five seconds; from zero to
+        /// <see cref="ExternalSignInClockSkew.Allowance"/>. See
+        /// <see cref="ExternalSignInFreshness.ForcedAuthenticationAllowance"/> for what a larger one costs.
+        /// </summary>
+        public TimeSpan ForcedAuthenticationAllowance { get; init; } = ExternalSignInFreshness.DefaultForcedAuthenticationAllowance;
     }
 }

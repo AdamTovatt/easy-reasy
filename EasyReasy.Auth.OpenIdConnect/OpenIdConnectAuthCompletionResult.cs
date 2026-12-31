@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
 
@@ -79,8 +80,8 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <remarks>
         /// Evidence beside <see cref="IdToken"/>: a flow begun with
         /// <see cref="OpenIdConnectAuthBeginRequest.ForceAuthentication"/> was checked to have the token's <c>auth_time</c>
-        /// no earlier than this, less <see cref="ExternalSignInClockSkew.Allowance"/>. The token does not carry
-        /// this time, so seal it with the token and the record to show what the check compared. It is this server's word,
+        /// no earlier than this, less <see cref="OpenIdConnectAuthOptions.ForcedAuthenticationAllowance"/>. The token does
+        /// not carry this time, so seal it with the token and the record to show what the check compared. It is this server's word,
         /// not the provider's: the provider signs the <c>auth_time</c>, never this time.
         /// </remarks>
         public DateTimeOffset? BeganAt { get; }
@@ -92,7 +93,7 @@ namespace EasyReasy.Auth.OpenIdConnect
 
         /// <summary>
         /// The account, for an audit record: populated on success, and on a refusal of a genuine token (its identity,
-        /// sign-in time, <c>acr</c> or <c>amr</c>). Null when the state, the cookie, the caller binding, the response, the
+        /// sign-in time, <c>acr</c>, <c>amr</c> or required claims, or a flow already completed). Null when the state, the cookie, the caller binding, the response, the
         /// provider, the code or the token failed, because no trustworthy account is known then.
         /// </summary>
         public OpenIdConnectIdentity? AttemptedIdentity { get; }
@@ -114,18 +115,18 @@ namespace EasyReasy.Auth.OpenIdConnect
 
         /// <summary>
         /// The application-facing form of the shared flow's outcome: the identity only on success, the account alone on a
-        /// refusal of a genuine token.
+        /// refusal of a genuine token. The application's flow has no provider rules, so a refusal is always the flow's.
         /// </summary>
-        internal static OpenIdConnectAuthCompletionResult From(OpenIdConnectCodeFlowResult result)
+        internal static OpenIdConnectAuthCompletionResult From(OpenIdConnectCodeFlowResult<OpenIdConnectUserInfo, OpenIdConnectAuthCompletionResult> result)
         {
             if (result.Success)
             {
-                return Succeeded(result.UserInfo, result.IdToken, result.IdTokenSigningKey, result.BeganAt.Value);
+                return Succeeded(result.Identity, result.IdToken, result.IdTokenSigningKey, result.BeganAt.Value);
             }
 
-            return result.UserInfo != null
-                ? Refused(result.FailureReason.Value, result.UserInfo.Identity)
-                : Failed(result.FailureReason.Value);
+            OpenIdConnectAuthFailureReason reason = result.FailureReason
+                ?? throw new UnreachableException("A flow without provider rules is refused with a reason of its own.");
+            return result.Identity != null ? Refused(reason, result.Identity.Identity) : Failed(reason);
         }
 
         /// <summary>

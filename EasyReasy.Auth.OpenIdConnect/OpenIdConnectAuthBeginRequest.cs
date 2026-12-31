@@ -44,14 +44,14 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// Whether the person must enter their credentials for this flow, even with a session at the provider. Begin sends
         /// <c>prompt=login</c> and asks for <c>auth_time</c> as an essential claim, and completion refuses a token without
         /// it (<see cref="OpenIdConnectAuthFailureReason.ForcedAuthenticationMissingAuthTime"/>) or with one earlier than
-        /// the time Begin ran, less <see cref="ExternalSignInClockSkew.Allowance"/>
+        /// the time Begin ran, less <see cref="OpenIdConnectAuthOptions.ForcedAuthenticationAllowance"/>
         /// (<see cref="OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin"/>), with or without a
         /// <see cref="MaxAuthenticationAge"/>.
         /// </summary>
         /// <remarks>
-        /// That proves the person entered credentials after this flow began, whatever the browser removed from the
-        /// authorize URL and whether or not the provider honoured the prompt. It does not by itself prove a second factor
-        /// ran. With a <see cref="Prompt"/>, both are sent (<c>login select_account</c>); with
+        /// That proves, to within the allowance, that the person entered credentials after this flow began, whatever the
+        /// browser removed from the authorize URL and whether or not the provider honoured the prompt. It does not by
+        /// itself prove a second factor ran. With a <see cref="Prompt"/>, both are sent (<c>login select_account</c>); with
         /// <see cref="OpenIdConnectPrompt.None"/>, Begin throws, since that prompt allows no sign-in.
         /// </remarks>
         public bool ForceAuthentication { get; init; }

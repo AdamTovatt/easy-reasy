@@ -82,10 +82,11 @@ namespace EasyReasy.Auth.Saml.Tests
             TimeSpan? sweepInterval = null,
             Action<SamlAuthEndpoints>? configureEndpoints = null,
             ILoggerProvider? loggerProvider = null,
-            RefreshTokenCookieOptions? refreshTokenCookie = null)
+            RefreshTokenCookieOptions? refreshTokenCookie = null,
+            TimeSpan? forcedAuthenticationAllowance = null)
         {
             FakeTimeProvider clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
-            SamlAuthOptions options = SamlValidationHarness.CreateOptions(decryptionCertificates ?? [], signingCertificate, sweepInterval);
+            SamlAuthOptions options = SamlValidationHarness.CreateOptions(decryptionCertificates ?? [], signingCertificate, sweepInterval, forcedAuthenticationAllowance);
             InMemorySamlAuthStore store = new InMemorySamlAuthStore();
             FakeSamlAuthHandler handler = new FakeSamlAuthHandler
             {

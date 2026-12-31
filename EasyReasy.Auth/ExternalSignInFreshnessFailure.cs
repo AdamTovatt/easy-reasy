@@ -24,7 +24,7 @@ namespace EasyReasy.Auth
 
         /// <summary>
         /// The flow forces authentication, and the authentication is earlier than the flow began, less
-        /// <see cref="ExternalSignInClockSkew.Allowance"/>: an earlier session was reused.
+        /// <see cref="ExternalSignInFreshness.ForcedAuthenticationAllowance"/>: an earlier session was reused.
         /// </summary>
         BeforeBegin,
     }

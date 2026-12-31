@@ -9,7 +9,8 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <summary>
         /// The category an audit record files a refusal under: a failure of the state, the binding cookie, the response,
         /// the provider, the code or the token is <see cref="ExternalAuthFailureReason.InvalidToken"/>; a genuine
-        /// identity refused by the flow's rules is <see cref="ExternalAuthFailureReason.Rejected"/>.
+        /// identity refused by the flow's rules is <see cref="ExternalAuthFailureReason.Rejected"/>, a second completion of
+        /// a flow among them, which is found only once the account is known.
         /// </summary>
         /// <param name="reason">The reason the flow gave.</param>
         /// <returns>The reason's category.</returns>
@@ -46,7 +47,8 @@ namespace EasyReasy.Auth.OpenIdConnect
                     or OpenIdConnectAuthFailureReason.MissingRequiredClaim
                     or OpenIdConnectAuthFailureReason.RequiredClaimMismatch
                     or OpenIdConnectAuthFailureReason.ForcedAuthenticationMissingAuthTime
-                    or OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin => ExternalAuthFailureReason.Rejected,
+                    or OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin
+                    or OpenIdConnectAuthFailureReason.StateAlreadyCompleted => ExternalAuthFailureReason.Rejected,
                 _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "The refusal reason has no category."),
             };
         }

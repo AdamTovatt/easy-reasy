@@ -19,6 +19,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
                 OpenIdConnectAuthFailureReason.RequiredClaimMismatch,
                 OpenIdConnectAuthFailureReason.ForcedAuthenticationMissingAuthTime,
                 OpenIdConnectAuthFailureReason.ForcedAuthenticationBeforeBegin,
+                OpenIdConnectAuthFailureReason.StateAlreadyCompleted,
             ];
 
             foreach (OpenIdConnectAuthFailureReason reason in Enum.GetValues<OpenIdConnectAuthFailureReason>())

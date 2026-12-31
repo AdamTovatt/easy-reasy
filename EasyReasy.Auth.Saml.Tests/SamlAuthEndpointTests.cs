@@ -236,6 +236,7 @@ namespace EasyReasy.Auth.Saml.Tests
                 RequestLifetime = TimeSpan.Zero,
                 CompletionLifetime = TimeSpan.Zero,
                 SweepInterval = TimeSpan.FromDays(50),
+                ForcedAuthenticationAllowance = TimeSpan.FromSeconds(-1),
                 DecryptionCertificates = null!,
             };
 
@@ -247,7 +248,16 @@ namespace EasyReasy.Auth.Saml.Tests
             StringAssert.Contains(exception.Message, nameof(SamlAuthOptions.RequestLifetime));
             StringAssert.Contains(exception.Message, nameof(SamlAuthOptions.CompletionLifetime));
             StringAssert.Contains(exception.Message, nameof(SamlAuthOptions.SweepInterval));
+            StringAssert.Contains(exception.Message, nameof(SamlAuthOptions.ForcedAuthenticationAllowance));
             StringAssert.Contains(exception.Message, nameof(SamlAuthOptions.DecryptionCertificates));
+        }
+
+        [TestMethod]
+        public void ForcedAuthenticationAllowance_NotSet_IsTheSharedDefault()
+        {
+            SamlAuthOptions options = OptionsWith(new Uri(SamlValidationHarness.AssertionConsumerServiceUrl), RandomNumberGenerator.GetBytes(32), []);
+
+            Assert.AreEqual(ExternalSignInFreshness.DefaultForcedAuthenticationAllowance, options.ForcedAuthenticationAllowance);
         }
 
         [TestMethod]

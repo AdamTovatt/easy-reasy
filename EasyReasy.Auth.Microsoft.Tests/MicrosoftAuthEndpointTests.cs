@@ -351,7 +351,8 @@ namespace EasyReasy.Auth.Microsoft.Tests
             await using MicrosoftAuthEndpointHost host = await MicrosoftAuthEndpointHost.StartAsync(auditLogger);
             FakeBrowser browser = host.CreateBrowser();
             DefaultHttpContext beginContext = new DefaultHttpContext();
-            OpenIdConnectAuthBeginResult begun = await host.App.Services.GetRequiredService<IMicrosoftAuthService>().BeginAsync(
+            using IServiceScope scope = host.App.Services.CreateScope();
+            OpenIdConnectAuthBeginResult begun = await scope.ServiceProvider.GetRequiredService<IMicrosoftAuthService>().BeginAsync(
                 MicrosoftAuthHarness.CreateRequest(redirectUri: MicrosoftAuthHarness.SigningRedirectUri), beginContext);
             browser.Absorb(beginContext.Response);
             string code = host.IdentityProvider.IssueCode(begun.AuthorizationUrl);
@@ -480,13 +481,15 @@ namespace EasyReasy.Auth.Microsoft.Tests
         [TestMethod]
         [DataRow("Production")]
         [DataRow("Development")]
-        public async Task AddMicrosoftAuthEndpoints_WithoutHandler_ThrowsTheMissingHandlerMessageAtStartup(string environment)
+        public async Task AddMicrosoftAuthEndpoints_WithoutStoreOrHandler_ThrowsNamingBothAtStartup(string environment)
         {
-            await AssertStartupFails(environment, services =>
+            InvalidOperationException exception = await AssertStartupFails(environment, services =>
             {
                 services.AddEasyReasyAuth(MicrosoftAuthEndpointHost.JwtSecret);
                 services.AddEasyReasyMicrosoftAuth(MicrosoftAuthHarness.CreateOptions());
             }, nameof(IMicrosoftAuthHandler));
+
+            StringAssert.Contains(exception.Message, nameof(ICompletedFlowStore));
         }
 
         [TestMethod]
@@ -526,10 +529,12 @@ namespace EasyReasy.Auth.Microsoft.Tests
             WebApplicationBuilder builder = CreateBuilder(Environments.Development);
             builder.Services.AddEasyReasyAuth(MicrosoftAuthEndpointHost.JwtSecret);
             builder.Services.AddEasyReasyMicrosoftAuth(MicrosoftAuthHarness.CreateOptions());
+            builder.Services.AddScoped<ICompletedFlowStore, InMemoryCompletedFlowStore>();
 
             await using WebApplication app = builder.Build();
 
-            Assert.IsNotNull(app.Services.GetRequiredService<IMicrosoftAuthService>());
+            using IServiceScope scope = app.Services.CreateScope();
+            Assert.IsNotNull(scope.ServiceProvider.GetRequiredService<IMicrosoftAuthService>());
         }
 
         [TestMethod]

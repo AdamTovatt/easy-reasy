@@ -77,7 +77,7 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <summary>
         /// Whether the flow forces authentication (Begin sent <c>prompt=login</c>), so completion requires an
         /// <c>auth_time</c> no earlier than <see cref="BeganAtUnixSeconds"/>, less
-        /// <see cref="ExternalSignInClockSkew.Allowance"/>.
+        /// <see cref="OpenIdConnectAuthOptions.ForcedAuthenticationAllowance"/>.
         /// </summary>
         [JsonPropertyName("l")]
         public required bool ForcesAuthentication { get; init; }

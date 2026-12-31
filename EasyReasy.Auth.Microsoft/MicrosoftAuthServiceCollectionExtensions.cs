@@ -1,6 +1,5 @@
 using EasyReasy.Auth.OpenIdConnect;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace EasyReasy.Auth.Microsoft
 {
@@ -16,14 +15,16 @@ namespace EasyReasy.Auth.Microsoft
         private const string MicrosoftFlowKey = "EasyReasy.Auth.Microsoft:flow";
 
         /// <summary>
-        /// Registers <see cref="IMicrosoftAuthService"/> and what it needs. To also serve the sign-in endpoints,
+        /// Registers <see cref="IMicrosoftAuthService"/> (scoped) and what it needs. Register an
+        /// <see cref="ICompletedFlowStore"/> too, which makes each flow complete once. To also serve the sign-in endpoints,
         /// register an <see cref="IMicrosoftAuthHandler"/> and call
         /// <see cref="MicrosoftAuthApplicationBuilderExtensions.AddMicrosoftAuthEndpoints"/>.
         /// </summary>
         /// <remarks>
         /// Registers <see cref="TimeProvider.System"/> as the clock unless one is registered already; state expiry,
         /// token lifetime and the max authentication age are all checked against the registered clock. Microsoft is
-        /// called through the <see cref="OpenIdConnectCodeFlow.HttpClientName"/> client.
+        /// called through the <see cref="OpenIdConnectCodeFlow.HttpClientName"/> client. Completed flows whose state has
+        /// expired are deleted from the store every hour.
         /// </remarks>
         /// <param name="services">The service collection.</param>
         /// <param name="options">The Microsoft options.</param>
@@ -33,8 +34,8 @@ namespace EasyReasy.Auth.Microsoft
         /// The options are invalid: a blank client id or secret, a state key that is not 32 bytes, no redirect URI,
         /// a redirect URI that is not an absolute https URL (or http on <c>localhost</c>, a name under it, or a loopback
         /// address), an authority that is not an absolute https URL (or http on a loopback host), the personal accounts
-        /// tenant in the tenant allowlist, or a state lifetime that is not positive. Every problem is reported in one
-        /// exception.
+        /// tenant in the tenant allowlist, a state lifetime that is not positive, or a forced authentication allowance out
+        /// of its range. Every problem is reported in one exception.
         /// </exception>
         public static IServiceCollection AddEasyReasyMicrosoftAuth(this IServiceCollection services, MicrosoftAuthOptions options)
         {
@@ -47,20 +48,21 @@ namespace EasyReasy.Auth.Microsoft
             {
                 StateKey = options.StateKey?.ToArray() ?? [],
                 StateLifetime = options.StateLifetime,
+                ForcedAuthenticationAllowance = options.ForcedAuthenticationAllowance,
             };
             MicrosoftProviderResolver resolver = CreateValidatedResolver(options, flowOptions);
             IReadOnlySet<Guid> allowedTenantIds = (options.AllowedTenantIds ?? []).ToHashSet();
 
-            services.TryAddSingleton(TimeProvider.System);
-            services.AddOpenIdConnectProviderHttpClient();
+            services.AddOpenIdConnectCodeFlowDependencies();
             services.AddKeyedSingleton(MicrosoftFlowKey, (serviceProvider, _) => new OpenIdConnectCodeFlow(
                 flowOptions,
                 serviceProvider.GetRequiredService<IHttpClientFactory>(),
                 serviceProvider.GetRequiredService<TimeProvider>()));
-            services.AddSingleton<IMicrosoftAuthService>(serviceProvider => new MicrosoftAuthService(
+            services.AddScoped<IMicrosoftAuthService>(serviceProvider => new MicrosoftAuthService(
                 serviceProvider.GetRequiredKeyedService<OpenIdConnectCodeFlow>(MicrosoftFlowKey),
                 resolver,
-                allowedTenantIds));
+                allowedTenantIds,
+                serviceProvider.GetRequiredService<ICompletedFlowStore>()));
 
             return services;
         }

@@ -66,6 +66,7 @@ namespace EasyReasy.Auth.Microsoft.Tests
             builder.Services.AddEasyReasyMicrosoftAuth(options ?? MicrosoftAuthHarness.CreateOptions());
             MicrosoftAuthHarness.ConfigureFakeIdentityProvider(builder.Services, identityProvider);
             builder.Services.AddSingleton<IMicrosoftAuthHandler>(handler);
+            builder.Services.AddSingleton<ICompletedFlowStore, InMemoryCompletedFlowStore>();
 
             if (auditLogger != null)
             {

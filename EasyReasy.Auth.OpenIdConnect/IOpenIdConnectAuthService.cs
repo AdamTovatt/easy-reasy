@@ -36,8 +36,9 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// <summary>
         /// Completes a flow from what the provider's redirect brought back: checks the state, the browser binding, the
         /// caller binding and the redirect URI the response arrived at, clears the flow's cookie, resolves the provider
-        /// again, checks the <c>iss</c> parameter, redeems the code, validates the ID token, and applies the rules the flow
-        /// was begun with.
+        /// again, checks the <c>iss</c> parameter, redeems the code, validates the ID token, applies the rules the flow was
+        /// begun with, and last claims the flow in the <see cref="ICompletedFlowStore"/>, so it completes once: a later
+        /// completion of the same state is refused as <see cref="OpenIdConnectAuthFailureReason.StateAlreadyCompleted"/>.
         /// </summary>
         /// <param name="response">The code, state and <c>iss</c> from the redirect, and the redirect URI it arrived at.</param>
         /// <param name="expectedCallerBinding">The <see cref="OpenIdConnectAuthBeginRequest.CallerBinding"/> this endpoint
@@ -46,7 +47,7 @@ namespace EasyReasy.Auth.OpenIdConnect
         /// endpoint never accepts a plain sign-in that carried none of its rules.</param>
         /// <param name="httpContext">The request from the browser completing the flow; its binding cookie is read from the
         /// request and cleared on the response.</param>
-        /// <param name="cancellationToken">Cancels the calls to the provider.</param>
+        /// <param name="cancellationToken">Cancels the calls to the provider and the store.</param>
         /// <returns>The validated identity and the ID token it was read from, or the reason the flow was refused.</returns>
         /// <exception cref="ArgumentNullException">An argument is null.</exception>
         /// <exception cref="HttpRequestException">The provider's token endpoint could not be reached, or answered with an

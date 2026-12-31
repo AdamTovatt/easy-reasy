@@ -3,7 +3,7 @@ namespace EasyReasy.Auth.Tests
     /// <summary>
     /// <see cref="ExternalSignInFreshness.IsAheadOfClock"/> finds an authentication time ahead of the clock beyond the two
     /// minute clock skew, and <see cref="ExternalSignInFreshness.Check"/> applies the max age, then a forced authentication
-    /// against the time the flow began, within the skew only where it allows one.
+    /// against the time the flow began, less an allowance of its own that is seconds rather than the skew.
     /// </summary>
     [TestClass]
     public class ExternalSignInFreshnessTests
@@ -71,12 +71,41 @@ namespace EasyReasy.Auth.Tests
         }
 
         [TestMethod]
-        [DataRow(-120, null, DisplayName = "the clock skew before the flow began")]
-        [DataRow(-121, ExternalSignInFreshnessFailure.BeforeBegin, DisplayName = "a second beyond the clock skew")]
+        [DataRow(-5, null, DisplayName = "the default allowance before the flow began")]
+        [DataRow(-6, ExternalSignInFreshnessFailure.BeforeBegin, DisplayName = "a second beyond the default allowance")]
+        [DataRow(0, null, DisplayName = "as the flow began")]
         [DataRow(60, null, DisplayName = "after the flow began")]
-        public void Check_ForcedAuthentication_RefusesAnAuthenticationBeforeTheBeginBeyondTheSkew(int secondsFromBegin, ExternalSignInFreshnessFailure? expected)
+        public void Check_ForcedAuthentication_RefusesAnAuthenticationBeforeTheBeginBeyondTheDefaultAllowance(int secondsFromBegin, ExternalSignInFreshnessFailure? expected)
         {
             Assert.AreEqual(expected, Rule(forcesAuthentication: true, maxAge: null).Check(BeganAt.AddSeconds(secondsFromBegin), Clock()));
+        }
+
+        [TestMethod]
+        [DataRow(0, 0, null, DisplayName = "as the flow began, with no allowance")]
+        [DataRow(0, -1, ExternalSignInFreshnessFailure.BeforeBegin, DisplayName = "a second before, with no allowance")]
+        [DataRow(20, -20, null, DisplayName = "a larger allowance before")]
+        [DataRow(20, -21, ExternalSignInFreshnessFailure.BeforeBegin, DisplayName = "a second beyond a larger allowance")]
+        public void Check_ForcedAuthenticationWithAnAllowanceOfItsOwn_AllowsThatOnly(int allowanceSeconds, int secondsFromBegin, ExternalSignInFreshnessFailure? expected)
+        {
+            ExternalSignInFreshness rule = new ExternalSignInFreshness { BeganAt = BeganAt, ForcesAuthentication = true, MaxAge = null, ForcedAuthenticationAllowance = TimeSpan.FromSeconds(allowanceSeconds) };
+
+            Assert.AreEqual(expected, rule.Check(BeganAt.AddSeconds(secondsFromBegin), Clock()));
+        }
+
+        [TestMethod]
+        [DataRow(-1, false, DisplayName = "negative")]
+        [DataRow(0, true, DisplayName = "none")]
+        [DataRow(120, true, DisplayName = "the clock skew")]
+        [DataRow(121, false, DisplayName = "beyond the clock skew")]
+        public void FindForcedAuthenticationAllowanceProblem_AnAllowance_IsAProblemOnlyOutsideZeroToTheClockSkew(int seconds, bool isUsable)
+        {
+            string? problem = ExternalSignInFreshness.FindForcedAuthenticationAllowanceProblem(TimeSpan.FromSeconds(seconds), "TheOption");
+
+            Assert.AreEqual(isUsable, problem == null, problem);
+            if (problem != null)
+            {
+                StringAssert.Contains(problem, "TheOption");
+            }
         }
 
         [TestMethod]

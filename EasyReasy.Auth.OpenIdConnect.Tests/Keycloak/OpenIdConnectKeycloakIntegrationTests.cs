@@ -6,9 +6,10 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
     /// <summary>
     /// The real flow against Keycloak: Begin's authorize URL with PKCE, Keycloak's login, and its redirect through the
     /// code redemption and the ID token's validation against its published keys, with the real HTTP client and clock. The
-    /// fake issuer covers the hostile cases; this covers what a real provider actually sends, and that it refuses a second
-    /// redemption of a code, which the stateless flow relies on. Runs in the <c>keycloak</c> CI job against a Keycloak
-    /// container (see <see cref="KeycloakServer"/>), and is inconclusive where <c>KEYCLOAK_URL</c> is not set.
+    /// fake issuer covers the hostile cases; this covers what a real provider actually sends, that it refuses a second
+    /// redemption of a code, and that a second code for a completed flow is refused by the store. Runs in the
+    /// <c>keycloak</c> CI job against a Keycloak container (see <see cref="KeycloakServer"/>), and is inconclusive where
+    /// <c>KEYCLOAK_URL</c> is not set.
     /// </summary>
     [TestClass]
     public class OpenIdConnectKeycloakIntegrationTests
@@ -64,14 +65,39 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             using KeycloakBrowser keycloak = new KeycloakBrowser();
             OpenIdConnectAuthorizationResponse response = await keycloak.SignInAsync((await BeginAsync(driver, browser)).AuthorizationUrl, RedirectUri);
 
-            // Someone who copied both the browser's binding cookie and the redirect, so only the provider stands in the
-            // way: the flow keeps no record of used states or codes.
+            // Someone who copied both the browser's binding cookie and the redirect: the provider refuses the code before
+            // the flow asks the store.
             FakeBrowser copy = browser.Clone();
             OpenIdConnectAuthCompletionResult first = await driver.CompleteAsync(response, browser, OpenIdConnectAuthHarness.CallerBinding);
             OpenIdConnectAuthCompletionResult second = await driver.CompleteAsync(response, copy, OpenIdConnectAuthHarness.CallerBinding);
 
             Assert.IsTrue(first.Success, first.FailureReason?.ToString());
             Assert.AreEqual(OpenIdConnectAuthFailureReason.CodeRedemptionFailed, second.FailureReason);
+        }
+
+        [TestMethod]
+        public async Task Complete_FreshCodeFromKeycloakForACompletedFlow_IsRefusedAsStateAlreadyCompleted()
+        {
+            using OpenIdConnectServiceDriver driver = CreateDriver();
+            FakeBrowser browser = new FakeBrowser(TimeProvider.System);
+            OpenIdConnectAuthBeginResult begun = await BeginAsync(driver, browser);
+            FakeBrowser copy = browser.Clone();
+
+            OpenIdConnectAuthCompletionResult first = await SignInAndCompleteAsync(driver, begun, browser);
+            OpenIdConnectAuthCompletionResult second = await SignInAndCompleteAsync(driver, begun, copy);
+
+            Assert.IsTrue(first.Success, first.FailureReason?.ToString());
+            Assert.AreEqual(OpenIdConnectAuthFailureReason.StateAlreadyCompleted, second.FailureReason);
+        }
+
+        /// <summary>
+        /// Signs in at Keycloak in a new session, with the flow's authorize URL, and completes the flow with the code.
+        /// </summary>
+        private static async Task<OpenIdConnectAuthCompletionResult> SignInAndCompleteAsync(OpenIdConnectServiceDriver driver, OpenIdConnectAuthBeginResult begun, FakeBrowser browser)
+        {
+            using KeycloakBrowser keycloak = new KeycloakBrowser();
+            OpenIdConnectAuthorizationResponse response = await keycloak.SignInAsync(begun.AuthorizationUrl, RedirectUri);
+            return await driver.CompleteAsync(response, browser, OpenIdConnectAuthHarness.CallerBinding);
         }
 
         /// <summary>
@@ -91,6 +117,7 @@ namespace EasyReasy.Auth.OpenIdConnect.Tests
             ServiceCollection services = new ServiceCollection();
             services.AddEasyReasyOpenIdConnectAuth(OpenIdConnectAuthHarness.CreateOptions());
             services.AddSingleton<IOpenIdConnectProviderResolver>(resolver);
+            services.AddSingleton<ICompletedFlowStore, InMemoryCompletedFlowStore>();
             return new OpenIdConnectServiceDriver(services.BuildServiceProvider());
         }
 

@@ -14,18 +14,23 @@ namespace EasyReasy.Auth.Microsoft.Tests
         public const string CallerBinding = "user-7:record-9";
 
         private readonly ServiceProvider _services;
+        private readonly IServiceScope _scope;
 
-        private MicrosoftAuthHarness(ServiceProvider services, FakeTimeProvider clock, FakeMicrosoftIdentityProvider identityProvider)
+        private MicrosoftAuthHarness(ServiceProvider services, FakeTimeProvider clock, FakeMicrosoftIdentityProvider identityProvider, InMemoryCompletedFlowStore completedFlows)
         {
             _services = services;
+            _scope = services.CreateScope();
             Clock = clock;
             IdentityProvider = identityProvider;
-            Service = services.GetRequiredService<IMicrosoftAuthService>();
+            CompletedFlows = completedFlows;
+            Service = _scope.ServiceProvider.GetRequiredService<IMicrosoftAuthService>();
         }
 
         public FakeTimeProvider Clock { get; }
 
         public FakeMicrosoftIdentityProvider IdentityProvider { get; }
+
+        public InMemoryCompletedFlowStore CompletedFlows { get; }
 
         public IMicrosoftAuthService Service { get; }
 
@@ -43,7 +48,8 @@ namespace EasyReasy.Auth.Microsoft.Tests
             IReadOnlyList<string>? redirectUris = null,
             IReadOnlyCollection<Guid>? allowedTenantIds = null,
             string authorityBaseUrl = FakeMicrosoftIdentityProvider.Authority,
-            TimeSpan? stateLifetime = null)
+            TimeSpan? stateLifetime = null,
+            TimeSpan? forcedAuthenticationAllowance = null)
         {
             return new MicrosoftAuthOptions
             {
@@ -54,6 +60,7 @@ namespace EasyReasy.Auth.Microsoft.Tests
                 AllowedTenantIds = allowedTenantIds,
                 AuthorityBaseUrl = authorityBaseUrl,
                 StateLifetime = stateLifetime ?? TimeSpan.FromMinutes(10),
+                ForcedAuthenticationAllowance = forcedAuthenticationAllowance ?? ExternalSignInFreshness.DefaultForcedAuthenticationAllowance,
             };
         }
 
@@ -61,13 +68,15 @@ namespace EasyReasy.Auth.Microsoft.Tests
         {
             FakeTimeProvider clock = new FakeTimeProvider(StartTime);
             FakeMicrosoftIdentityProvider identityProvider = new FakeMicrosoftIdentityProvider(clock);
+            InMemoryCompletedFlowStore completedFlows = new InMemoryCompletedFlowStore();
 
             ServiceCollection services = new ServiceCollection();
             services.AddSingleton<TimeProvider>(clock);
             services.AddEasyReasyMicrosoftAuth(options ?? CreateOptions());
+            services.AddSingleton<ICompletedFlowStore>(completedFlows);
             ConfigureFakeIdentityProvider(services, identityProvider);
 
-            return new MicrosoftAuthHarness(services.BuildServiceProvider(), clock, identityProvider);
+            return new MicrosoftAuthHarness(services.BuildServiceProvider(), clock, identityProvider, completedFlows);
         }
 
         /// <summary>
@@ -151,6 +160,7 @@ namespace EasyReasy.Auth.Microsoft.Tests
 
         public void Dispose()
         {
+            _scope.Dispose();
             _services.Dispose();
         }
     }

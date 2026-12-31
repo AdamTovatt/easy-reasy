@@ -25,7 +25,7 @@ namespace EasyReasy.Auth.Saml
 
         /// <summary>
         /// Whether Begin sent <c>ForceAuthn</c>, so the assertion's <c>AuthnInstant</c> must be no earlier than
-        /// <see cref="BeganAt"/>, less the allowed clock skew.
+        /// <see cref="BeganAt"/>, less <see cref="SamlAuthOptions.ForcedAuthenticationAllowance"/>.
         /// </summary>
         public required bool ForceAuthentication { get; init; }
 
